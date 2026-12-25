@@ -20,6 +20,7 @@ import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.media.MediaRecorder;
@@ -45,6 +46,7 @@ import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.view.Surface;
+import android.view.WindowManager;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -63,20 +65,23 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
 /**
- * Screen recording v0.2.4: smoothness-first (real encoder max FPS,
- * Game Mode preset, adaptive bitrate, live FPS meter, thermal guard)
- * on the optimized Smooth (GL) frame-pacing engine by default,
- * Direct hardware path (v0.2.1) selectable for A/B compare.
- * MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer,
- * with optional AAC audio (internal playback capture, microphone, or both
- * mixed) muxed into the same MP4.
+ * 1MB Recorder v0.2.5: best-algorithm hybrid. Game Mode uses the
+ * Direct engine (scrcpy model: VirtualDisplay straight into the
+ * encoder Surface, encoder-side FPS cap, zero extra GPU pass);
+ * Smooth (GL) frame pacing stays the default for scroll/tutorial.
+ * Clean display-refresh divisor FPS only (no judder values), quality
+ * bitrate, hardware encoder verified, countdown inside the service.
+ * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
+ * MediaMuxer, with optional AAC audio (internal playback capture,
+ * microphone, or both mixed) muxed into the same MP4.
  *
  * Frames never touch the CPU, no software encode, no frame copying.
  * No repeat-previous-frame: the encoded FPS is the real FPS.
  *
  * Pause: encoded video/audio samples are discarded while paused and
  * timestamps are rebased on resume (video resumes on a requested sync
- * frame), so the output has no gap and stays monotonic.
+ * frame), so the output has no gap and stays monotonic. Stop while
+ * paused discards until EOS, so paused frames never enter the file.
  *
  * Muxer gating: MediaMuxer is started only after every enabled track's
  * output format is known; samples arriving earlier are buffered.
@@ -86,6 +91,7 @@ public class RecorderService extends Service {
     public static final String ACTION_STOP = "action.STOP";
     public static final String ACTION_PAUSE = "action.PAUSE";
     public static final String ACTION_RESUME = "action.RESUME";
+    public static final String ACTION_CANCEL_COUNTDOWN = "action.CANCEL_COUNTDOWN";
     public static final String EXTRA_RESULT_CODE = "resultCode";
     public static final String EXTRA_RESULT_DATA = "resultData";
     public static final String EXTRA_WIDTH = "width";
@@ -99,6 +105,7 @@ public class RecorderService extends Service {
     public static final String EXTRA_WANTED_FPS = "wantedFps";
     public static final String EXTRA_ENGINE = "engine";
     public static final String EXTRA_GAME_MODE = "gameMode";
+    public static final String EXTRA_START_ROTATION = "startRotation";
 
     public static final int ENGINE_SMOOTH_GL = 0;
     public static final int ENGINE_DIRECT = 1;
@@ -113,10 +120,10 @@ public class RecorderService extends Service {
 
     private static final String CHANNEL_ID = "screen_recorder";
     private static final int NOTIFICATION_ID = 4711;
-    private static final int AUDIO_SAMPLE_RATE = 44100;
+    private static final int AUDIO_SAMPLE_RATE = 48000;
     private static final int AUDIO_CHANNELS = 2;
     private static final int AUDIO_BITRATE = 128_000;
-    private static final int AUDIO_CHUNK_FRAMES = 512;
+    private static final int AUDIO_CHUNK_FRAMES = 1024;
     private static final int MAX_QUEUED_SAMPLES = 1000;
 
     // State read by MainActivity (same process).
@@ -128,6 +135,11 @@ public class RecorderService extends Service {
     private static volatile String lastResult = "";
     private static volatile String lastError = "";
     private static volatile double liveFpsValue = 0;
+    private static volatile boolean countingDown = false;
+    private static volatile int countdownSecondsLeft = 0;
+
+    public static boolean isCountingDown() { return countingDown; }
+    public static int countdownSecondsLeft() { return countdownSecondsLeft; }
 
     /** Rolling real FPS over the last ~2 s of output frames. */
     public static double liveFps() { return paused ? 0 : liveFpsValue; }
@@ -180,10 +192,22 @@ public class RecorderService extends Service {
     private String thermalNote = "";
     private int thermalStep = 0; // 0 none, 1 = 75% bitrate, 2 = 60%
     private PowerManager.OnThermalStatusChangedListener thermalListener;
-    private Thread meterThread;
-    // Live FPS ring: elapsedRealtime ms of recent output frames.
+    private volatile boolean discardUntilEos = false;
+    private int startRotation = 0;
+    private int densityDpi = 320;
+    private volatile boolean rotatedMidRecord = false;
+    private String encoderNameEffective = "unknown";
+    private long lastNotificationMs = 0;
+    private double lastNotificationFps = -1;
+    private PendingIntent cachedOpenPi;
+    private PendingIntent cachedStopPi;
+    private PendingIntent cachedPausePi;
+    private PendingIntent cachedResumePi;
+    private PendingIntent cachedCancelPi;
+    // Live FPS ring (O(1)): elapsedRealtime ms of recent output frames.
     private final long[] frameTimesMs = new long[512];
-    private int frameTimesHead = 0;
+    private int frameTimesHead = 0; // oldest entry
+    private int frameTimesCount = 0;
 
     private volatile String stage = "init";
     private final AtomicBoolean stopping = new AtomicBoolean(false);
@@ -272,8 +296,9 @@ public class RecorderService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) return START_NOT_STICKY;
         String action = intent.getAction();
-        if (ACTION_STOP.equals(action)) {
+        if (ACTION_STOP.equals(action) || ACTION_CANCEL_COUNTDOWN.equals(action)) {
             if (recording) stopRecording();
+            else if (countingDown) cancelCountdown();
             else stopSelf();
             return START_NOT_STICKY;
         }
@@ -286,7 +311,7 @@ public class RecorderService extends Service {
             return START_NOT_STICKY;
         }
         if (ACTION_START.equals(action)) {
-            if (recording) return START_NOT_STICKY; // double-tap guard
+            if (recording || countingDown) return START_NOT_STICKY; // double-tap guard
             try {
                 startRecording(intent);
             } catch (Exception e) {
@@ -301,6 +326,9 @@ public class RecorderService extends Service {
         return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED;
     }
+
+    private Intent pendingStartIntent;
+    private volatile boolean countdownCancelled = false;
 
     private void startRecording(Intent intent) throws IOException {
         lastError = "";
@@ -335,7 +363,11 @@ public class RecorderService extends Service {
         thermalStep = 0;
         liveFpsValue = 0;
         frameTimesHead = 0;
-        java.util.Arrays.fill(frameTimesMs, 0);
+        frameTimesCount = 0;
+        discardUntilEos = false;
+        rotatedMidRecord = false;
+        lastNotificationMs = 0;
+        lastNotificationFps = -1;
         writeQueue.clear();
         pendingSamples.clear();
 
@@ -347,9 +379,11 @@ public class RecorderService extends Service {
         wantedFps = intent.getIntExtra(EXTRA_WANTED_FPS, fps);
         codecRequested = intent.getIntExtra(EXTRA_CODEC, CODEC_H264);
         engineRequested = intent.getIntExtra(EXTRA_ENGINE, ENGINE_SMOOTH_GL);
-        gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);        bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
+        gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);
+        startRotation = intent.getIntExtra(EXTRA_START_ROTATION, 0);
+        bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
         if (bitrateFactor <= 0) bitrateFactor = 1.0;
-        int densityDpi = intent.getIntExtra(EXTRA_DENSITY_DPI, 320);
+        densityDpi = intent.getIntExtra(EXTRA_DENSITY_DPI, 320);
         audioModeRequested = intent.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_NONE);
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
@@ -390,6 +424,46 @@ public class RecorderService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
+        // Countdown INSIDE the service (v0.2.5): FGS is already
+        // running, so the user can switch to a game immediately;
+        // Android 12+ background FGS start can no longer fail us.
+        pendingStartIntent = intent;
+        countingDown = true;
+        countdownCancelled = false;
+        countdownSecondsLeft = 3;
+        updateNotification();
+        new Thread(() -> {
+            for (int i = 3; i >= 1; i--) {
+                if (countdownCancelled) return;
+                countdownSecondsLeft = i;
+                updateNotification();
+                try { Thread.sleep(1000); }
+                catch (InterruptedException e) { return; }
+            }
+            if (countdownCancelled) return;
+            countingDown = false;
+            countdownSecondsLeft = 0;
+            try {
+                beginRecording(pendingStartIntent);
+            } catch (Exception e) {
+                fail("Start failed at stage '" + stage + "' \u2014 " + describe(e));
+            }
+        }, "recorder-countdown").start();
+    }
+
+    private void cancelCountdown() {
+        countdownCancelled = true;
+        countingDown = false;
+        countdownSecondsLeft = 0;
+        lastResult = "Recording cancelled.";
+        try { stopForeground(true); } catch (Exception ignored) { }
+        stopSelf();
+    }
+
+    private void beginRecording(Intent intent) throws IOException {
+        int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
+        Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
+        boolean audioEnabled = audioModeEffective != AUDIO_NONE;
         stage = "get MediaProjection";
         // 2) Projection + callback BEFORE createVirtualDisplay
         //    (Android 14+ throws if the callback is not registered first).
@@ -458,6 +532,8 @@ public class RecorderService extends Service {
 
         config = (gameMode ? "Game Mode, " : "")
                 + engineEffectiveLabel + ", " + codecEffectiveLabel + " " + width + "x" + height
+                + (width > height ? " (landscape)" : " (portrait)")
+                + ", encoder " + encoderNameEffective
                 + " @ " + fps + " FPS, ~"
                 + String.format(Locale.US, "%.1f", actualBitrate / 1_000_000.0)
                 + " Mbps VBR, " + audioModeLabel(audioModeEffective);
@@ -466,8 +542,6 @@ public class RecorderService extends Service {
         recording = true;
 
         registerThermalGuard();
-        meterThread = new Thread(this::meterLoop, "recorder-meter");
-        meterThread.start();
 
         // 6) Drain threads. Audio starts before the VirtualDisplay so
         //    audio PTS 0 roughly matches the first video frame.
@@ -478,8 +552,6 @@ public class RecorderService extends Service {
         videoDrainThread = new Thread(this::videoDrainLoop, "recorder-video-drain");
         videoDrainThread.start();
         if (audioEnabled) {
-            audioInputThread = new Thread(this::audioInputLoop, "recorder-audio-in");
-            audioInputThread.start();
             audioDrainThread = new Thread(this::audioDrainLoop, "recorder-audio-drain");
             audioDrainThread.start();
         }
@@ -500,6 +572,7 @@ public class RecorderService extends Service {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 useGl ? glCaptureSurface : inputSurface, null, handler);
         if (virtualDisplay == null) throw new IOException("VirtualDisplay is null");
+        if (audioEnabled) startAudioCapture();
 
         // Refresh the notification with the final config (fallback size).
         updateNotification();
@@ -509,21 +582,62 @@ public class RecorderService extends Service {
      * Bitrate from the ACTUAL size being configured, never the
      * requested size. v0.2.0 kept the requested-size bitrate after a
      * fallback shrink and produced 132 MB for 52 s; that cannot recur.
-     * VBR caps: Auto clamps to 1-8 Mbps, Low 0.6x, High 1.6x.
+     * Quality bitrate (v0.2.5): bpp 0.07 H.264 / 0.05 HEVC (peers use
+     * 6-8 Mbps for gameplay; the old 0.045 gave a blocky 3.1 Mbps at
+     * 720x1600@60). Game Mode Auto floors at ~6 Mbps at 720x1600@60,
+     * scaled by size/FPS. Low (0.6x) stays the small-file option.
+     * FPS above 60 counts at 0.35x so 120 FPS does not double size.
+     * VBR caps: Auto max 12 Mbps, scaled by the Low/High factor.
      */
     private int computeBitrate(String mime, int w, int h) {
-        double bpp = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime) ? 0.03 : 0.045;
-        // Adaptive (v0.2.4): fps above 60 counts at 0.35x for bitrate,
-        // so 120 FPS does not double file size. Simulated Auto VBR max:
-        // 720x1600 H.264 @60 = 3.11 Mbps (~23 MB/min), @120 = 4.20 Mbps
-        // (~32 MB/min, was ~41 actual in v0.2.3); HEVC @60 = 2.07 Mbps
-        // (~16 MB/min), @120 = 2.80 Mbps (~21 MB/min). VBR typical is
-        // below these caps on static/mixed content.
+        double bpp = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime) ? 0.05 : 0.07;
         double effFps = Math.min(fps, 60) + 0.35 * Math.max(0, fps - 60);
         long br = (long) ((double) w * h * effFps * bpp * bitrateFactor);
-        long cap = (long) (8_000_000L * bitrateFactor);
+        if (gameMode && bitrateFactor == 1.0) {
+            long floor = (long) (6_000_000.0
+                    * ((double) w * h / (720.0 * 1600.0)) * (effFps / 60.0));
+            br = Math.max(br, floor);
+        }
+        long cap = (long) (12_000_000L * bitrateFactor);
         br = Math.max(1_000_000L, Math.min(cap, br));
         return (int) br;
+    }
+
+    /**
+     * Create an encoder for the mime type, preferring a
+     * hardware-accelerated one explicitly (API 29+
+     * isHardwareAccelerated, name heuristic below that). A software
+     * encoder is used only when no hardware encoder exists at all.
+     */
+    private MediaCodec createPreferredEncoder(String mime) throws IOException {
+        MediaCodecInfo chosen = null;
+        boolean chosenHardware = false;
+        try {
+            MediaCodecList list =
+                    new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            for (MediaCodecInfo info : list.getCodecInfos()) {
+                if (!info.isEncoder()) continue;
+                boolean supports = false;
+                for (String type : info.getSupportedTypes()) {
+                    if (mime.equals(type)) { supports = true; break; }
+                }
+                if (!supports) continue;
+                boolean hardware = MainActivity.isHardwareEncoder(info);
+                if (chosen == null || (hardware && !chosenHardware)) {
+                    chosen = info;
+                    chosenHardware = hardware;
+                    if (hardware) break;
+                }
+            }
+        } catch (Exception ignored) { }
+        if (chosen != null) {
+            encoderNameEffective = chosen.getName();
+            return MediaCodec.createByCodecName(chosen.getName());
+        }
+        MediaCodec codec = MediaCodec.createEncoderByType(mime);
+        try { encoderNameEffective = codec.getName(); }
+        catch (Exception ignored) { encoderNameEffective = "unknown"; }
+        return codec;
     }
 
     /**
@@ -555,27 +669,26 @@ public class RecorderService extends Service {
         int reqW = requestedWidth, reqH = requestedHeight;
         width = reqW;
         height = reqH;
-        try {
-            tryConfigure(mime, reqW, reqH, true);
-            return true;
-        } catch (Exception e) {
-            errors.append(" [").append(mime).append(" requested ")
-                  .append(reqW).append("x").append(reqH)
-                  .append(": ").append(describe(e)).append("]");
-            releaseEncoderQuietly();
-        }
-        try {
-            tryConfigure(mime, reqW, reqH, false);
-            return true;
-        } catch (Exception e) {
-            errors.append(" [").append(mime).append(" minimal keys: ")
-                  .append(describe(e)).append("]");
-            releaseEncoderQuietly();
+        // Graduated fallback: all keys -> priority+B-frames+colour ->
+        // minimal keys -> aspect-fit size. One rejected key no longer
+        // loses every smoothness/quality key at once.
+        int[] levels = {2, 1, 0};
+        String[] levelNames = {"all keys", "mid keys", "minimal keys"};
+        for (int i = 0; i < levels.length; i++) {
+            try {
+                tryConfigure(mime, reqW, reqH, levels[i]);
+                return true;
+            } catch (Exception e) {
+                errors.append(" [").append(mime).append(" ").append(levelNames[i])
+                      .append(" ").append(reqW).append("x").append(reqH)
+                      .append(": ").append(describe(e)).append("]");
+                releaseEncoderQuietly();
+            }
         }
         int[] fit = fitInsideEncoderRanges(mime, reqW, reqH);
         if (fit != null && (fit[0] != reqW || fit[1] != reqH)) {
             try {
-                tryConfigure(mime, fit[0], fit[1], false);
+                tryConfigure(mime, fit[0], fit[1], 0);
                 width = fit[0];
                 height = fit[1];
                 return true;
@@ -589,7 +702,13 @@ public class RecorderService extends Service {
         return false;
     }
 
-    private void tryConfigure(String mime, int w, int h, boolean allKeys)
+    /**
+     * level 2 = all keys, 1 = priority+B-frames+colour, 0 = minimal.
+     * Direct engine gets the encoder-side FPS cap (scrcpy model);
+     * GL mode omits it because GL pacing already gates exactly and
+     * double-gating can make the encoder drop correctly-paced frames.
+     */
+    private void tryConfigure(String mime, int w, int h, int level)
             throws IOException {
         int bitrate = computeBitrate(mime, w, h);
         MediaFormat format = MediaFormat.createVideoFormat(mime, w, h);
@@ -597,8 +716,8 @@ public class RecorderService extends Service {
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4);
-        encoder = MediaCodec.createEncoderByType(mime);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        encoder = createPreferredEncoder(mime);
         // VBR: static screen content shrinks automatically instead of
         // burning a constant bitrate. Only when the encoder supports it.
         try {
@@ -610,18 +729,31 @@ public class RecorderService extends Service {
                         MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
             }
         } catch (Exception ignored) { }
-        if (allKeys) {
+        if (level >= 1) {
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
-            if (Build.VERSION.SDK_INT >= 23) {
-                format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps);
-            }
             if (Build.VERSION.SDK_INT >= 29) {
-                // Cap frames fed to the encoder at the selected FPS:
-                // smoother timing, less encoder load.
-                format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
                 // No B-frames: encoder never holds a frame back
                 // waiting for a future one; timing stays regular.
                 format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            }
+            // Colour correctness (scrcpy sets LIMITED range): screen
+            // content is BT.709 limited-range SDR.
+            try {
+                format.setInteger(MediaFormat.KEY_COLOR_RANGE,
+                        MediaFormat.COLOR_RANGE_LIMITED);
+                format.setInteger(MediaFormat.KEY_COLOR_STANDARD,
+                        MediaFormat.COLOR_STANDARD_BT709);
+                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER,
+                        MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            } catch (Exception ignored) { }
+            applyProfileLevel(mime, format);
+        }
+        if (level >= 2) {
+            if (Build.VERSION.SDK_INT >= 29
+                    && engineRequested == ENGINE_DIRECT) {
+                // Cap frames fed to the encoder at the selected FPS:
+                // encoder drops instead of building a backlog.
+                format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 // Low-latency encode: frames come out immediately
@@ -637,6 +769,29 @@ public class RecorderService extends Service {
         actualBitrate = bitrate;
     }
 
+    /** Explicit High profile (H.264) / Main (HEVC) where supported. */
+    private void applyProfileLevel(String mime, MediaFormat format) {
+        try {
+            int wantedProfile = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime)
+                    ? MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                    : MediaCodecInfo.CodecProfileLevel.AVCProfileHigh;
+            MediaCodecInfo.CodecProfileLevel[] levels = encoder.getCodecInfo()
+                    .getCapabilitiesForType(mime).profileLevels;
+            int bestLevel = -1;
+            for (MediaCodecInfo.CodecProfileLevel pl : levels) {
+                if (pl.profile == wantedProfile && pl.level > bestLevel) {
+                    bestLevel = pl.level;
+                }
+            }
+            if (bestLevel >= 0) {
+                format.setInteger(MediaFormat.KEY_PROFILE, wantedProfile);
+                format.setInteger(MediaFormat.KEY_LEVEL, bestLevel);
+            }
+        } catch (Exception ignored) {
+            // Encoder default profile; graduated fallback covers rejects.
+        }
+    }
+
     private void releaseEncoderQuietly() {
         try { if (inputSurface != null) inputSurface.release(); }
         catch (Exception ignored) { }
@@ -648,7 +803,7 @@ public class RecorderService extends Service {
 
     private int[] fitInsideEncoderRanges(String mime, int w, int h) {
         try {
-            MediaCodec probe = MediaCodec.createEncoderByType(mime);
+            MediaCodec probe = createPreferredEncoder(mime);
             try {
                 MediaCodecInfo.VideoCapabilities caps = probe.getCodecInfo()
                         .getCapabilitiesForType(mime)
@@ -677,7 +832,7 @@ public class RecorderService extends Service {
         int min = AudioRecord.getMinBufferSize(AUDIO_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
         int chunk = AUDIO_CHUNK_FRAMES * AUDIO_CHANNELS * 2;
-        return Math.max(min, chunk * 4);
+        return Math.max(min, chunk * 8);
     }
 
     private void setupAudio() throws IOException {
@@ -723,8 +878,28 @@ public class RecorderService extends Service {
         audioEncoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         audioEncoder.start();
 
-        if (micRecord != null) micRecord.startRecording();
-        if (internalRecord != null) internalRecord.startRecording();
+        // AudioRecords are started AFTER the VirtualDisplay exists
+        // (startAudioCapture), so audio PTS 0 aligns with the first
+        // video frame instead of leading it by the setup gap.
+    }
+
+    private void startAudioCapture() {
+        try { if (micRecord != null) micRecord.startRecording(); }
+        catch (Exception e) {
+            if (audioWarning.isEmpty()) {
+                audioWarning = "Audio stopped early (" + describe(e) + ").";
+            }
+        }
+        try { if (internalRecord != null) internalRecord.startRecording(); }
+        catch (Exception e) {
+            if (audioWarning.isEmpty()) {
+                audioWarning = "Audio stopped early (" + describe(e) + ").";
+            }
+        }
+        if (audioModeEffective != AUDIO_NONE && audioEncoder != null) {
+            audioInputThread = new Thread(this::audioInputLoop, "recorder-audio-in");
+            audioInputThread.start();
+        }
     }
 
     private void releaseAudioQuietly() {
@@ -754,7 +929,14 @@ public class RecorderService extends Service {
                     if (micRead < 0) micRead = 0;
                 }
                 if (internalRecord != null) {
-                    intRead = internalRecord.read(intBuf, 0, chunkBytes);
+                    // Both mode: non-blocking internal read so one
+                    // source never delays the other (serial blocking
+                    // reads misaligned samples before mixing).
+                    intRead = (micRecord != null
+                            && Build.VERSION.SDK_INT >= 23)
+                            ? internalRecord.read(intBuf, 0, chunkBytes,
+                                    AudioRecord.READ_NON_BLOCKING)
+                            : internalRecord.read(intBuf, 0, chunkBytes);
                     if (intRead < 0) intRead = 0;
                 }
                 int bytes = Math.max(micRead, intRead);
@@ -796,7 +978,7 @@ public class RecorderService extends Service {
         for (int i = 0; i + 1 < bytes; i += 2) {
             int sa = i + 1 < aLen ? (short) ((a[i] & 0xFF) | (a[i + 1] << 8)) : 0;
             int sb = i + 1 < bLen ? (short) ((b[i] & 0xFF) | (b[i + 1] << 8)) : 0;
-            int mixed = sa + sb;
+            int mixed = (int) ((sa + sb) * 0.7); // headroom, no clamp distortion
             if (mixed > 32767) mixed = 32767;
             if (mixed < -32768) mixed = -32768;
             out[i] = (byte) (mixed & 0xFF);
@@ -840,14 +1022,18 @@ public class RecorderService extends Service {
                         && SystemClock.elapsedRealtime() - stopSignalElapsed > 3000) {
                     break;
                 }
-                int index = audioEncoder.dequeueOutputBuffer(info, 10_000);
+                int index = audioEncoder.dequeueOutputBuffer(info, 50_000);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     onTrackFormat(true, audioEncoder.getOutputFormat());
                 } else if (index >= 0) {
                     ByteBuffer buffer = audioEncoder.getOutputBuffer(index);
                     boolean configBuffer =
                             (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
-                    if (buffer != null && info.size > 0 && !configBuffer) {
+                    if (buffer != null && info.size > 0 && !configBuffer
+                            && !paused && !discardUntilEos) {
+                        // Discard while paused (and on stop-while-
+                        // paused): audio timeline stays aligned with
+                        // the rebased video timeline.
                         long outPts = Math.max(info.presentationTimeUs,
                                 lastAudioOutPtsUs + 1);
                         lastAudioOutPtsUs = outPts;
@@ -896,14 +1082,24 @@ public class RecorderService extends Service {
     }
 
     private void enqueue(WriteItem item, boolean important) {
-        try {
-            if (writeQueue.offer(item, important ? 500 : 100,
-                    TimeUnit.MILLISECONDS)) return;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+        // Non-key video: never block the encoder drain (a blocked
+        // drain backpressures the encoder and the game feels it).
+        // Keyframes/audio/formats get a short timeout only.
+        boolean queued;
+        if (important) {
+            try {
+                queued = writeQueue.offer(item, 500, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                queued = false;
+            }
+        } else {
+            queued = writeQueue.offer(item);
         }
-        samplesDropped++;
-        recycle(item);
+        if (!queued) {
+            samplesDropped++;
+            recycle(item);
+        }
     }
 
     private byte[] obtainSampleBuffer(int size) {
@@ -942,7 +1138,7 @@ public class RecorderService extends Service {
 
     /** Single writer thread: owns every MediaMuxer call. */
     private void writerLoop() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
         try {
             while (true) {
                 WriteItem item = writeQueue.take();
@@ -1036,7 +1232,7 @@ public class RecorderService extends Service {
     // ------------------------------------------------------------ video drain
 
     private void videoDrainLoop() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         try {
             while (!finished.get()) {
@@ -1047,7 +1243,9 @@ public class RecorderService extends Service {
                     break;
                 }
                 maybeStartMuxerWithoutAudio();
-                int index = encoder.dequeueOutputBuffer(info, 10_000);
+                maybeUpdateNotification();
+                checkRotation();
+                int index = encoder.dequeueOutputBuffer(info, 50_000);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     onTrackFormat(false, encoder.getOutputFormat());
                 } else if (index >= 0) {
@@ -1057,7 +1255,7 @@ public class RecorderService extends Service {
                     boolean keyFrame =
                             (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
                     if (buffer != null && info.size > 0 && !configBuffer) {
-                        if (paused) {
+                        if (paused || discardUntilEos) {
                             // Discard while paused.
                         } else if (waitingForKeyFrame && !keyFrame) {
                             // Discard until the requested sync frame so
@@ -1115,26 +1313,56 @@ public class RecorderService extends Service {
 
     // ------------------------------------------------- live meter + thermal
 
-    /** Drain-thread only: rolling 2 s real FPS for the live meter. */
+    /** Drain-thread only: rolling 2 s real FPS, O(1) per frame. */
     private void noteOutputFrameForLiveFps() {
         long now = SystemClock.elapsedRealtime();
-        frameTimesMs[frameTimesHead] = now;
-        frameTimesHead = (frameTimesHead + 1) % frameTimesMs.length;
-        int count = 0;
-        for (long t : frameTimesMs) {
-            if (t > 0 && now - t <= 2000) count++;
+        int tail = (frameTimesHead + frameTimesCount) % frameTimesMs.length;
+        frameTimesMs[tail] = now;
+        if (frameTimesCount < frameTimesMs.length) frameTimesCount++;
+        else frameTimesHead = (frameTimesHead + 1) % frameTimesMs.length;
+        while (frameTimesCount > 0
+                && now - frameTimesMs[frameTimesHead] > 2000) {
+            frameTimesHead = (frameTimesHead + 1) % frameTimesMs.length;
+            frameTimesCount--;
         }
-        liveFpsValue = count / 2.0;
+        if (frameTimesCount > 1) {
+            long spanMs = now - frameTimesMs[frameTimesHead];
+            liveFpsValue = spanMs > 0
+                    ? (frameTimesCount - 1) * 1000.0 / spanMs : 0;
+        } else {
+            liveFpsValue = 0;
+        }
     }
 
-    /** Updates the notification ~1/s with live FPS; never spams. */
-    private void meterLoop() {
-        while (recording && !finished.get() && !stopping.get()) {
-            try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
-            if (recording && !finished.get() && !stopping.get()) {
-                updateNotification();
+    /**
+     * Notification update folded into the drain loop (no meter
+     * thread): at most every 2 s, or sooner when live FPS moves by
+     * 2+ (checked at most every 500 ms). Chronometer self-ticks.
+     */
+    private void maybeUpdateNotification() {
+        if (!recording || finished.get() || stopping.get()) return;
+        long now = SystemClock.elapsedRealtime();
+        double fpsNow = liveFps();
+        boolean due = now - lastNotificationMs >= 2000
+                || (now - lastNotificationMs >= 500
+                        && Math.abs(fpsNow - lastNotificationFps) >= 2);
+        if (!due) return;
+        lastNotificationMs = now;
+        lastNotificationFps = fpsNow;
+        updateNotification();
+    }
+
+    /** Note a mid-record rotation; capture size stays as started. */
+    private void checkRotation() {
+        if (rotatedMidRecord) return;
+        try {
+            WindowManager wm = (WindowManager)
+                    getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null
+                    && wm.getDefaultDisplay().getRotation() != startRotation) {
+                rotatedMidRecord = true;
             }
-        }
+        } catch (Exception ignored) { }
     }
 
     /**
@@ -1202,7 +1430,8 @@ public class RecorderService extends Service {
             params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
             if (encoder != null) encoder.setParameters(params);
         } catch (Exception ignored) {
-            waitingForKeyFrame = false;
+            // Keep waiting: writing P-frames that reference discarded
+            // paused frames would artifact until the next keyframe.
         }
         activeSinceElapsed = SystemClock.elapsedRealtime();
         paused = false;
@@ -1215,6 +1444,10 @@ public class RecorderService extends Service {
         stopSignalElapsed = SystemClock.elapsedRealtime();
         if (!paused) {
             accumulatedActiveMs += SystemClock.elapsedRealtime() - activeSinceElapsed;
+        } else {
+            // Frames encoded during the pause must never enter the
+            // file (timeline jump bug); drains discard until EOS.
+            discardUntilEos = true;
         }
         paused = false;
         // Stop new frames first, then tell the encoders to flush.
@@ -1327,6 +1560,12 @@ public class RecorderService extends Service {
                 result += "\nNote: " + wantedFps + " FPS selected, recorded at "
                         + fps + " FPS (display/encoder real limit).";
             }
+            result += "\nEncoder: " + encoderNameEffective;
+            if (rotatedMidRecord) {
+                result += "\nNote: phone rotated during recording; "
+                        + "capture size stayed " + width + "x" + height
+                        + " as started. Start in landscape for landscape games.";
+            }
             result += "\nDropped samples: " + samplesDropped;
             if (!thermalNote.isEmpty()) result += "\nNote: " + thermalNote;
             if (!audioWarning.isEmpty()) result += "\nNote: " + audioWarning;
@@ -1380,6 +1619,8 @@ public class RecorderService extends Service {
     }
 
     private void fail(String message) {
+        countingDown = false;
+        countdownSecondsLeft = 0;
         lastError = message;
         lastResult = "";
         recording = false;
@@ -1511,8 +1752,8 @@ public class RecorderService extends Service {
             thread = null;
         }
 
-        @Override public void run() {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        public void run() {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
             try {
                 initGl();
                 captureSurface = new Surface(surfaceTexture);
@@ -1540,24 +1781,33 @@ public class RecorderService extends Service {
             // Grid is anchored at gridStartNs and slots are computed
             // from absolute elapsed time, never accumulated sleeps,
             // so pacing cannot drift over a long recording.
+            // The SurfaceTexture buffer is ALWAYS consumed as soon as
+            // a frame arrives (even while paused or waiting for the
+            // next slot): an unconsumed buffer blocks the
+            // VirtualDisplay producer and stalls the compositor/game.
+            // Latest consumed frame wins; previous frame never repeats.
             long intervalNs = fps > 0 ? 1_000_000_000L / fps : 16_666_667L;
             gridStartNs = System.nanoTime();
             nextSlot = 0;
+            boolean pendingFrame = false;
             while (!glStopping && !finished.get()) {
                 long slot;
                 synchronized (lock) {
-                    // Wait for a new frame, unpaused, at/after its slot.
                     while (!glStopping && !finished.get()) {
-                        if (paused || !frameAvailable) {
+                        if (frameAvailable) {
+                            surfaceTexture.updateTexImage();
+                            surfaceTexture.getTransformMatrix(texMatrix);
+                            frameAvailable = false;
+                            pendingFrame = !paused;
+                            continue;
+                        }
+                        if (paused || !pendingFrame) {
                             lock.wait(50);
                             continue;
                         }
                         long nowRel = System.nanoTime() - gridStartNs;
                         long earliestSlot = nowRel / intervalNs;
                         if (earliestSlot >= nextSlot) break;
-                        // Park until the next grid slot; a newer frame
-                        // arriving meanwhile simply replaces the pending
-                        // one (latest wins when we finally draw).
                         long waitNs = nextSlot * intervalNs - nowRel;
                         lock.wait(Math.max(1, waitNs / 1_000_000),
                                 (int) (waitNs % 1_000_000));
@@ -1567,7 +1817,7 @@ public class RecorderService extends Service {
                     // Snap forward if the source was slow: never burst
                     // catch-up frames, never repeat the previous frame.
                     slot = Math.max(nextSlot, nowRel / intervalNs);
-                    frameAvailable = false;
+                    pendingFrame = false;
                 }
                 drawFrame(slot * intervalNs);
                 nextSlot = slot + 1;
@@ -1575,11 +1825,10 @@ public class RecorderService extends Service {
         }
 
         private void drawFrame(long presentationTimeNs) {
-            surfaceTexture.updateTexImage();
-            surfaceTexture.getTransformMatrix(texMatrix);
+            // Frame already consumed in pacingLoop; texMatrix current.
+            // No glClear: the quad covers every pixel, clearing first
+            // was ~276 MB/s of wasted GPU bandwidth at 720p60.
             GLES20.glViewport(0, 0, width, height);
-            GLES20.glClearColor(0f, 0f, 0f, 1f);
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
             GLES20.glUseProgram(program);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
@@ -1621,7 +1870,7 @@ public class RecorderService extends Service {
                     EGL14.EGL_RED_SIZE, 8,
                     EGL14.EGL_GREEN_SIZE, 8,
                     EGL14.EGL_BLUE_SIZE, 8,
-                    EGL14.EGL_ALPHA_SIZE, 8,
+                    EGL14.EGL_ALPHA_SIZE, 0,
                     EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                     0x3142, 1,
                     EGL14.EGL_NONE,
@@ -1650,6 +1899,10 @@ public class RecorderService extends Service {
                     eglContext)) {
                 throw new IOException("eglMakeCurrent failed");
             }
+            // Encoder surface must not be throttled toward display
+            // vsync by a driver-default swap interval of 1.
+            try { EGL14.eglSwapInterval(eglDisplay, 0); }
+            catch (Exception ignored) { }
 
             int[] textures = new int[1];
             GLES20.glGenTextures(1, textures, 0);
@@ -1673,7 +1926,11 @@ public class RecorderService extends Service {
                 }
             });
 
-            program = buildProgram();
+            try {
+                program = buildProgram("highp");
+            } catch (Exception e) {
+                program = buildProgram("mediump");
+            }
             aPosition = GLES20.glGetAttribLocation(program, "aPosition");
             aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord");
             uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix");
@@ -1683,7 +1940,7 @@ public class RecorderService extends Service {
             }
         }
 
-        private int buildProgram() throws IOException {
+        private int buildProgram(String precision) throws IOException {
             String vertex =
                     "attribute vec4 aPosition;\n"
                     + "attribute vec4 aTexCoord;\n"
@@ -1695,7 +1952,7 @@ public class RecorderService extends Service {
                     + "}\n";
             String fragment =
                     "#extension GL_OES_EGL_image_external : require\n"
-                    + "precision mediump float;\n"
+                    + "precision " + precision + " float;\n"
                     + "varying vec2 vTexCoord;\n"
                     + "uniform samplerExternalOES uTexture;\n"
                     + "void main() {\n"
@@ -1770,7 +2027,7 @@ public class RecorderService extends Service {
         // DEFAULT importance so the icon + actions are visible
         // (LOW hid it in the old Femilaa attempt); sound off.
         NotificationChannel channel = new NotificationChannel(
-                CHANNEL_ID, "Screen recording", NotificationManager.IMPORTANCE_DEFAULT);
+                CHANNEL_ID, "1MB Recorder recording", NotificationManager.IMPORTANCE_DEFAULT);
         channel.setSound(null, null);
         channel.enableVibration(false);
         nm.createNotificationChannel(channel);
@@ -1784,38 +2041,60 @@ public class RecorderService extends Service {
         } catch (Exception ignored) { }
     }
 
-    private Notification buildNotification() {
-        Intent open = new Intent(this, MainActivity.class);
-        PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    private void ensurePendingIntents() {
+        if (cachedOpenPi != null) return;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | PendingIntent.FLAG_IMMUTABLE;
+        cachedOpenPi = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class), flags);
         Intent stop = new Intent(this, RecorderService.class);
         stop.setAction(ACTION_STOP);
-        PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Intent pauseResume = new Intent(this, RecorderService.class);
-        pauseResume.setAction(paused ? ACTION_RESUME : ACTION_PAUSE);
-        PendingIntent pauseResumePi = PendingIntent.getService(this, 2, pauseResume,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        cachedStopPi = PendingIntent.getService(this, 1, stop, flags);
+        Intent pause = new Intent(this, RecorderService.class);
+        pause.setAction(ACTION_PAUSE);
+        cachedPausePi = PendingIntent.getService(this, 2, pause, flags);
+        Intent resume = new Intent(this, RecorderService.class);
+        resume.setAction(ACTION_RESUME);
+        cachedResumePi = PendingIntent.getService(this, 3, resume, flags);
+        Intent cancel = new Intent(this, RecorderService.class);
+        cancel.setAction(ACTION_CANCEL_COUNTDOWN);
+        cachedCancelPi = PendingIntent.getService(this, 4, cancel, flags);
+    }
 
+    private Notification buildNotification() {
+        ensurePendingIntents();
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         long elapsedSec = elapsedActiveMs() / 1000;
+        if (countingDown) {
+            b.setContentTitle("1MB Recorder starts in "
+                            + countdownSecondsLeft)
+                    .setContentText("Switch to your game now if you want")
+                    .setSmallIcon(android.R.drawable.ic_menu_camera)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(cachedOpenPi)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                            "Cancel", cachedCancelPi);
+            return b.build();
+        }
         b.setContentTitle(paused ? "Recording paused" : "Recording screen")
                 .setContentText((config.isEmpty()
                         ? width + "x" + height + " @ " + fps + " FPS" : config)
-                        + (paused ? "  •  Paused " + String.format(Locale.US, "%02d:%02d",
+                        + (paused ? "  \u2022  Paused " + String.format(Locale.US, "%02d:%02d",
                                 elapsedSec / 60, elapsedSec % 60)
-                                : "  •  Live FPS " + String.format(Locale.US, "%.0f",
+                                : "  \u2022  Live FPS " + String.format(Locale.US, "%.0f",
                                         liveFps())))
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(openPi)
+                .setContentIntent(cachedOpenPi)
                 .addAction(paused ? android.R.drawable.ic_media_play
                                 : android.R.drawable.ic_media_pause,
-                        paused ? "Resume" : "Pause", pauseResumePi)
-                .addAction(android.R.drawable.ic_media_pause, "Stop", stopPi);
+                        paused ? "Resume" : "Pause",
+                        paused ? cachedResumePi : cachedPausePi)
+                .addAction(android.R.drawable.ic_media_pause, "Stop", cachedStopPi);
         if (!paused) {
             b.setUsesChronometer(true)
                     .setWhen(System.currentTimeMillis() - elapsedActiveMs());

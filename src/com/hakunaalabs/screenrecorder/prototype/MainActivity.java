@@ -246,8 +246,8 @@ public class MainActivity extends Activity {
         scroll.addView(root);
         frame.addView(scroll);
 
-        root.addView(label("Screen Recorder", 30, true));
-        TextView sub = label("v0.2.4 — smoothness first, real FPS, no fake frames.",
+        root.addView(label("1MB Recorder", 30, true));
+        TextView sub = label("v0.2.5 — best algorithm, real FPS, no fake frames.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
@@ -446,35 +446,62 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Game Mode preset (v0.2.4): one tap = Smooth (GL) engine, 720p,
-     * stable FPS target min(60, encoder max) — never a forced 120 —
-     * Internal + Mic audio, Auto bitrate. Codec keeps the user's
-     * choice. Tapping again (or any manual setting change) exits the
-     * preset; the settings themselves stay as they are.
+     * Game Mode preset (v0.2.5): one tap = Direct engine (scrcpy
+     * model: VirtualDisplay straight into the encoder, zero extra GPU
+     * pass competing with the game), 720p, stable FPS target 60 snapped
+     * down to a clean display-refresh divisor the encoder can sustain
+     * (never 30 just because the encoder max is 47-59, never judder
+     * FPS like 47), Internal + Mic audio, Auto bitrate. Codec keeps
+     * the user's choice. Tapping again or any manual setting change
+     * exits the preset; the settings themselves stay as they are.
      */
     private void toggleGameMode() {
         if (gameMode) {
             gameMode = false;
         } else {
-            engineIndex = 0;              // Smooth (GL)
+            engineIndex = 1;              // Direct (zero extra GPU pass)
             resIndex = 2;                 // 720p
             audioIndex = RecorderService.AUDIO_BOTH;
             bitrateIndex = 0;             // Auto
-            fpsIndex = 1;                 // 60, then clamp to encoder max
-            Plan probe = computePlan();
-            int target = 60;
-            if (probe.encoderMaxFps > 0) {
-                target = Math.min(60, (int) Math.floor(probe.encoderMaxFps));
-            }
-            int best = 0;
-            for (int i = 0; i < FPS_OPTIONS.length; i++) {
-                if (FPS_OPTIONS[i] <= target) best = i;
-            }
-            fpsIndex = best;
+            fpsIndex = 1;                 // 60; computePlan snaps to a
+                                          // clean divisor <= encoder max
             gameMode = true;
         }
         saveSettings();
         updateSelectionUi();
+    }
+
+    static boolean isHardwareEncoder(MediaCodecInfo info) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try { return info.isHardwareAccelerated(); }
+            catch (Exception ignored) { }
+        }
+        String name = info.getName();
+        return !name.startsWith("OMX.google") && !name.startsWith("c2.android");
+    }
+
+    /**
+     * Snap FPS down to a clean display-refresh divisor (120 Hz ->
+     * 120/60/40/30, 90 Hz -> 90/45/30, 60 Hz -> 60/30) that is
+     * <= wanted, <= refresh and <= encoder max (when known). Judder
+     * values like 47 FPS on a 120 Hz panel pace irregularly and look
+     * worse than a clean divisor; Game Mode must not collapse to 30
+     * when the encoder can sustain 40.
+     */
+    static int snapFpsToDivisor(int wanted, int refresh, double encoderMax) {
+        int cap = wanted;
+        if (refresh > 0) cap = Math.min(cap, refresh);
+        if (encoderMax > 0) cap = Math.min(cap, (int) Math.floor(encoderMax));
+        if (refresh <= 0) return Math.max(1, cap);
+        int best = 0;
+        for (int n = 1; n <= 8; n++) {
+            if (refresh % n != 0) continue;
+            int divisor = refresh / n;
+            if (divisor <= cap && divisor > best) best = divisor;
+        }
+        // No clean divisor fits (very low encoder max): use the cap
+        // itself rather than refusing to record.
+        return best > 0 ? best : Math.max(1, cap);
     }
 
     /** Compute the exact recording plan for the current selection. */
@@ -497,26 +524,34 @@ public class MainActivity extends Activity {
         p.codecLabel = codecIndex == 1 ? "HEVC" : "H.264";
 
         // Ask the real hardware encoder for the selected codec.
+        // Prefer a hardware-accelerated encoder explicitly (API 29+
+        // isHardwareAccelerated, name heuristic below that) so a
+        // software encoder is never silently chosen while hardware
+        // exists — software encode would destroy smoothness and phone
+        // performance.
         MediaCodecInfo.VideoCapabilities caps = null;
         MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+        MediaCodecInfo chosen = null;
+        boolean chosenHardware = false;
         for (MediaCodecInfo info : list.getCodecInfos()) {
             if (!info.isEncoder()) continue;
+            boolean supports = false;
             for (String type : info.getSupportedTypes()) {
-                if (mime.equals(type)) {
-                    String name = info.getName();
-                    boolean software = name.startsWith("OMX.google")
-                            || name.startsWith("c2.android");
-                    if (caps == null || !software) {
-                        try {
-                            caps = info.getCapabilitiesForType(type).getVideoCapabilities();
-                            p.encoderName = name;
-                        } catch (Exception ignored) { }
-                    }
-                    if (!software) break;
-                }
+                if (mime.equals(type)) { supports = true; break; }
             }
-            if (caps != null && !p.encoderName.startsWith("OMX.google")
-                    && !p.encoderName.startsWith("c2.android")) break;
+            if (!supports) continue;
+            boolean hardware = isHardwareEncoder(info);
+            if (chosen == null || (hardware && !chosenHardware)) {
+                chosen = info;
+                chosenHardware = hardware;
+                if (hardware) break;
+            }
+        }
+        if (chosen != null) {
+            try {
+                caps = chosen.getCapabilitiesForType(mime).getVideoCapabilities();
+                p.encoderName = chosen.getName();
+            } catch (Exception ignored) { }
         }
 
         int alignW = 2, alignH = 2;
@@ -531,16 +566,7 @@ public class MainActivity extends Activity {
 
         int wantedFps = FPS_OPTIONS[fpsIndex];
         p.wantedFps = wantedFps;
-        p.fps = wantedFps;
-        // Smoothness: never ask for more FPS than the display itself
-        // refreshes at. Frames above the refresh rate cannot exist, so
-        // asking for them only makes frame timing irregular.
         int refresh = Math.round(displayRefreshRate());
-        if (refresh > 0 && p.fps > refresh) {
-            p.fps = refresh;
-            p.warning = "Display refresh is " + refresh + " Hz, so recording "
-                    + "uses " + refresh + " FPS (real frames only).";
-        }
         if (caps != null) {
             try {
                 p.sizeSupported = caps.isSizeSupported(w, h);
@@ -558,28 +584,37 @@ public class MainActivity extends Activity {
                     try { rates = caps.getSupportedFrameRatesFor(h, w); }
                     catch (Exception ignored2) { }
                 }
-                if (rates != null) {
-                    p.encoderMaxFps = rates.getUpper();
-                    int maxFps = (int) Math.floor(rates.getUpper());
-                    if (p.fps > maxFps && maxFps > 0) {
-                        p.fps = maxFps;
-                        String encWarn = "Encoder max at this size is " + maxFps
-                                + " FPS, so recording will use " + maxFps
-                                + " FPS (real, not fake).";
-                        p.warning = p.warning.isEmpty() ? encWarn : p.warning + "\n" + encWarn;
-                    }
-                }
+                if (rates != null) p.encoderMaxFps = rates.getUpper();
             } catch (Exception e) {
                 p.sizeSupported = false;
             }
+        }
+        // Smoothness: clean display-refresh divisor only, never above
+        // the refresh rate or the encoder's real max, never judder
+        // values like 47 FPS on a 120 Hz panel.
+        p.fps = snapFpsToDivisor(wantedFps, refresh, p.encoderMaxFps);
+        if (p.fps < wantedFps) {
+            StringBuilder warn = new StringBuilder();
+            if (refresh > 0 && wantedFps > refresh) {
+                warn.append("Display refresh is ").append(refresh)
+                    .append(" Hz. ");
+            }
+            if (p.encoderMaxFps > 0 && wantedFps > Math.floor(p.encoderMaxFps)) {
+                warn.append("Encoder max at this size is ~")
+                    .append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
+                    .append(" FPS. ");
+            }
+            warn.append("Recording uses ").append(p.fps)
+                .append(" FPS (clean frame timing, real frames only).");
+            p.warning = warn.toString();
         }
 
         // Bitrate estimate for display only. The service recomputes it
         // from the ACTUAL encoder size after any fallback shrink, so a
         // shrunk size can never keep a big-size bitrate (v0.2.0 bug:
         // 132 MB for 52 s). VBR + smart caps keep typical screen
-        // content around 10-25 MB/min.
-        double bpp = codecIndex == 1 ? 0.03 : 0.045;
+        // content; game motion gets peer-level bitrate (v0.2.5).
+        double bpp = codecIndex == 1 ? 0.05 : 0.07;
         // Adaptive bitrate (v0.2.4): above 60 FPS the bitrate grows
         // sublinearly, so 120 FPS no longer doubles the file size
         // (v0.2.3 gave ~41 MB/min at 720x1600/120). Motion quality is
@@ -587,8 +622,15 @@ public class MainActivity extends Activity {
         double effFps = Math.min(p.fps, 60) + 0.35 * Math.max(0, p.fps - 60);
         long br = (long) ((double) w * h * effFps * bpp
                 * BITRATE_FACTORS[bitrateIndex]);
+        if (gameMode && bitrateIndex == 0) {
+            // Game quality floor: ~6 Mbps at 720x1600@60, scaled by
+            // size/FPS. Fast game motion at the old 3.1 Mbps was blocky.
+            long floor = (long) (6_000_000.0 * ((double) w * h / (720.0 * 1600.0))
+                    * (effFps / 60.0));
+            br = Math.max(br, floor);
+        }
         br = Math.max(1_000_000L,
-                Math.min((long) (8_000_000L * BITRATE_FACTORS[bitrateIndex]), br));
+                Math.min((long) (12_000_000L * BITRATE_FACTORS[bitrateIndex]), br));
         if (caps != null) {
             Range<Integer> brRange = caps.getBitrateRange();
             if (brRange != null) br = brRange.clamp((int) br);
@@ -655,8 +697,30 @@ public class MainActivity extends Activity {
         refreshState();
     }
 
+    private boolean minimisedForRecording = false;
+
     private void refreshState() {
         boolean recording = RecorderService.isRecording();
+        if (countingDown) {
+            if (RecorderService.isCountingDown()) {
+                countdownText.setText(
+                        String.valueOf(RecorderService.countdownSecondsLeft()));
+            } else if (recording) {
+                countingDown = false;
+                countdownOverlay.setVisibility(View.GONE);
+                if (!minimisedForRecording) {
+                    minimisedForRecording = true;
+                    // Minimise so the recording captures the real
+                    // screen, not this app.
+                    moveTaskToBack(true);
+                }
+            } else {
+                // Countdown cancelled/failed in the service.
+                countingDown = false;
+                countdownOverlay.setVisibility(View.GONE);
+            }
+        }
+        if (!recording && !countingDown) minimisedForRecording = false;
         boolean busy = recording || countingDown;
         recordButton.setEnabled(!busy);
         recordButton.setAlpha(busy ? 0.45f : 1f);
@@ -767,35 +831,28 @@ public class MainActivity extends Activity {
         startCountdown();
     }
 
+    /**
+     * Countdown runs INSIDE the service (v0.2.5): the foreground
+     * service starts immediately on permission grant, so switching to
+     * a game during the countdown can no longer fail the FGS start
+     * (Android 12+ background FGS restriction). This overlay only
+     * mirrors the service countdown and offers Cancel.
+     */
     private void startCountdown() {
         countingDown = true;
-        final int generation = ++countdownGeneration;
+        countdownGeneration++;
         countdownOverlay.setVisibility(View.VISIBLE);
-        refreshState();
-        final int[] count = {3};
         countdownText.setText("3");
-        Runnable step = new Runnable() {
-            @Override public void run() {
-                if (!countingDown || generation != countdownGeneration) return;
-                count[0]--;
-                if (count[0] <= 0) {
-                    countingDown = false;
-                    countdownOverlay.setVisibility(View.GONE);
-                    launchRecordingService();
-                } else {
-                    countdownText.setText(String.valueOf(count[0]));
-                    uiHandler.postDelayed(this, 1000);
-                }
-            }
-        };
-        uiHandler.postDelayed(step, 1000);
+        refreshState();
+        launchRecordingService();
     }
 
     private void cancelCountdown() {
+        Intent i = new Intent(this, RecorderService.class);
+        i.setAction(RecorderService.ACTION_CANCEL_COUNTDOWN);
+        startService(i);
         countingDown = false;
-        countdownGeneration++;
         countdownOverlay.setVisibility(View.GONE);
-        pendingResultData = null;
         Toast.makeText(this, "Recording cancelled", Toast.LENGTH_SHORT).show();
         refreshState();
     }
@@ -820,12 +877,14 @@ public class MainActivity extends Activity {
                 BITRATE_FACTORS[bitrateIndex]);
         svc.putExtra(RecorderService.EXTRA_WANTED_FPS, p.wantedFps);
         svc.putExtra(RecorderService.EXTRA_GAME_MODE, gameMode);
+        svc.putExtra(RecorderService.EXTRA_START_ROTATION,
+                getWindowManager().getDefaultDisplay().getRotation());
         pendingResultData = null;
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
         else startService(svc);
-        // Minimise so the recording captures the user's real screen,
-        // not this app. Pause/Stop from the notification or by reopening.
-        moveTaskToBack(true);
+        // Stay in front during the countdown so Cancel is visible;
+        // refreshState minimises us once recording actually starts.
+        // Switching to a game manually is equally safe now.
         refreshState();
     }
 
