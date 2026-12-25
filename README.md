@@ -4,8 +4,10 @@ Hardware-direct Android screen recorder — real FPS, no fake frames.
 
 ## Status
 
-Phase 1, v0.2.1. Proper app: professional UI with persisted settings,
+Phase 1, v0.2.2. Proper app: professional UI with persisted settings,
 countdown, audio modes, pause/resume and a recordings list.
+v0.2.2 adds a Smooth (GL) frame-pacing engine (default) next to the
+Direct engine, for A/B smoothness compare on the same scene.
 
 ## Features
 
@@ -23,9 +25,17 @@ countdown, audio modes, pause/resume and a recordings list.
 - **Bitrate** Auto / Low / High (default Auto), VBR with smart caps,
   always computed from the actual encoded size (after any fallback
   shrink), targeting roughly 10-25 MB/min for typical screen content.
+- **Engine** Smooth (GL) by default: the VirtualDisplay renders into a
+  SurfaceTexture and a GL thread draws the latest frame to the encoder
+  on an exact presentation-time grid (GPU scaling, grid-aligned
+  timestamps, latest frame wins, previous frame never repeated).
+  Direct keeps the v0.2.1 path (VirtualDisplay straight into the
+  encoder Surface) for A/B compare. GL failure falls back to Direct
+  with a note.
 - **Smoothness** selected FPS is clamped to the display refresh rate
   and the encoder input is capped at that FPS, so frame timing stays
-  regular. Real frames only, never fake FPS.
+  regular. Real frames only, never fake FPS. Results report engine,
+  real FPS, stable FPS % and worst frame gap for both engines.
 - **Countdown** 3-2-1 with Cancel after screen-capture permission.
 - **Pause / Resume** from the notification and in-app. Samples are
   discarded while paused and timestamps rebased on resume (video
@@ -36,7 +46,9 @@ countdown, audio modes, pause/resume and a recordings list.
 
 ## How it works
 
-`MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer`
+Smooth (GL): `MediaProjection -> VirtualDisplay -> SurfaceTexture ->
+GL frame pacing -> MediaCodec input Surface -> MediaMuxer`
+Direct: `MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer`
 
 - Frames go straight from the compositor into the hardware encoder.
   No CPU frame copies, no software encode, no compression during recording.

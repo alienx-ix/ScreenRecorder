@@ -57,12 +57,15 @@ public class MainActivity extends Activity {
     private static final double[] BITRATE_FACTORS = {1.0, 0.6, 1.6};
     // Codec: 0 = H.264 (global support, default), 1 = HEVC (small size).
     private static final String[] CODEC_LABELS = {"H.264 (Global)", "HEVC (Small size)"};
+    // Engine: 0 = Smooth (GL) frame pacing (default), 1 = Direct (v0.2.1).
+    private static final String[] ENGINE_LABELS = {"Smooth (GL)", "Direct"};
 
     private int resIndex = 2;     // 720p
     private int fpsIndex = 1;     // 60
     private int audioIndex = 0;   // Internal
     private int bitrateIndex = 0; // Auto
     private int codecIndex = 0;   // H.264 (Global)
+    private int engineIndex = 0;  // Smooth (GL)
 
     private boolean night;
     private int colorBg, colorCard, colorText, colorSub, colorAccent,
@@ -73,6 +76,7 @@ public class MainActivity extends Activity {
     private Button[] audioButtons;
     private Button[] bitrateButtons;
     private Button[] codecButtons;
+    private Button[] engineButtons;
     private Button recordButton;
     private Button pauseButton;
     private Button stopButton;
@@ -131,6 +135,7 @@ public class MainActivity extends Activity {
         audioIndex = clamp(p.getInt("audioIndex", 0), AUDIO_LABELS.length);
         bitrateIndex = clamp(p.getInt("bitrateIndex", 0), BITRATE_LABELS.length);
         codecIndex = clamp(p.getInt("codecIndex", 0), CODEC_LABELS.length);
+        engineIndex = clamp(p.getInt("engineIndex", 0), ENGINE_LABELS.length);
     }
 
     private static int clamp(int v, int count) {
@@ -144,6 +149,7 @@ public class MainActivity extends Activity {
                 .putInt("audioIndex", audioIndex)
                 .putInt("bitrateIndex", bitrateIndex)
                 .putInt("codecIndex", codecIndex)
+                .putInt("engineIndex", engineIndex)
                 .apply();
     }
 
@@ -236,7 +242,7 @@ public class MainActivity extends Activity {
         frame.addView(scroll);
 
         root.addView(label("Screen Recorder", 30, true));
-        TextView sub = label("v0.2.1 — hardware-direct record, real FPS, no fake frames.",
+        TextView sub = label("v0.2.2 — Smooth (GL) pacing, real FPS, no fake frames.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
@@ -283,6 +289,10 @@ public class MainActivity extends Activity {
         card.addView(sectionLabel("Codec"));
         codecButtons = new Button[CODEC_LABELS.length];
         card.addView(choiceRow(CODEC_LABELS, codecButtons, i -> codecIndex = i));
+
+        card.addView(sectionLabel("Engine"));
+        engineButtons = new Button[ENGINE_LABELS.length];
+        card.addView(choiceRow(ENGINE_LABELS, engineButtons, i -> engineIndex = i));
 
         card.addView(sectionLabel("Bitrate"));
         bitrateButtons = new Button[BITRATE_LABELS.length];
@@ -551,13 +561,17 @@ public class MainActivity extends Activity {
         for (int i = 0; i < codecButtons.length; i++) {
             styleChoice(codecButtons[i], i == codecIndex);
         }
+        for (int i = 0; i < engineButtons.length; i++) {
+            styleChoice(engineButtons[i], i == engineIndex);
+        }
         Plan p = computePlan();
         int[] disp = displaySize();
         StringBuilder sb = new StringBuilder();
         sb.append("Display: ").append(disp[0]).append("x").append(disp[1])
           .append(" @ ").append(String.format(Locale.US, "%.0f", displayRefreshRate()))
           .append(" Hz\n");
-        sb.append("Record: ").append(p.codecLabel).append(" ")
+        sb.append("Record: ").append(ENGINE_LABELS[engineIndex]).append(", ")
+          .append(p.codecLabel).append(" ")
           .append(p.width).append("x").append(p.height)
           .append(" @ ").append(p.fps).append(" FPS, ~")
           .append(String.format(Locale.US, "%.1f", p.bitrate / 1_000_000.0))
@@ -593,6 +607,7 @@ public class MainActivity extends Activity {
         for (Button b : audioButtons) b.setEnabled(!busy);
         for (Button b : bitrateButtons) b.setEnabled(!busy);
         for (Button b : codecButtons) b.setEnabled(!busy);
+        for (Button b : engineButtons) b.setEnabled(!busy);
         if (recording) {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
@@ -735,6 +750,7 @@ public class MainActivity extends Activity {
         svc.putExtra(RecorderService.EXTRA_DENSITY_DPI, disp[2]);
         svc.putExtra(RecorderService.EXTRA_AUDIO_MODE, audioIndex);
         svc.putExtra(RecorderService.EXTRA_CODEC, codecIndex);
+        svc.putExtra(RecorderService.EXTRA_ENGINE, engineIndex);
         svc.putExtra(RecorderService.EXTRA_BITRATE_FACTOR,
                 BITRATE_FACTORS[bitrateIndex]);
         svc.putExtra(RecorderService.EXTRA_WANTED_FPS, p.wantedFps);
