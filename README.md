@@ -5,7 +5,15 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.2.11, smoothness root-cause fixes after v0.2.10 still felt
+v0.2.12 ALGORITHM REWORK (full rework, algorithm first): fresh
+low-load Direct core — writer thread/queue and per-frame sample
+copy removed, drain threads write straight to MediaMuxer under
+one lock (copy only for pre-format pending samples), minimal
+encoder config only (essential keys + VBR/max-FPS/operating-rate;
+no profile/level/priority/colour/B-frame forcing), meter 1/sec,
+notification 5 s, dynamic sizes/FPS, Format Auto, Auto Best
+margin, any-choice-best guard, Game Mode, heat guard kept.
+Earlier v0.2.11, smoothness root-cause fixes after v0.2.10 still felt
 the same: per-frame WindowManager rotation IPC throttled to 2 s,
 writer thread raised from BACKGROUND (queue starvation), video drain
 off DISPLAY priority, notification updates 500 ms -> 5 s, KEY_LOW_LATENCY

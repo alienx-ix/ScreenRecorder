@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 31; // v0.2.11 smooth-margin Auto Best
+    private static final int AUTO_BEST_VERSION = 32; // v0.2.12 algorithm rework re-analyse
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
     private static final String[] AUDIO_LABELS =
@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             refreshState();
-            uiHandler.postDelayed(this, 500);
+            uiHandler.postDelayed(this, 1000); // v0.2.12 meter max 1/sec
         }
     };
 
@@ -592,7 +592,7 @@ public class MainActivity extends Activity {
         note.setPadding(0, dp(16), 0, 0);
         root.addView(note);
 
-        TextView version = label("1MB Recorder v0.2.11", 12, false);
+        TextView version = label("1MB Recorder v0.2.12", 12, false);
         version.setTextColor(colorSub);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(20), 0, 0);
@@ -1102,7 +1102,7 @@ public class MainActivity extends Activity {
           .append(String.format(Locale.US, "%.0f",
                   p.bitrate / 8.0 * 60 / 1_000_000.0))
           .append(" MB/min max, ").append(AUDIO_LABELS[audioIndex]);
-sb.append("\nSmooth fix v0.2.11: low-load Direct recording.");
+sb.append("\nAlgorithm rework v0.2.12: fresh low-load Direct core.");
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
         refreshState();
