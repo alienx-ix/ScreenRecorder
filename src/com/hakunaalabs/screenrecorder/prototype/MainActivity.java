@@ -47,9 +47,12 @@ public class MainActivity extends Activity {
     private static final int REQ_DELETE = 1004;
     private static final String PREFS = "screen_recorder_settings";
 
-    // Resolution modes: short-side target. 0 = native.
-    private static final int[] RES_SHORT_SIDE = {0, 1080, 720};
-    private static final String[] RES_LABELS = {"Native", "1080p", "720p"};
+    // Resolution modes: short-side target. 0 = native. Order is
+    // largest -> smallest; device analysis / Auto Best rely on it.
+    private static final int[] RES_SHORT_SIDE = {0, 1080, 720, 540, 480};
+    private static final String[] RES_LABELS =
+            {"Native", "1080p", "720p", "540p", "480p"};
+    private static final int AUTO_BEST_VERSION = 27; // v0.2.7
     private static final int[] FPS_OPTIONS = {30, 60, 90, 120};
     private static final String[] AUDIO_LABELS =
             {"Internal", "Microphone", "Internal + Mic", "None"};
@@ -68,6 +71,7 @@ public class MainActivity extends Activity {
     private int codecIndex = 0;   // H.264 (Global)
     private int engineIndex = 1;  // Direct (default)
     private boolean gameMode = false;
+    private int autoBestVersion = 0;
 
     private boolean night;
     private int colorBg, colorCard, colorText, colorSub, colorAccent,
@@ -80,6 +84,7 @@ public class MainActivity extends Activity {
     private Button[] codecButtons;
     private Button[] engineButtons;
     private Button gameModeButton;
+    private Button autoBestButton;
     private Button recordButton;
     private Button pauseButton;
     private Button stopButton;
@@ -140,6 +145,17 @@ public class MainActivity extends Activity {
         codecIndex = clamp(p.getInt("codecIndex", 0), CODEC_LABELS.length);
         engineIndex = clamp(p.getInt("engineIndex", 1), ENGINE_LABELS.length); // Direct default; saved GL choice respected (capped)
         gameMode = p.getBoolean("gameMode", false);
+        autoBestVersion = p.getInt("autoBestVersion", 0);
+        // v0.2.7: first launch / upgrade — the app analyses this
+        // device's real encoder max per size/codec and sets the
+        // Auto Best default itself. Manual changes afterwards are
+        // respected; the Auto Best button re-applies on demand.
+        if (autoBestVersion < AUTO_BEST_VERSION) {
+            if (applyAutoBest()) {
+                autoBestVersion = AUTO_BEST_VERSION;
+                saveSettings();
+            }
+        }
     }
 
     private static int clamp(int v, int count) {
@@ -155,6 +171,7 @@ public class MainActivity extends Activity {
                 .putInt("codecIndex", codecIndex)
                 .putInt("engineIndex", engineIndex)
                 .putBoolean("gameMode", gameMode)
+                .putInt("autoBestVersion", autoBestVersion)
                 .apply();
     }
 
@@ -248,7 +265,7 @@ public class MainActivity extends Activity {
         frame.addView(scroll);
 
         root.addView(label("1MB Recorder", 30, true));
-        TextView sub = label("v0.2.6 — Direct default, GL capped at 60, real FPS, no fake frames.",
+        TextView sub = label("v0.2.7 — Auto Best: device analysed, best default set, real FPS.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
@@ -260,6 +277,26 @@ public class MainActivity extends Activity {
         card.setBackground(rounded(colorCard, 16));
         card.setPadding(dp(14), dp(6), dp(14), dp(14));
         root.addView(card);
+
+        autoBestButton = new Button(this);
+        autoBestButton.setAllCaps(false);
+        autoBestButton.setTextSize(16);
+        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        abLp.setMargins(dp(3), dp(10), dp(3), dp(2));
+        autoBestButton.setLayoutParams(abLp);
+        autoBestButton.setOnClickListener(v -> {
+            if (applyAutoBest()) {
+                autoBestVersion = AUTO_BEST_VERSION;
+                gameMode = false;
+                saveSettings();
+                updateSelectionUi();
+                Toast.makeText(this,
+                        "Auto Best applied from your phone's real encoder max",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        card.addView(autoBestButton);
 
         gameModeButton = new Button(this);
         gameModeButton.setAllCaps(false);
@@ -447,25 +484,24 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Game Mode preset (v0.2.5): one tap = Direct engine (scrcpy
-     * model: VirtualDisplay straight into the encoder, zero extra GPU
-     * pass competing with the game), 720p, stable FPS target 60 snapped
-     * down to a clean display-refresh divisor the encoder can sustain
-     * (never 30 just because the encoder max is 47-59, never judder
-     * FPS like 47), Internal + Mic audio, Auto bitrate. Codec keeps
-     * the user's choice. Tapping again or any manual setting change
-     * exits the preset; the settings themselves stay as they are.
+     * Game Mode preset (v0.2.7): one tap = Direct engine (scrcpy
+     * model, zero extra GPU pass competing with the game), the Auto
+     * Best smooth size from this device's analysed encoder max
+     * (largest size sustaining clean 60 FPS, else highest clean FPS
+     * size — no longer fixed 720p), FPS target 60 snapped to a clean
+     * divisor, Internal + Mic audio, Auto bitrate. Codec keeps the
+     * user's choice. Manual change exits the preset.
      */
     private void toggleGameMode() {
         if (gameMode) {
             gameMode = false;
         } else {
             engineIndex = 1;              // Direct (zero extra GPU pass)
-            resIndex = 2;                 // 720p
+            int auto = autoBestResIndex(codecIndex);
+            if (auto >= 0) resIndex = auto;
             audioIndex = RecorderService.AUDIO_BOTH;
             bitrateIndex = 0;             // Auto
-            fpsIndex = 1;                 // 60; computePlan snaps to a
-                                          // clean divisor <= encoder max
+            fpsIndex = 1;                 // 60 target; clean snap applies
             gameMode = true;
         }
         saveSettings();
@@ -505,91 +541,219 @@ public class MainActivity extends Activity {
         return best > 0 ? best : Math.max(1, cap);
     }
 
-    /** Compute the exact recording plan for the current selection. */
-    private Plan computePlan() {
-        Plan p = new Plan();
-        int[] disp = displaySize();
-        int dw = disp[0], dh = disp[1];
+    // ------------------------------------------------ device analysis
+    // v0.2.7: the app analyses this device itself. For every
+    // candidate size (Native/1080p/720p/540p/480p, aspect-preserving
+    // from the display) x codec (H.264, HEVC if present) it asks the
+    // real hardware encoder: isSizeSupported + supported frame-rate
+    // max, then derives the achievable clean divisor FPS. Result is
+    // cached per display size/refresh, so taps never re-enumerate
+    // codecs.
+
+    static class Cap {
+        int resIndex, width, height, cleanFps;
+        double encoderMaxFps = -1;
+        boolean sizeSupported = false;
+        boolean encoderPresent = false;
+        String encoderName = "unknown";
+        String supportedRanges = "";
+        Range<Integer> bitrateRange;
+    }
+
+    private Cap[][] capCache; // [codec][res]
+    private String capCacheKey = "";
+
+    private int[] sizeForRes(int resIdx, int dw, int dh, int alignW, int alignH) {
         int shortSide = Math.min(dw, dh);
-        int targetShort = RES_SHORT_SIDE[resIndex];
+        int targetShort = RES_SHORT_SIDE[resIdx];
         double scale = 1.0;
         if (targetShort > 0 && targetShort < shortSide) {
             scale = (double) targetShort / shortSide;
         }
         int w = (int) Math.round(dw * scale);
         int h = (int) Math.round(dh * scale);
-
-        String mime = codecIndex == 1
-                ? MediaFormat.MIMETYPE_VIDEO_HEVC
-                : MediaFormat.MIMETYPE_VIDEO_AVC;
-        p.codecLabel = codecIndex == 1 ? "HEVC" : "H.264";
-
-        // Ask the real hardware encoder for the selected codec.
-        // Prefer a hardware-accelerated encoder explicitly (API 29+
-        // isHardwareAccelerated, name heuristic below that) so a
-        // software encoder is never silently chosen while hardware
-        // exists — software encode would destroy smoothness and phone
-        // performance.
-        MediaCodecInfo.VideoCapabilities caps = null;
-        MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
-        MediaCodecInfo chosen = null;
-        boolean chosenHardware = false;
-        for (MediaCodecInfo info : list.getCodecInfos()) {
-            if (!info.isEncoder()) continue;
-            boolean supports = false;
-            for (String type : info.getSupportedTypes()) {
-                if (mime.equals(type)) { supports = true; break; }
-            }
-            if (!supports) continue;
-            boolean hardware = isHardwareEncoder(info);
-            if (chosen == null || (hardware && !chosenHardware)) {
-                chosen = info;
-                chosenHardware = hardware;
-                if (hardware) break;
-            }
-        }
-        if (chosen != null) {
-            try {
-                caps = chosen.getCapabilitiesForType(mime).getVideoCapabilities();
-                p.encoderName = chosen.getName();
-            } catch (Exception ignored) { }
-        }
-
-        int alignW = 2, alignH = 2;
-        if (caps != null) {
-            alignW = Math.max(2, caps.getWidthAlignment());
-            alignH = Math.max(2, caps.getHeightAlignment());
-        }
         w = Math.max(alignW, (w / alignW) * alignW);
         h = Math.max(alignH, (h / alignH) * alignH);
+        return new int[]{w, h};
+    }
+
+    private Cap[][] analyseDevice() {
+        int[] disp = displaySize();
+        int refresh = Math.round(displayRefreshRate());
+        String key = disp[0] + "x" + disp[1] + "@" + refresh;
+        if (capCache != null && key.equals(capCacheKey)) return capCache;
+        Cap[][] caps = new Cap[CODEC_LABELS.length][RES_LABELS.length];
+        MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+        for (int c = 0; c < CODEC_LABELS.length; c++) {
+            String mime = c == 1 ? MediaFormat.MIMETYPE_VIDEO_HEVC
+                    : MediaFormat.MIMETYPE_VIDEO_AVC;
+            MediaCodecInfo chosen = null;
+            boolean chosenHardware = false;
+            for (MediaCodecInfo info : list.getCodecInfos()) {
+                if (!info.isEncoder()) continue;
+                boolean supports = false;
+                for (String type : info.getSupportedTypes()) {
+                    if (mime.equals(type)) { supports = true; break; }
+                }
+                if (!supports) continue;
+                boolean hardware = isHardwareEncoder(info);
+                if (chosen == null || (hardware && !chosenHardware)) {
+                    chosen = info;
+                    chosenHardware = hardware;
+                    if (hardware) break;
+                }
+            }
+            MediaCodecInfo.VideoCapabilities vc = null;
+            String encName = "unknown";
+            if (chosen != null) {
+                try {
+                    vc = chosen.getCapabilitiesForType(mime)
+                            .getVideoCapabilities();
+                    encName = chosen.getName();
+                } catch (Exception ignored) { }
+            }
+            int alignW = 2, alignH = 2;
+            if (vc != null) {
+                alignW = Math.max(2, vc.getWidthAlignment());
+                alignH = Math.max(2, vc.getHeightAlignment());
+            }
+            for (int r = 0; r < RES_LABELS.length; r++) {
+                Cap cap = new Cap();
+                cap.resIndex = r;
+                cap.encoderPresent = vc != null;
+                cap.encoderName = encName;
+                int[] size = sizeForRes(r, disp[0], disp[1], alignW, alignH);
+                cap.width = size[0];
+                cap.height = size[1];
+                if (vc != null) {
+                    try {
+                        cap.sizeSupported = vc.isSizeSupported(cap.width, cap.height);
+                        Range<Integer> sw = vc.getSupportedWidths();
+                        Range<Integer> sh = vc.getSupportedHeights();
+                        if (sw != null && sh != null) {
+                            cap.supportedRanges = "Encoder supports width "
+                                    + sw.getLower() + "-" + sw.getUpper()
+                                    + ", height " + sh.getLower() + "-"
+                                    + sh.getUpper();
+                        }
+                        cap.bitrateRange = vc.getBitrateRange();
+                    } catch (Exception ignored) { }
+                    try {
+                        Range<Double> rates = vc.getSupportedFrameRatesFor(
+                                cap.width, cap.height);
+                        if (rates != null) cap.encoderMaxFps = rates.getUpper();
+                    } catch (Exception ignored) {
+                        // Unsupported size: max unknown, clean FPS stays
+                        // a refresh-only estimate and Auto Best avoids
+                        // unsupported sizes when a supported one exists.
+                    }
+                }
+                cap.cleanFps = snapFpsToDivisor(120, refresh, cap.encoderMaxFps);
+                caps[c][r] = cap;
+            }
+        }
+        capCache = caps;
+        capCacheKey = key;
+        return caps;
+    }
+
+    /**
+     * Auto Best choice from clean FPS per size (largest -> smallest):
+     * largest size sustaining clean 60+ FPS wins (540p60 beats
+     * 720p40); if none reaches 60, highest clean FPS wins, ties go
+     * to the larger size. Unsupported sizes are skipped when any
+     * supported size exists. Returns -1 when nothing is usable.
+     */
+    static int chooseAutoBestIndex(int[] cleanFps, boolean[] supported) {
+        boolean anySupported = false;
+        for (boolean b : supported) if (b) { anySupported = true; break; }
+        for (int i = 0; i < cleanFps.length; i++) {
+            if (anySupported && !supported[i]) continue;
+            if (cleanFps[i] >= 60) return i;
+        }
+        int best = -1;
+        for (int i = 0; i < cleanFps.length; i++) {
+            if (anySupported && !supported[i]) continue;
+            if (best < 0 || cleanFps[i] > cleanFps[best]) best = i;
+        }
+        return best;
+    }
+
+    /** Smallest FPS option that reaches the clean rate (40 -> "60"). */
+    static int fpsOptionIndexForClean(int cleanFps) {
+        for (int i = 0; i < FPS_OPTIONS.length; i++) {
+            if (FPS_OPTIONS[i] >= cleanFps) return i;
+        }
+        return FPS_OPTIONS.length - 1;
+    }
+
+    private int autoBestResIndex(int codecIdx) {
+        Cap[] caps = analyseDevice()[codecIdx];
+        int[] clean = new int[caps.length];
+        boolean[] supported = new boolean[caps.length];
+        boolean anyEncoder = false;
+        for (int i = 0; i < caps.length; i++) {
+            clean[i] = caps[i].cleanFps;
+            supported[i] = caps[i].sizeSupported;
+            if (caps[i].encoderPresent) anyEncoder = true;
+        }
+        if (!anyEncoder) return -1;
+        return chooseAutoBestIndex(clean, supported);
+    }
+
+    /**
+     * Analyse this device and set the Auto Best default: best
+     * smoothness+quality size/FPS for the selected codec, Direct
+     * engine, Auto bitrate. Audio and codec choices are kept
+     * (H.264 stays the global default; HEVC stays an option).
+     */
+    private boolean applyAutoBest() {
+        int auto = autoBestResIndex(codecIndex);
+        if (auto < 0) return false;
+        Cap cap = analyseDevice()[codecIndex][auto];
+        resIndex = auto;
+        fpsIndex = fpsOptionIndexForClean(cap.cleanFps);
+        engineIndex = 1;   // Direct
+        bitrateIndex = 0;  // Auto quality
+        return true;
+    }
+
+    /** Plain-words device max table for one codec. */
+    private String deviceMaxLine(int codecIdx) {
+        Cap[] caps = analyseDevice()[codecIdx];
+        if (!caps[0].encoderPresent) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append("Your phone max (")
+          .append(codecIdx == 1 ? "HEVC" : "H.264").append("): ");
+        for (int i = 0; i < caps.length; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(RES_LABELS[i]).append("=");
+            if (caps[i].encoderMaxFps > 0) {
+                sb.append(caps[i].cleanFps).append(" FPS");
+            } else {
+                sb.append("unsupported");
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Compute the exact recording plan for the current selection. */
+    private Plan computePlan() {
+        Plan p = new Plan();
+        p.codecLabel = codecIndex == 1 ? "HEVC" : "H.264";
+        // Cached device analysis (v0.2.7): no codec enumeration per tap.
+        Cap cap = analyseDevice()[codecIndex][resIndex];
+        int w = cap.width;
+        int h = cap.height;
         p.width = w;
         p.height = h;
-
+        p.encoderName = cap.encoderName;
+        p.encoderMaxFps = cap.encoderMaxFps;
+        p.sizeSupported = cap.sizeSupported;
+        p.supportedRanges = cap.supportedRanges;
         int wantedFps = FPS_OPTIONS[fpsIndex];
         p.wantedFps = wantedFps;
         int refresh = Math.round(displayRefreshRate());
-        if (caps != null) {
-            try {
-                p.sizeSupported = caps.isSizeSupported(w, h);
-                Range<Integer> sw = caps.getSupportedWidths();
-                Range<Integer> sh = caps.getSupportedHeights();
-                if (sw != null && sh != null) {
-                    p.supportedRanges = "Encoder supports width "
-                            + sw.getLower() + "-" + sw.getUpper()
-                            + ", height " + sh.getLower() + "-" + sh.getUpper();
-                }
-                Range<Double> rates = null;
-                try {
-                    rates = caps.getSupportedFrameRatesFor(w, h);
-                } catch (Exception ignored) {
-                    try { rates = caps.getSupportedFrameRatesFor(h, w); }
-                    catch (Exception ignored2) { }
-                }
-                if (rates != null) p.encoderMaxFps = rates.getUpper();
-            } catch (Exception e) {
-                p.sizeSupported = false;
-            }
-        }
         // Smoothness: clean display-refresh divisor only, never above
         // the refresh rate or the encoder's real max, never judder
         // values like 47 FPS on a 120 Hz panel.
@@ -648,10 +812,7 @@ public class MainActivity extends Activity {
         }
         br = Math.max(1_000_000L,
                 Math.min((long) (12_000_000L * BITRATE_FACTORS[bitrateIndex]), br));
-        if (caps != null) {
-            Range<Integer> brRange = caps.getBitrateRange();
-            if (brRange != null) br = brRange.clamp((int) br);
-        }
+        if (cap.bitrateRange != null) br = cap.bitrateRange.clamp((int) br);
         p.bitrate = (int) br;
         return p;
     }
@@ -662,8 +823,42 @@ public class MainActivity extends Activity {
     }
 
     private void updateSelectionUi() {
-        for (int i = 0; i < resButtons.length; i++) styleChoice(resButtons[i], i == resIndex);
-        for (int i = 0; i < fpsButtons.length; i++) styleChoice(fpsButtons[i], i == fpsIndex);
+        Cap[] caps = analyseDevice()[codecIndex];
+        int refresh = Math.round(displayRefreshRate());
+        // Resolution buttons show this phone's real clean max per size.
+        for (int i = 0; i < resButtons.length; i++) {
+            styleChoice(resButtons[i], i == resIndex);
+            resButtons[i].setTextSize(13);
+            resButtons[i].setText(RES_LABELS[i] + "\n"
+                    + (caps[i].encoderMaxFps > 0
+                            ? caps[i].cleanFps + " FPS max" : "unsupported"));
+        }
+        // FPS buttons: unsustainable options are disabled/marked with
+        // the real effective rate, never silently forced. An option
+        // stays enabled only if it reaches a higher clean rate than
+        // the previous option (60 -> 40 stays enabled, 90/120 do not).
+        // GL options above 60 are disabled (GL hard cap, v0.2.6).
+        int prevEffective = -1;
+        for (int i = 0; i < fpsButtons.length; i++) {
+            styleChoice(fpsButtons[i], i == fpsIndex);
+            int option = FPS_OPTIONS[i];
+            boolean glBlocked = engineIndex == 0 && option > 60;
+            int effective = snapFpsToDivisor(
+                    glBlocked ? 60 : option, refresh,
+                    caps[resIndex].encoderMaxFps);
+            boolean enabled = !glBlocked && effective > prevEffective;
+            fpsButtons[i].setEnabled(enabled);
+            fpsButtons[i].setAlpha(enabled ? 1f : 0.4f);
+            fpsButtons[i].setTextSize(13);
+            if (glBlocked) {
+                fpsButtons[i].setText(option + "\nGL max 60");
+            } else if (effective < option) {
+                fpsButtons[i].setText(option + " \u2192 " + effective);
+            } else {
+                fpsButtons[i].setText(String.valueOf(option));
+            }
+            prevEffective = Math.max(prevEffective, effective);
+        }
         for (int i = 0; i < audioButtons.length; i++) {
             styleChoice(audioButtons[i], i == audioIndex);
         }
@@ -676,6 +871,16 @@ public class MainActivity extends Activity {
         for (int i = 0; i < engineButtons.length; i++) {
             styleChoice(engineButtons[i], i == engineIndex);
         }
+        int autoIdx = autoBestResIndex(codecIndex);
+        if (autoIdx >= 0) {
+            autoBestButton.setText("Auto Best: " + RES_LABELS[autoIdx]
+                    + " \u2022 " + caps[autoIdx].cleanFps
+                    + " FPS \u2022 Direct (device analysed)");
+        } else {
+            autoBestButton.setText("Auto Best (device analysed)");
+        }
+        autoBestButton.setBackground(rounded(colorUnselected, 14));
+        autoBestButton.setTextColor(colorText);
         gameModeButton.setText(gameMode ? "Game Mode: ON" : "Game Mode");
         gameModeButton.setBackground(rounded(gameMode ? colorAccent : colorUnselected, 14));
         gameModeButton.setTextColor(gameMode ? Color.WHITE : colorText);
@@ -685,11 +890,19 @@ public class MainActivity extends Activity {
         sb.append("Display: ").append(disp[0]).append("x").append(disp[1])
           .append(" @ ").append(String.format(Locale.US, "%.0f", displayRefreshRate()))
           .append(" Hz\n");
-        if (gameMode) sb.append("Game Mode: ON (stable FPS target)\n");
+        String maxLine = deviceMaxLine(codecIndex);
+        if (!maxLine.isEmpty()) sb.append(maxLine).append("\n");
+        String otherMax = deviceMaxLine(codecIndex == 1 ? 0 : 1);
+        if (!otherMax.isEmpty()) sb.append(otherMax).append("\n");
+        if (gameMode) sb.append("Game Mode: ON (Auto Best smooth size, stable FPS target)\n");
         sb.append("Engine: ").append(ENGINE_LABELS[engineIndex])
           .append("  Selected FPS: ").append(p.wantedFps)
           .append("  Effective FPS: ").append(p.fps).append("\n");
-        sb.append("Recommended: Direct, 60 FPS for smooth scroll/game.\n");
+        if (autoIdx >= 0) {
+            sb.append("Auto Best default: Direct, ").append(RES_LABELS[autoIdx])
+              .append(", ").append(caps[autoIdx].cleanFps)
+              .append(" FPS (set from your phone's real max).\n");
+        }
         sb.append("Record: ").append(p.codecLabel).append(" ")
           .append(p.width).append("x").append(p.height)
           .append(" @ ").append(p.fps).append(" FPS, ~")
@@ -742,18 +955,27 @@ public class MainActivity extends Activity {
         }
         if (!recording && !countingDown) minimisedForRecording = false;
         boolean busy = recording || countingDown;
+        if (!busy && fpsButtons != null && fpsButtons.length > 0
+                && !fpsButtons[0].isEnabled()) {
+            // Recording just ended: restore sustainable FPS buttons.
+            updateSelectionUi();
+            return;
+        }
         recordButton.setEnabled(!busy);
         recordButton.setAlpha(busy ? 0.45f : 1f);
         pauseButton.setEnabled(recording);
         stopButton.setEnabled(recording);
         pauseButton.setText(RecorderService.isPaused() ? "Resume" : "Pause");
         for (Button b : resButtons) b.setEnabled(!busy);
-        for (Button b : fpsButtons) b.setEnabled(!busy);
+        if (busy) {
+            for (Button b : fpsButtons) b.setEnabled(false);
+        }
         for (Button b : audioButtons) b.setEnabled(!busy);
         for (Button b : bitrateButtons) b.setEnabled(!busy);
         for (Button b : codecButtons) b.setEnabled(!busy);
         for (Button b : engineButtons) b.setEnabled(!busy);
         gameModeButton.setEnabled(!busy);
+        autoBestButton.setEnabled(!busy);
         if (recording) {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
@@ -897,6 +1119,8 @@ public class MainActivity extends Activity {
                 BITRATE_FACTORS[bitrateIndex]);
         svc.putExtra(RecorderService.EXTRA_WANTED_FPS, p.wantedFps);
         svc.putExtra(RecorderService.EXTRA_GAME_MODE, gameMode);
+        svc.putExtra(RecorderService.EXTRA_DEVICE_MAX_NOTE,
+                deviceMaxLine(codecIndex));
         svc.putExtra(RecorderService.EXTRA_START_ROTATION,
                 getWindowManager().getDefaultDisplay().getRotation());
         pendingResultData = null;

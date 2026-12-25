@@ -35,15 +35,17 @@ option with actual-size bitrate; v0.2.0 Phase 1 proper app.
 
 ## Features
 
-- **Resolution** Native / 1080p / 720p (default 720p), orientation
-  from the display at record start (landscape game started in
-  landscape records landscape), and **frame rate** 30 / 60 / 90 / 120
-  FPS (default 60) snapped to a clean refresh divisor the hardware
-  encoder actually supports — encoder name and supported ranges are
-  shown in the UI.
-- **Game Mode** one-tap preset: Direct engine, 720p, stable divisor
-  FPS up to 60, Internal + Mic, Auto quality bitrate. Any manual
-  setting change exits the preset.
+- **Auto Best** device analysis (cached): per-size/codec encoder
+  max -> clean FPS table in the UI and result; default set by the
+  app on first launch/upgrade, re-appliable by button.
+- **Resolution** Native / 1080p / 720p / 540p / 480p (default =
+  Auto Best), orientation from the display at record start, and
+  **frame rate** 30 / 60 / 90 / 120 FPS snapped to a clean refresh
+  divisor the hardware encoder actually supports; unsustainable
+  options disabled/marked with the real effective rate.
+- **Game Mode** one-tap preset: Direct engine, Auto Best smooth
+  size, stable divisor FPS up to 60, Internal + Mic, Auto quality
+  bitrate. Any manual setting change exits the preset.
 - **Engine** Direct default (recommended 60 FPS for scroll/game). Smooth (GL), hard-capped at 60 FPS: VirtualDisplay -> SurfaceTexture ->
   GL thread draws the latest frame to the encoder on an exact
   presentation-time grid (buffer always consumed, latest wins,

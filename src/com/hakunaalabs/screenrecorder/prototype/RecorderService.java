@@ -65,10 +65,11 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
 /**
- * 1MB Recorder v0.2.5: best-algorithm hybrid. Game Mode uses the
- * Direct engine (scrcpy model: VirtualDisplay straight into the
- * encoder Surface, encoder-side FPS cap, zero extra GPU pass);
- * Smooth (GL) frame pacing stays the default for scroll/tutorial.
+ * 1MB Recorder v0.2.7: device-analysed Auto Best default (app queries
+ * the hardware encoder max per size/codec and sets the best
+ * smoothness+quality default itself). Game Mode uses the Auto Best
+ * smooth size on the Direct engine (zero extra GPU pass); Smooth
+ * (GL) frame pacing is capped at 60 FPS.
  * Clean display-refresh divisor FPS only (no judder values), quality
  * bitrate, hardware encoder verified, countdown inside the service.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
@@ -106,6 +107,7 @@ public class RecorderService extends Service {
     public static final String EXTRA_ENGINE = "engine";
     public static final String EXTRA_GAME_MODE = "gameMode";
     public static final String EXTRA_START_ROTATION = "startRotation";
+    public static final String EXTRA_DEVICE_MAX_NOTE = "deviceMaxNote";
 
     public static final int ENGINE_SMOOTH_GL = 0;
     public static final int ENGINE_DIRECT = 1;
@@ -189,6 +191,7 @@ public class RecorderService extends Service {
     private int audioModeEffective = AUDIO_NONE;
     private String audioWarning = "";
     private boolean gameMode = false;
+    private String deviceMaxNote = "";
     private String thermalNote = "";
     private int thermalStep = 0; // 0 none, 1 = 75% bitrate, 2 = 60%
     private PowerManager.OnThermalStatusChangedListener thermalListener;
@@ -384,6 +387,8 @@ public class RecorderService extends Service {
         // divisor-snaps; this is the last line of defence).
         if (engineRequested == ENGINE_SMOOTH_GL && fps > 60) fps = 60;
         gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);
+        deviceMaxNote = intent.getStringExtra(EXTRA_DEVICE_MAX_NOTE);
+        if (deviceMaxNote == null) deviceMaxNote = "";
         startRotation = intent.getIntExtra(EXTRA_START_ROTATION, 0);
         bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
         if (bitrateFactor <= 0) bitrateFactor = 1.0;
@@ -1578,6 +1583,9 @@ public class RecorderService extends Service {
                 }
             }
             result += "\nEncoder: " + encoderNameEffective;
+            if (!deviceMaxNote.isEmpty()) {
+                result += "\n" + deviceMaxNote;
+            }
             if (rotatedMidRecord) {
                 result += "\nNote: phone rotated during recording; "
                         + "capture size stayed " + width + "x" + height
