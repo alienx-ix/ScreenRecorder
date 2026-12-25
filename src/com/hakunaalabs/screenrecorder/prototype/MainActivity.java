@@ -242,7 +242,7 @@ public class MainActivity extends Activity {
         frame.addView(scroll);
 
         root.addView(label("Screen Recorder", 30, true));
-        TextView sub = label("v0.2.2 — Smooth (GL) pacing, real FPS, no fake frames.",
+        TextView sub = label("v0.2.3 — Smooth (GL) pacing, real FPS, no fake frames.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));

@@ -32,6 +32,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.Process;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.opengl.EGL14;
@@ -57,9 +58,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 
 /**
- * Screen recording v0.2.2: Smooth (GL) frame-pacing engine by default,
+ * Screen recording v0.2.3: optimized Smooth (GL) frame-pacing engine by default,
  * Direct hardware path (v0.2.1) selectable for A/B compare.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer,
  * with optional AAC audio (internal playback capture, microphone, or both
@@ -147,6 +150,7 @@ public class RecorderService extends Service {
     private Thread videoDrainThread;
     private Thread audioInputThread;
     private Thread audioDrainThread;
+    private Thread writerThread;
     private File tempFile;
     private String displayName;
     private int width, height, fps;
@@ -171,25 +175,40 @@ public class RecorderService extends Service {
     private volatile long stopSignalElapsed = 0;
     private final AtomicInteger drainsRemaining = new AtomicInteger(0);
 
-    // Muxer gating state, all guarded by muxerLock.
-    private final Object muxerLock = new Object();
+    // Muxer state is owned by the single writer thread (v0.2.3): drain
+    // threads only enqueue copied samples, so file writes can never
+    // stall the encoder drain. Track formats and the video-only
+    // watchdog travel through the same queue, preserving order.
+    // Queue-full policy: offer with a short timeout; on timeout drop
+    // (counted) rather than deadlock or stall the encoder. The queue
+    // holds ~4 s of samples, so this only triggers under extreme
+    // storage pressure; a dropped non-keyframe may artifact until the
+    // next keyframe, which beats a frozen recording.
+    private static final int WRITE_QUEUE_CAPACITY = 240;
+    private final BlockingQueue<WriteItem> writeQueue =
+            new ArrayBlockingQueue<>(WRITE_QUEUE_CAPACITY);
+    private final ArrayDeque<WriteItem> pendingSamples = new ArrayDeque<>();
+    private final ArrayDeque<byte[]> sampleBufferPool = new ArrayDeque<>();
     private MediaFormat videoTrackFormat;
     private MediaFormat audioTrackFormat;
     private int videoTrackIndex = -1;
     private int audioTrackIndex = -1;
-    private boolean muxerStarted = false;
-    private long samplesWritten = 0;
-    private final ArrayDeque<QueuedSample> queuedSamples = new ArrayDeque<>();
+    private volatile boolean muxerStarted = false;
+    private volatile boolean videoFormatKnown = false;
+    private volatile boolean audioFormatKnown = false;
+    private final AtomicBoolean videoOnlyStartQueued = new AtomicBoolean(false);
+    private volatile long samplesWritten = 0;
+    private volatile long samplesDropped = 0;
 
-    private static class QueuedSample {
-        final boolean audio;
-        final byte[] data;
-        final MediaCodec.BufferInfo info;
-        QueuedSample(boolean audio, byte[] data, MediaCodec.BufferInfo info) {
-            this.audio = audio;
-            this.data = data;
-            this.info = info;
-        }
+    private static class WriteItem {
+        static final int SAMPLE = 0, FORMAT = 1, START_VIDEO_ONLY = 2, POISON = 3;
+        int type;
+        boolean audio;
+        byte[] data;
+        int size;
+        final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        MediaFormat format;
+        CountDownLatch done;
     }
 
     // Video PTS transform: output = raw - videoPtsOffsetUs.
@@ -286,15 +305,18 @@ public class RecorderService extends Service {
         stableIntervalCount = 0;
         worstGapUs = 0;
         actualBitrate = 0;
-        synchronized (muxerLock) {
-            videoTrackFormat = null;
-            audioTrackFormat = null;
-            videoTrackIndex = -1;
-            audioTrackIndex = -1;
-            muxerStarted = false;
-            samplesWritten = 0;
-            queuedSamples.clear();
-        }
+        videoTrackFormat = null;
+        audioTrackFormat = null;
+        videoTrackIndex = -1;
+        audioTrackIndex = -1;
+        muxerStarted = false;
+        videoFormatKnown = false;
+        audioFormatKnown = false;
+        videoOnlyStartQueued.set(false);
+        samplesWritten = 0;
+        samplesDropped = 0;
+        writeQueue.clear();
+        pendingSamples.clear();
 
         width = intent.getIntExtra(EXTRA_WIDTH, 720);
         height = intent.getIntExtra(EXTRA_HEIGHT, 1280);
@@ -424,6 +446,8 @@ public class RecorderService extends Service {
         // 6) Drain threads. Audio starts before the VirtualDisplay so
         //    audio PTS 0 roughly matches the first video frame.
         stage = "start drain threads";
+        writerThread = new Thread(this::writerLoop, "recorder-writer");
+        writerThread.start();
         drainsRemaining.set(audioEnabled ? 2 : 1);
         videoDrainThread = new Thread(this::videoDrainLoop, "recorder-video-drain");
         videoDrainThread.start();
@@ -437,14 +461,15 @@ public class RecorderService extends Service {
         stage = "create virtual display";
         // 7) VirtualDisplay renders the screen straight into the
         //    encoder Surface. Zero CPU frame copies.
-        // GL engine: VD renders at capture (requested) size into the
-        // SurfaceTexture; GPU scales to encoder size with grid pacing.
+        // GL engine: VD renders at encoder size into the
+        // SurfaceTexture; GL thread paces frames onto the grid.
         // Direct engine: VD renders straight into the encoder Surface.
         boolean useGl = glEngine != null && glCaptureSurface != null;
+        // v0.2.3: capture size = final encoder size in BOTH engines
+        // (after any fallback shrink), so the GL quad is 1:1 and no
+        // GPU scaling step runs per frame. Aspect is unchanged.
         virtualDisplay = projection.createVirtualDisplay(
-                "ScreenRecorder",
-                useGl ? requestedWidth : width,
-                useGl ? requestedHeight : height,
+                "ScreenRecorder", width, height,
                 densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 useGl ? glCaptureSurface : inputSurface, null, handler);
@@ -561,6 +586,14 @@ public class RecorderService extends Service {
                 // Cap frames fed to the encoder at the selected FPS:
                 // smoother timing, less encoder load.
                 format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
+                // No B-frames: encoder never holds a frame back
+                // waiting for a future one; timing stays regular.
+                format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                // Low-latency encode: frames come out immediately
+                // instead of being buffered inside the encoder.
+                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
             }
         }
         // Deliberately NO KEY_REPEAT_PREVIOUS_FRAME_AFTER: duplicate
@@ -675,6 +708,7 @@ public class RecorderService extends Service {
 
     /** Reads PCM, mixes when both sources are on, feeds the AAC encoder. */
     private void audioInputLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         int chunkBytes = AUDIO_CHUNK_FRAMES * AUDIO_CHANNELS * 2;
         byte[] micBuf = new byte[chunkBytes];
         byte[] intBuf = new byte[chunkBytes];
@@ -765,6 +799,7 @@ public class RecorderService extends Service {
     }
 
     private void audioDrainLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         try {
             while (!finished.get()) {
@@ -802,78 +837,140 @@ public class RecorderService extends Service {
 
     // ------------------------------------------------------------- muxer core
 
-    /** Registers a track format; starts the muxer when all tracks known. */
+    /** Enqueues a track format; the writer starts the muxer. */
     private void onTrackFormat(boolean audio, MediaFormat format) {
-        synchronized (muxerLock) {
-            if (audio) {
-                if (audioTrackFormat == null) audioTrackFormat = format;
-            } else {
-                if (videoTrackFormat == null) videoTrackFormat = format;
-            }
-            boolean audioNeeded = audioModeEffective != AUDIO_NONE;
-            if (muxerStarted || muxer == null) return;
-            if (videoTrackFormat == null) return;
-            if (audioNeeded && audioTrackFormat == null) return;
-            videoTrackIndex = muxer.addTrack(videoTrackFormat);
-            if (audioNeeded) audioTrackIndex = muxer.addTrack(audioTrackFormat);
-            muxer.start();
-            muxerStarted = true;
-            // Flush buffered samples in arrival order.
-            QueuedSample s;
-            while ((s = queuedSamples.poll()) != null) {
-                writeSampleLocked(s.audio, s.data, s.info);
-            }
-        }
+        if (audio) audioFormatKnown = true; else videoFormatKnown = true;
+        WriteItem item = new WriteItem();
+        item.type = WriteItem.FORMAT;
+        item.audio = audio;
+        item.format = format;
+        enqueue(item, true);
     }
 
     /**
      * Watchdog: if the audio track format never arrives (audio encoder
      * died silently), start the muxer video-only after 3 s instead of
-     * buffering forever and losing the whole recording. Late audio
-     * samples are then dropped by writeSampleLocked (no track).
+     * buffering forever and losing the whole recording.
      */
     private void maybeStartMuxerWithoutAudio() {
-        synchronized (muxerLock) {
-            if (muxerStarted || muxer == null || videoTrackFormat == null) return;
-            if (audioModeEffective == AUDIO_NONE || audioTrackFormat != null) return;
-            if (elapsedActiveMs() < 3000) return;
-            audioWarning = "Audio off: audio track never started; video only.";
-            audioModeEffective = AUDIO_NONE;
-            videoTrackIndex = muxer.addTrack(videoTrackFormat);
-            muxer.start();
-            muxerStarted = true;
-            QueuedSample s;
-            while ((s = queuedSamples.poll()) != null) {
-                writeSampleLocked(s.audio, s.data, s.info);
-            }
-        }
+        if (muxerStarted || !videoFormatKnown || audioFormatKnown) return;
+        if (audioModeEffective == AUDIO_NONE) return;
+        if (elapsedActiveMs() < 3000) return;
+        if (!videoOnlyStartQueued.compareAndSet(false, true)) return;
+        WriteItem item = new WriteItem();
+        item.type = WriteItem.START_VIDEO_ONLY;
+        enqueue(item, true);
     }
 
+    private void enqueue(WriteItem item, boolean important) {
+        try {
+            if (writeQueue.offer(item, important ? 500 : 100,
+                    TimeUnit.MILLISECONDS)) return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        samplesDropped++;
+        recycle(item);
+    }
+
+    private byte[] obtainSampleBuffer(int size) {
+        synchronized (sampleBufferPool) {
+            byte[] b = sampleBufferPool.poll();
+            if (b != null && b.length >= size) return b;
+        }
+        return new byte[size];
+    }
+
+    private void recycle(WriteItem item) {
+        if (item.data != null && item.data.length <= 1_000_000) {
+            synchronized (sampleBufferPool) {
+                if (sampleBufferPool.size() < 64) sampleBufferPool.add(item.data);
+            }
+        }
+        item.data = null;
+    }
+
+    /** Copies the sample (pooled buffer) and enqueues for the writer. */
     private void writeSample(boolean audio, ByteBuffer buffer,
                              MediaCodec.BufferInfo info, long outPtsUs) {
-        byte[] data = new byte[info.size];
+        WriteItem item = new WriteItem();
+        item.type = WriteItem.SAMPLE;
+        item.audio = audio;
+        item.data = obtainSampleBuffer(info.size);
+        item.size = info.size;
         buffer.position(info.offset);
         buffer.limit(info.offset + info.size);
-        buffer.get(data);
-        MediaCodec.BufferInfo copy = new MediaCodec.BufferInfo();
-        copy.set(0, data.length, outPtsUs, info.flags);
-        synchronized (muxerLock) {
-            if (muxerStarted) {
-                writeSampleLocked(audio, data, copy);
-            } else if (queuedSamples.size() < MAX_QUEUED_SAMPLES) {
-                queuedSamples.add(new QueuedSample(audio, data, copy));
+        buffer.get(item.data, 0, info.size);
+        item.info.set(0, info.size, outPtsUs, info.flags);
+        boolean keyFrame =
+                (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+        enqueue(item, audio || keyFrame);
+    }
+
+    /** Single writer thread: owns every MediaMuxer call. */
+    private void writerLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
+        try {
+            while (true) {
+                WriteItem item = writeQueue.take();
+                if (item.type == WriteItem.POISON) {
+                    // All prior items processed: queue fully flushed.
+                    if (item.done != null) item.done.countDown();
+                    return;
+                } else if (item.type == WriteItem.FORMAT) {
+                    if (item.audio) {
+                        if (audioTrackFormat == null) audioTrackFormat = item.format;
+                    } else {
+                        if (videoTrackFormat == null) videoTrackFormat = item.format;
+                    }
+                    maybeStartMuxer(false);
+                } else if (item.type == WriteItem.START_VIDEO_ONLY) {
+                    maybeStartMuxer(true);
+                } else {
+                    if (muxerStarted) {
+                        writeSampleWriter(item);
+                        recycle(item);
+                    } else if (pendingSamples.size() < MAX_QUEUED_SAMPLES) {
+                        pendingSamples.add(item);
+                    } else {
+                        samplesDropped++;
+                        recycle(item);
+                    }
+                }
             }
-            // If the queue is full the muxer never started (a track
-            // format never arrived); dropping beats crashing/hanging.
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
-    private void writeSampleLocked(boolean audio, byte[] data,
-                                   MediaCodec.BufferInfo info) {
-        int track = audio ? audioTrackIndex : videoTrackIndex;
+    /** Writer-thread only. Starts muxer when tracks are known. */
+    private void maybeStartMuxer(boolean forceVideoOnly) {
+        if (muxerStarted || muxer == null || videoTrackFormat == null) return;
+        boolean audioNeeded = audioModeEffective != AUDIO_NONE;
+        if (audioNeeded && audioTrackFormat == null && !forceVideoOnly) return;
+        if (audioNeeded && audioTrackFormat == null) {
+            audioWarning = "Audio off: audio track never started; video only.";
+            audioModeEffective = AUDIO_NONE;
+            audioNeeded = false;
+        }
+        videoTrackIndex = muxer.addTrack(videoTrackFormat);
+        if (audioNeeded) audioTrackIndex = muxer.addTrack(audioTrackFormat);
+        muxer.start();
+        muxerStarted = true;
+        WriteItem s;
+        while ((s = pendingSamples.poll()) != null) {
+            writeSampleWriter(s); // drops audio if no audio track
+            recycle(s);
+        }
+    }
+
+    /** Writer-thread only. */
+    private void writeSampleWriter(WriteItem item) {
+        int track = item.audio ? audioTrackIndex : videoTrackIndex;
         if (track < 0 || muxer == null) return;
         try {
-            muxer.writeSampleData(track, ByteBuffer.wrap(data), info);
+            muxer.writeSampleData(track,
+                    ByteBuffer.wrap(item.data, 0, item.size), item.info);
             samplesWritten++;
         } catch (Exception e) {
             if (lastError.isEmpty() && !stopping.get()) {
@@ -882,9 +979,31 @@ public class RecorderService extends Service {
         }
     }
 
+    /** Flushes the writer queue fully before the muxer is stopped. */
+    private void flushWriter() {
+        Thread t = writerThread;
+        if (t == null) return;
+        WriteItem poison = new WriteItem();
+        poison.type = WriteItem.POISON;
+        poison.done = new CountDownLatch(1);
+        try {
+            // Poison goes last: everything enqueued before it is
+            // written first. Drains have already finished, so no new
+            // samples can arrive behind it.
+            if (writeQueue.offer(poison, 5, TimeUnit.SECONDS)) {
+                poison.done.await(5, TimeUnit.SECONDS);
+            }
+            t.join(5000);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        writerThread = null;
+    }
+
     // ------------------------------------------------------------ video drain
 
     private void videoDrainLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         try {
             while (!finished.get()) {
@@ -1021,12 +1140,9 @@ public class RecorderService extends Service {
 
     private void finishAndPublish() {
         if (!finished.compareAndSet(false, true)) return;
-        boolean wasMuxerStarted;
-        long written;
-        synchronized (muxerLock) {
-            wasMuxerStarted = muxerStarted;
-            written = samplesWritten;
-        }
+        flushWriter(); // every queued sample written before muxer stop
+        boolean wasMuxerStarted = muxerStarted;
+        long written = samplesWritten;
         try {
             if (muxer != null) {
                 if (wasMuxerStarted && written > 0) {
@@ -1101,6 +1217,10 @@ public class RecorderService extends Service {
                 result += "\nNote: " + wantedFps + " FPS selected, recorded at "
                         + fps + " FPS (display/encoder real limit).";
             }
+            if (samplesDropped > 0) {
+                result += "\nNote: " + samplesDropped
+                        + " samples dropped under storage pressure.";
+            }
             if (!audioWarning.isEmpty()) result += "\nNote: " + audioWarning;
             lastError = "";
         } else if (lastError.isEmpty()) {
@@ -1161,6 +1281,7 @@ public class RecorderService extends Service {
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) { }
         if (glEngine != null) { glEngine.shutdown(); glEngine = null; }
         glCaptureSurface = null;
+        flushWriter();
         try { if (encoder != null) { encoder.stop(); encoder.release(); } } catch (Exception ignored) { }
         releaseAudioQuietly();
         try { if (inputSurface != null) inputSurface.release(); } catch (Exception ignored) { }
@@ -1184,9 +1305,9 @@ public class RecorderService extends Service {
 
     /**
      * GL frame-pacing engine (v0.2.2). VirtualDisplay renders into a
-     * SurfaceTexture at capture size; a dedicated GL thread draws the
+     * SurfaceTexture at encoder size; a dedicated GL thread draws the
      * latest frame to the encoder Surface on an exact presentation-time
-     * grid (interval = 1/fps), GPU-scaling to the encoder size.
+     * grid (interval = 1/fps) at encoder size (1:1, no scaling step).
      *
      * Pacing rules (smoothness + quality, no fake FPS):
      * - Draw only when a NEW frame arrived.
@@ -1282,6 +1403,7 @@ public class RecorderService extends Service {
         }
 
         @Override public void run() {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY);
             try {
                 initGl();
                 captureSurface = new Surface(surfaceTexture);
@@ -1306,6 +1428,9 @@ public class RecorderService extends Service {
         }
 
         private void pacingLoop() throws InterruptedException {
+            // Grid is anchored at gridStartNs and slots are computed
+            // from absolute elapsed time, never accumulated sleeps,
+            // so pacing cannot drift over a long recording.
             long intervalNs = fps > 0 ? 1_000_000_000L / fps : 16_666_667L;
             gridStartNs = System.nanoTime();
             nextSlot = 0;
@@ -1431,7 +1556,7 @@ public class RecorderService extends Service {
                     GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
 
             surfaceTexture = new SurfaceTexture(textureId);
-            surfaceTexture.setDefaultBufferSize(requestedWidth, requestedHeight);
+            surfaceTexture.setDefaultBufferSize(width, height); // = encoder size, no scale step
             surfaceTexture.setOnFrameAvailableListener(st -> {
                 synchronized (lock) {
                     frameAvailable = true;

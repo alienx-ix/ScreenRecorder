@@ -4,10 +4,15 @@ Hardware-direct Android screen recorder — real FPS, no fake frames.
 
 ## Status
 
-Phase 1, v0.2.2. Proper app: professional UI with persisted settings,
+Phase 1, v0.2.3. Proper app: professional UI with persisted settings,
 countdown, audio modes, pause/resume and a recordings list.
-v0.2.2 adds a Smooth (GL) frame-pacing engine (default) next to the
+v0.2.2 added a Smooth (GL) frame-pacing engine (default) next to the
 Direct engine, for A/B smoothness compare on the same scene.
+v0.2.3 is a smoothness optimization pass (quality unchanged):
+low-latency encoder mode, B-frames off, a separate muxer writer
+thread so file writes never stall the encoder, urgent thread
+priorities, capture size = encoder size (no GPU scaling step), and
+pooled sample buffers in the hot loops.
 
 ## Features
 
@@ -27,7 +32,7 @@ Direct engine, for A/B smoothness compare on the same scene.
   shrink), targeting roughly 10-25 MB/min for typical screen content.
 - **Engine** Smooth (GL) by default: the VirtualDisplay renders into a
   SurfaceTexture and a GL thread draws the latest frame to the encoder
-  on an exact presentation-time grid (GPU scaling, grid-aligned
+  on an exact presentation-time grid (1:1 size, grid-aligned
   timestamps, latest frame wins, previous frame never repeated).
   Direct keeps the v0.2.1 path (VirtualDisplay straight into the
   encoder Surface) for A/B compare. GL failure falls back to Direct
