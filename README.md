@@ -5,7 +5,21 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.2.12 ALGORITHM REWORK (full rework, algorithm first): fresh
+v0.2.13 PROFESSIONAL ALGORITHM (after deep research of AZ/XRecorder/
+Mobizen/ADV/Misty/Samsung/Xiaomi + scrcpy/HBRecorder/yrom + Android
+docs): visible presets Auto/Game/Tutorial/Small/Max (Max = full
+native screen, up to refresh, experimental plain note), device probing
+(isSizeSupported, areSizeAndRateSupported, achievable/supported frame
+rates, bitrate range, alignment), dynamic sizes with real WxH labels,
+dynamic FPS per refresh, Quality Auto/Low/Balanced/High with MB/min,
+Format Auto/H.264/HEVC, Audio System+Mic/System/Mic/None, fallback
+chain size+fps+codec -> lower fps -> lower resolution -> other codec
+-> 720/30 safe with plain auto-correct note, pixel-formula bitrate
+clamped to encoder range, unique FPS from frame PTS in result.
+Surface.setFrameRate REMOVED from encoder surface (research: display
+vote, no effect on codec-consumed surface); FPS cap is
+KEY_MAX_FPS_TO_ENCODER + KEY_FRAME_RATE hint + KEY_OPERATING_RATE.
+Earlier v0.2.12 ALGORITHM REWORK (full rework, algorithm first): fresh
 low-load Direct core — writer thread/queue and per-frame sample
 copy removed, drain threads write straight to MediaMuxer under
 one lock (copy only for pre-format pending samples), minimal
@@ -70,21 +84,22 @@ Phase 1 proper app.
 - **Resolution** 2K / 1080 / 960 / 720 / 640 / 480, shown dynamically
   per screen (default = Auto Best), and **frame rate** options per
   refresh rate, snapped to a clean divisor the encoder supports.
-- **Game Mode** one-tap preset: Auto Best smooth size, stable
-  divisor FPS up to 60, Internal + Mic, Auto quality. Any manual
-  setting change exits the preset.
+- **Presets** Auto / Game / Tutorial (720/30 Balanced) / Small
+  (480/30 Low) / Max (full native size, up to refresh, High,
+  experimental). Game = Auto Best smooth size, 60 FPS, System+Mic.
+  Any manual setting change exits the preset to Custom.
 - **Direct recording only**: VirtualDisplay straight into the
   encoder Surface with an encoder-side FPS cap. No extra GPU pass,
   no engine choice.
-- **Audio** Internal (playback capture, Android 10+), Microphone,
-  Internal + Mic (mixed at 0.7x gain), or None (default Internal).
+- **Audio** System+Mic (mixed at 0.7x gain), System (playback
+  capture, Android 10+), Mic, or None.
   AAC-LC 128 kbps, 48 kHz stereo, muxed into the same MP4. Permission
   denied / setup failure degrades to video-only with a clear note.
 - **Codec** H.264 (Global) by default — plays everywhere, High
   profile where supported. HEVC (Small size) optional; falls back to
   H.264 with a note. Hardware encoder is verified and named in the
   result; software encode is never silently used.
-- **Video quality** Auto (balanced) / Low (small file) / High,
+- **Video quality** Auto / Low (small file) / Balanced / High,
   VBR, always computed from the actual encoded size. Auto floors at
   ~6 Mbps at 720x1600@60; above 60 FPS bitrate counts at 0.6x.
   Phone details show selected/effective FPS, encoder name/max,

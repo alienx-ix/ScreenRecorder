@@ -52,7 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1MB Recorder v0.2.9: Direct recording only, strict algorithm guard.
+ * 1MB Recorder v0.2.13: Direct recording, professional device-probed algorithm.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
@@ -255,9 +255,9 @@ public class RecorderService extends Service {
 
     static String audioModeLabel(int mode) {
         switch (mode) {
-            case AUDIO_INTERNAL: return "Internal audio";
-            case AUDIO_MIC: return "Microphone";
-            case AUDIO_BOTH: return "Internal + Mic";
+            case AUDIO_INTERNAL: return "System audio";
+            case AUDIO_MIC: return "Mic";
+            case AUDIO_BOTH: return "System + Mic";
             default: return "No audio";
         }
     }
@@ -603,46 +603,77 @@ public class RecorderService extends Service {
         }
         if (tryCodecChain(second, errors)) {
             codecEffectiveLabel = codecRequested == CODEC_HEVC ? "H.264" : "HEVC";
-            codecNote = "Format auto-corrected to " + codecEffectiveLabel
-                    + " for this size.";
+            codecNote = "Auto-corrected to " + codecEffectiveLabel + " "
+                    + width + "x" + height + " @ " + fps
+                    + " FPS for smooth recording.";
             return;
         }
         throw new IOException("Encoder rejected every size/codec." + errors);
     }
 
+    /**
+     * Research fallback chain, plain note on any correction:
+     * size+fps+codec -> lower fps -> lower (aspect-fit) resolution
+     * -> other codec (caller) -> 720/30 safe.
+     */
     private boolean tryCodecChain(String mime, StringBuilder errors) {
-        int reqW = requestedWidth, reqH = requestedHeight;
-        width = reqW;
-        height = reqH;
-        // v0.2.12 minimal config only, then aspect-fit size.
-        int[] levels = {0};
-        String[] levelNames = {"minimal keys"};
-        for (int i = 0; i < levels.length; i++) {
-            try {
-                tryConfigure(mime, reqW, reqH, levels[i]);
-                return true;
-            } catch (Exception e) {
-                errors.append(" [").append(mime).append(" ").append(levelNames[i])
-                      .append(" ").append(reqW).append("x").append(reqH)
-                      .append(": ").append(describe(e)).append("]");
-                releaseEncoderQuietly();
-            }
+        int reqW = requestedWidth, reqH = requestedHeight, reqFps = fps;
+        int[] fpsSteps = {reqFps, 60, 40, 30, 24};
+        java.util.TreeSet<Integer> triedFps = new java.util.TreeSet<>();
+        for (int f : fpsSteps) {
+            if (f > reqFps || f <= 0 || !triedFps.add(f)) continue;
+            if (attempt(mime, reqW, reqH, f, errors)) return true;
         }
         int[] fit = fitInsideEncoderRanges(mime, reqW, reqH);
         if (fit != null && (fit[0] != reqW || fit[1] != reqH)) {
-            try {
-                tryConfigure(mime, fit[0], fit[1], 0);
-                width = fit[0];
-                height = fit[1];
-                return true;
-            } catch (Exception e) {
-                errors.append(" [").append(mime).append(" fallback ")
-                      .append(fit[0]).append("x").append(fit[1])
-                      .append(": ").append(describe(e)).append("]");
-                releaseEncoderQuietly();
+            for (int f : fpsSteps) {
+                if (f > reqFps || f <= 0) continue;
+                if (attempt(mime, fit[0], fit[1], f, errors)) return true;
             }
         }
+        int[] safe = aspectSizeForShortSide(reqW, reqH, 720);
+        if (attempt(mime, safe[0], safe[1], Math.min(reqFps, 30), errors)) {
+            return true;
+        }
+        fps = reqFps;
+        width = reqW;
+        height = reqH;
         return false;
+    }
+
+    private int[] aspectSizeForShortSide(int w, int h, int targetShort) {
+        int shortSide = Math.min(w, h);
+        double scale = shortSide > targetShort
+                ? (double) targetShort / shortSide : 1.0;
+        int sw = Math.max(2, (int) Math.round(w * scale) / 2 * 2);
+        int sh = Math.max(2, (int) Math.round(h * scale) / 2 * 2);
+        return new int[]{sw, sh};
+    }
+
+    private boolean attempt(String mime, int w, int h, int f,
+                            StringBuilder errors) {
+        try {
+            tryConfigure(mime, w, h, f);
+            width = w;
+            height = h;
+            fps = f;
+            if (w != requestedWidth || h != requestedHeight
+                    || f != wantedFps) {
+                codecNote = "Auto-corrected to " + w + "x" + h + " @ "
+                        + f + " FPS for smooth recording.";
+            }
+            // Density follows actual size, not requested size.
+            if (requestedWidth > 0 && w != requestedWidth) {
+                densityDpi = Math.max(120, densityDpi * w / requestedWidth);
+            }
+            return true;
+        } catch (Exception e) {
+            errors.append(" [").append(mime).append(" ")
+                  .append(w).append("x").append(h).append("@").append(f)
+                  .append(": ").append(describe(e)).append("]");
+            releaseEncoderQuietly();
+            return false;
+        }
     }
 
     /**
@@ -650,19 +681,31 @@ public class RecorderService extends Service {
      * Level 2 includes the encoder-side FPS cap: the encoder drops
      * excess frames instead of building a backlog.
      */
-    private void tryConfigure(String mime, int w, int h, int level)
+    private void tryConfigure(String mime, int w, int h, int attemptFps)
             throws IOException {
-        int bitrate = computeBitrate(mime, w, h);
+        int savedFps = fps;
+        fps = attemptFps;
+        int bitrate;
+        try {
+            bitrate = computeBitrate(mime, w, h);
+        } finally {
+            fps = savedFps;
+        }
         MediaFormat format = MediaFormat.createVideoFormat(mime, w, h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE, attemptFps);
         format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4); // v0.2.11: 2s keyframes spiked encoder load; 4s halves spikes, seek still fine
         encoder = createPreferredEncoder(mime);
         // VBR: static screen content shrinks automatically instead of
         // burning a constant bitrate. Only when the encoder supports it.
         try {
+            MediaCodecInfo.VideoCapabilities vc = encoder.getCodecInfo()
+                    .getCapabilitiesForType(mime).getVideoCapabilities();
+            if (vc != null && vc.getBitrateRange() != null) {
+                bitrate = vc.getBitrateRange().clamp(bitrate);
+            }
             MediaCodecInfo.EncoderCapabilities encCaps = encoder.getCodecInfo()
                     .getCapabilitiesForType(mime).getEncoderCapabilities();
             if (encCaps != null && encCaps.isBitrateModeSupported(
@@ -675,12 +718,12 @@ public class RecorderService extends Service {
             // Cap frames fed to the encoder at the selected FPS, at
             // EVERY fallback level (v0.2.11: minimal-keys fallback
             // previously lost the cap and flooded the encoder).
-            format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
+            format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, attemptFps);
         }
         if (Build.VERSION.SDK_INT >= 29) {
             // Tell the encoder its real operating rate so Qualcomm
             // clocks for exactly this rate, not a guessed maximum.
-            try { format.setFloat(MediaFormat.KEY_OPERATING_RATE, fps); }
+            try { format.setFloat(MediaFormat.KEY_OPERATING_RATE, attemptFps); }
             catch (Exception ignored) { }
         }
         // v0.2.11: KEY_LOW_LATENCY removed. It is a streaming key;
@@ -691,17 +734,11 @@ public class RecorderService extends Service {
         // frames would fake the FPS. Real frames only.
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();
-        if (Build.VERSION.SDK_INT >= 30) {
-            // Real FPS cap at the producer: tell SurfaceFlinger this
-            // surface is a fixed-rate source at the selected FPS, so a
-            // 120 Hz screen does not flood a 60 FPS recording (v0.2.9
-            // produced 79.7 real FPS at selected 60). Best-effort hint;
-            // KEY_MAX_FPS_TO_ENCODER + KEY_FRAME_RATE back it up.
-            try {
-                inputSurface.setFrameRate(fps,
-                        android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-            } catch (Exception ignored) { }
-        }
+        // v0.2.13 research correction: NO Surface.setFrameRate here.
+        // It votes for display refresh and has no effect on a surface
+        // consumed by a codec. The real cap is KEY_MAX_FPS_TO_ENCODER
+        // (encoder drops excess input frames) + KEY_FRAME_RATE hint
+        // + KEY_OPERATING_RATE, set above at every fallback attempt.
         encoder.start();
         actualBitrate = bitrate;
     }
@@ -1380,7 +1417,9 @@ public class RecorderService extends Service {
                     + "\n" + config
                     + "\nFrames: " + frameCount
                     + "  Duration: " + String.format(Locale.US, "%.1f", durationSec) + " s"
-                    + "\nReal FPS: " + String.format(Locale.US, "%.1f", realFps)
+                    + "\nUnique FPS (from frame times): "
+                    + String.format(Locale.US, "%.1f", realFps)
+                    + "  Real FPS: " + String.format(Locale.US, "%.1f", realFps)
                     + "  Stable: " + (intervalCount > 0
                             ? String.format(Locale.US, "%.0f%%",
                                     stableIntervalCount * 100.0 / intervalCount)

@@ -53,13 +53,21 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 32; // v0.2.12 algorithm rework re-analyse
+    private static final int AUTO_BEST_VERSION = 33; // v0.2.13 professional presets re-analyse
+    // Presets: Auto / Game / Tutorial / Small / Max; -1 = manual.
+    private static final String[] PRESET_LABELS =
+            {"Auto", "Game", "Tutorial", "Small", "Max"};
+    private static final int PRESET_AUTO = 0, PRESET_GAME = 1,
+            PRESET_TUTORIAL = 2, PRESET_SMALL = 3, PRESET_MAX = 4;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
+    // Audio button order: System+Mic / System / Mic / None.
+    private static final int[] AUDIO_OPTION_IDX = {2, 0, 1, 3};
     private static final String[] AUDIO_LABELS =
-            {"Internal", "Microphone", "Internal + Mic", "None"};
-    private static final String[] BITRATE_LABELS = {"Auto", "Low", "High"};
-    private static final double[] BITRATE_FACTORS = {1.0, 0.6, 1.6};
+            {"System + Mic", "System", "Mic", "None"};
+    private static final String[] BITRATE_LABELS =
+            {"Auto", "Low", "Balanced", "High"};
+    private static final double[] BITRATE_FACTORS = {1.0, 0.6, 1.15, 1.6};
     // Codec: 0 = H.264 (global support, default), 1 = HEVC (small size).
     // v0.2.8: Direct recording only. No engine choice is shown or used.
     private static final String[] CODEC_LABELS =
@@ -71,6 +79,7 @@ public class MainActivity extends Activity {
     private int bitrateIndex = 0; // Auto
     private int codecIndex = CODEC_AUTO; // Auto default
     private boolean gameMode = false;
+    private int presetIndex = PRESET_AUTO;
     private int autoBestVersion = 0;
 
     private boolean night;
@@ -84,12 +93,11 @@ public class MainActivity extends Activity {
     private Button[] audioButtons;
     private Button[] bitrateButtons;
     private Button[] codecButtons;
-    private Button gameModeButton;
+    private Button[] presetButtons;
     private Button detailsButton;
     private TextView heroSummary;
     private LinearLayout controlRow;
     private boolean detailsShown = false;
-    private Button autoBestButton;
     private Button recordButton;
     private Button pauseButton;
     private Button stopButton;
@@ -146,7 +154,15 @@ public class MainActivity extends Activity {
         resIndex = clamp(p.getInt("resIndexV10", 3), RES_LABELS.length);
         fpsValue = p.getInt("fpsValue", 60);
         audioIndex = clamp(p.getInt("audioIndex", 0), AUDIO_LABELS.length);
-        bitrateIndex = clamp(p.getInt("bitrateIndex", 0), BITRATE_LABELS.length);
+        // v0.2.13 quality migration: old Auto/Low/High -> Auto/Low/Balanced/High.
+        if (p.contains("bitrateIndexV13")) {
+            bitrateIndex = clamp(p.getInt("bitrateIndexV13", 0), BITRATE_LABELS.length);
+        } else {
+            int old = p.getInt("bitrateIndex", 0);
+            bitrateIndex = old == 2 ? 3 : clamp(old, BITRATE_LABELS.length);
+        }
+        presetIndex = p.getInt("presetIndex", PRESET_AUTO);
+        if (presetIndex < -1 || presetIndex >= PRESET_LABELS.length) presetIndex = -1;
         codecIndex = clamp(p.getInt("codecMode", CODEC_AUTO), CODEC_LABELS.length);
         gameMode = p.getBoolean("gameMode", false);
         autoBestVersion = p.getInt("autoBestVersion", 0);
@@ -161,7 +177,8 @@ public class MainActivity extends Activity {
         }
         if (!contains(fpsOptions, fpsValue)) fpsValue = nearestFpsOption(fpsValue);
         if (autoBestVersion < AUTO_BEST_VERSION) {
-            if (applyAutoBest()) {
+            // Upgrade: Auto preset is the safe professional default.
+            if (applyPreset(PRESET_AUTO)) {
                 autoBestVersion = AUTO_BEST_VERSION;
                 saveSettings();
             }
@@ -228,7 +245,8 @@ public class MainActivity extends Activity {
                 .putInt("resIndexV10", resIndex)
                 .putInt("fpsValue", fpsValue)
                 .putInt("audioIndex", audioIndex)
-                .putInt("bitrateIndex", bitrateIndex)
+                .putInt("bitrateIndexV13", bitrateIndex)
+                .putInt("presetIndex", presetIndex)
                 .putInt("codecMode", codecIndex)
                 .putBoolean("gameMode", gameMode)
                 .putInt("autoBestVersion", autoBestVersion)
@@ -307,7 +325,8 @@ public class MainActivity extends Activity {
             final int idx = i;
             buttons[i] = choiceButton(labels[i]);
             buttons[i].setOnClickListener(v -> {
-                gameMode = false; // manual change exits Game Mode preset
+                gameMode = false; // manual change exits preset
+                presetIndex = -1;
                 onPick.accept(idx);
                 saveSettings();
                 updateSelectionUi();
@@ -376,37 +395,36 @@ public class MainActivity extends Activity {
         heroNote.setLineSpacing(0, 1.15f);
         hero.addView(heroNote);
 
-        autoBestButton = new Button(this);
-        autoBestButton.setAllCaps(false);
-        autoBestButton.setTextSize(16);
-        autoBestButton.setMinHeight(dp(54));
-        LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        abLp.setMargins(0, dp(16), 0, 0);
-        autoBestButton.setLayoutParams(abLp);
-        autoBestButton.setOnClickListener(v -> {
-            if (applyAutoBest()) {
-                autoBestVersion = AUTO_BEST_VERSION;
-                gameMode = false;
-                saveSettings();
-                updateSelectionUi();
-                Toast.makeText(this, "Auto Best is on", Toast.LENGTH_SHORT).show();
-            }
-        });
-        hero.addView(autoBestButton);
-
-        gameModeButton = new Button(this);
-        gameModeButton.setAllCaps(false);
-        gameModeButton.setTextSize(16);
-        gameModeButton.setMinHeight(dp(54));
-        LinearLayout.LayoutParams gmLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        gmLp.setMargins(0, dp(10), 0, 0);
-        gameModeButton.setLayoutParams(gmLp);
-        gameModeButton.setOnClickListener(v -> toggleGameMode());
-        hero.addView(gameModeButton);
+        TextView presetTitle = label("Preset", 15, true);
+        presetTitle.setPadding(0, dp(16), 0, dp(4));
+        hero.addView(presetTitle);
+        presetButtons = new Button[PRESET_LABELS.length];
+        LinearLayout presetRow1 = new LinearLayout(this);
+        presetRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout presetRow2 = new LinearLayout(this);
+        presetRow2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < PRESET_LABELS.length; i++) {
+            final int idx = i;
+            presetButtons[i] = choiceButton(PRESET_LABELS[i]);
+            presetButtons[i].setOnClickListener(v -> {
+                if (applyPreset(idx)) {
+                    saveSettings();
+                    updateSelectionUi();
+                    Toast.makeText(this, PRESET_LABELS[idx] + " preset is on",
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            (i < 3 ? presetRow1 : presetRow2).addView(presetButtons[i]);
+        }
+        hero.addView(presetRow1);
+        hero.addView(presetRow2);
+        TextView presetNote = label(
+                "Max = full screen size, up to your phone refresh (experimental). Actual FPS depends on phone and content.",
+                13, false);
+        presetNote.setTextColor(colorSub);
+        presetNote.setLineSpacing(0, 1.15f);
+        presetNote.setPadding(0, dp(6), 0, 0);
+        hero.addView(presetNote);
 
         // Big Record button directly under the hero.
         recordButton = new Button(this);
@@ -500,6 +518,7 @@ public class MainActivity extends Activity {
             resButtons[i] = choiceButton(RES_LABELS[idx]);
             resButtons[i].setOnClickListener(v -> {
                 gameMode = false;
+                presetIndex = -1;
                 resIndex = idx;
                 saveSettings();
                 updateSelectionUi();
@@ -525,10 +544,11 @@ public class MainActivity extends Activity {
         LinearLayout audioRow2 = new LinearLayout(this);
         audioRow2.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < AUDIO_LABELS.length; i++) {
-            final int idx = i;
+            final int idx = AUDIO_OPTION_IDX[i];
             audioButtons[i] = choiceButton(AUDIO_LABELS[i]);
             audioButtons[i].setOnClickListener(v -> {
                 gameMode = false;
+                presetIndex = -1;
                 audioIndex = idx;
                 saveSettings();
                 updateSelectionUi();
@@ -544,9 +564,27 @@ public class MainActivity extends Activity {
         card.addView(choiceRow(CODEC_LABELS, codecButtons, i -> codecIndex = i));
 
         card.addView(sectionLabel("Video quality"));
-        String[] qualityLabels = {"Auto\nBalanced", "Low\nSmall file", "High\nBest quality"};
+        String[] qualityLabels = {"Auto", "Low\nSmall file",
+                "Balanced", "High\nBest quality"};
         bitrateButtons = new Button[BITRATE_LABELS.length];
-        card.addView(choiceRow(qualityLabels, bitrateButtons, i -> bitrateIndex = i));
+        LinearLayout qualityRow1 = new LinearLayout(this);
+        qualityRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout qualityRow2 = new LinearLayout(this);
+        qualityRow2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < qualityLabels.length; i++) {
+            final int idx = i;
+            bitrateButtons[i] = choiceButton(qualityLabels[i]);
+            bitrateButtons[i].setOnClickListener(v -> {
+                gameMode = false;
+                presetIndex = -1;
+                bitrateIndex = idx;
+                saveSettings();
+                updateSelectionUi();
+            });
+            (i < 2 ? qualityRow1 : qualityRow2).addView(bitrateButtons[i]);
+        }
+        card.addView(qualityRow1);
+        card.addView(qualityRow2);
 
         // Technical phone details are hidden until asked for.
         detailsButton = new Button(this);
@@ -592,7 +630,7 @@ public class MainActivity extends Activity {
         note.setPadding(0, dp(16), 0, 0);
         root.addView(note);
 
-        TextView version = label("1MB Recorder v0.2.12", 12, false);
+        TextView version = label("1MB Recorder v0.2.13", 12, false);
         version.setTextColor(colorSub);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(20), 0, 0);
@@ -658,6 +696,7 @@ public class MainActivity extends Activity {
         String encoderName = "unknown";
         double encoderMaxFps = -1;
         boolean sizeSupported = true;
+        int resActual = 3;
         String warning = "";
         String supportedRanges = "";
     }
@@ -671,20 +710,49 @@ public class MainActivity extends Activity {
      * divisor, Internal + Mic audio, Auto bitrate. Codec keeps the
      * user's choice. Manual change exits the preset.
      */
-    private void toggleGameMode() {
-        if (gameMode) {
-            gameMode = false;
-        } else {
+    private int resIndexForShortSideAtMost(int target) {
+        int best = resOptionIdx.length > 0 ? resOptionIdx[resOptionIdx.length - 1] : 3;
+        for (int idx : resOptionIdx) {
+            if (RES_SHORT_SIDE[idx] <= target) { best = idx; break; }
+        }
+        return best;
+    }
+
+    /** Professional presets (research pattern). Manual change -> Custom. */
+    private boolean applyPreset(int preset) {
+        presetIndex = preset;
+        gameMode = preset == PRESET_GAME;
+        codecIndex = CODEC_AUTO;
+        if (preset == PRESET_AUTO) {
+            if (!applyAutoBest()) return false;
+            audioIndex = RecorderService.AUDIO_BOTH;
+            bitrateIndex = 0;
+        } else if (preset == PRESET_GAME) {
             int[] auto = autoBestChoice();
             if (auto != null) resIndex = auto[0];
-            codecIndex = CODEC_AUTO;
             audioIndex = RecorderService.AUDIO_BOTH;
-            bitrateIndex = 0;             // Auto
-            fpsValue = fpsOptionAtMost(60); // 60 target, dynamic set
-            gameMode = true;
+            bitrateIndex = 0;
+            fpsValue = fpsOptionAtMost(60);
+        } else if (preset == PRESET_TUTORIAL) {
+            resIndex = resIndexForShortSideAtMost(720);
+            fpsValue = fpsOptionAtMost(30);
+            audioIndex = RecorderService.AUDIO_BOTH;
+            bitrateIndex = 2; // Balanced
+        } else if (preset == PRESET_SMALL) {
+            resIndex = resIndexForShortSideAtMost(480);
+            fpsValue = fpsOptionAtMost(30);
+            bitrateIndex = 1; // Low, audio kept as user had it
+        } else if (preset == PRESET_MAX) {
+            // Full screen potential: largest dynamic size (native short
+            // side), up to refresh FPS, High quality. Guard/fallback
+            // still auto-corrects with a plain note if chip cannot.
+            resIndex = resOptionIdx.length > 0 ? resOptionIdx[0] : 1;
+            fpsValue = fpsOptions.length > 0
+                    ? fpsOptions[fpsOptions.length - 1] : 60;
+            audioIndex = RecorderService.AUDIO_BOTH;
+            bitrateIndex = 3; // High
         }
-        saveSettings();
-        updateSelectionUi();
+        return true;
     }
 
     static boolean isHardwareEncoder(MediaCodecInfo info) {
@@ -800,6 +868,10 @@ public class MainActivity extends Activity {
         String encoderName = "unknown";
         String supportedRanges = "";
         Range<Integer> bitrateRange;
+        Range<Double> supportedRates;
+        Range<Double> achievableRates;
+        int alignW = 2, alignH = 2;
+        boolean[] rateOk = new boolean[0]; // aligned with fpsOptions
     }
 
     private Cap[][] capCache; // [codec][res]
@@ -864,6 +936,9 @@ public class MainActivity extends Activity {
                 cap.resIndex = r;
                 cap.encoderPresent = vc != null;
                 cap.encoderName = encName;
+                cap.alignW = alignW;
+                cap.alignH = alignH;
+                cap.rateOk = new boolean[fpsOptions.length];
                 int[] size = sizeForRes(r, disp[0], disp[1], alignW, alignH);
                 cap.width = size[0];
                 cap.height = size[1];
@@ -881,13 +956,33 @@ public class MainActivity extends Activity {
                         cap.bitrateRange = vc.getBitrateRange();
                     } catch (Exception ignored) { }
                     try {
-                        Range<Double> rates = vc.getSupportedFrameRatesFor(
+                        cap.supportedRates = vc.getSupportedFrameRatesFor(
                                 cap.width, cap.height);
-                        if (rates != null) cap.encoderMaxFps = rates.getUpper();
-                    } catch (Exception ignored) {
-                        // Unsupported size: max unknown, clean FPS stays
-                        // a refresh-only estimate and Auto Best avoids
-                        // unsupported sizes when a supported one exists.
+                        if (cap.supportedRates != null) {
+                            cap.encoderMaxFps = cap.supportedRates.getUpper();
+                        }
+                    } catch (Exception ignored) { }
+                    try {
+                        cap.achievableRates = vc.getAchievableFrameRatesFor(
+                                cap.width, cap.height);
+                        if (cap.achievableRates != null) {
+                            double ach = cap.achievableRates.getUpper();
+                            // Achievable is the sustained estimate: guard
+                            // with the lower of supported/achievable.
+                            if (ach > 0 && (cap.encoderMaxFps <= 0
+                                    || ach < cap.encoderMaxFps)) {
+                                cap.encoderMaxFps = ach;
+                            }
+                        }
+                    } catch (Exception ignored) { }
+                    for (int fi = 0; fi < fpsOptions.length; fi++) {
+                        try {
+                            cap.rateOk[fi] = vc.areSizeAndRateSupported(
+                                    cap.width, cap.height, fpsOptions[fi]);
+                        } catch (Exception ignored) {
+                            cap.rateOk[fi] = cap.sizeSupported
+                                    && cap.encoderMaxFps >= fpsOptions[fi];
+                        }
                     }
                 }
                 cap.cleanFps = snapFpsToDivisor(Math.max(refresh, 24), refresh, cap.encoderMaxFps);
@@ -978,7 +1073,7 @@ public class MainActivity extends Activity {
         int refresh = Math.round(displayRefreshRate());
         int target = Math.min(wantedFps, refresh > 0 ? refresh : wantedFps);
         boolean h264Ok = h264.encoderPresent && h264.sizeSupported
-                && h264.cleanFps >= target;
+                && h264.cleanFps >= target && rateSupported(h264, target);
         if (h264Ok) return 0;
         boolean hevcOk = hevc.encoderPresent && hevc.sizeSupported;
         if (hevcOk && (!h264.sizeSupported || hevc.cleanFps > h264.cleanFps)) {
@@ -999,26 +1094,94 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    /** Compute the exact recording plan for the current selection. */
+    private boolean rateSupported(Cap cap, int fps) {
+        for (int i = 0; i < fpsOptions.length; i++) {
+            if (fpsOptions[i] == fps && i < cap.rateOk.length) return cap.rateOk[i];
+        }
+        return cap.encoderMaxFps <= 0 || cap.encoderMaxFps >= fps;
+    }
+
+    private boolean candidateOk(Cap cap, int fps) {
+        return cap.encoderPresent && cap.sizeSupported
+                && snapFpsToDivisor(fps, Math.round(displayRefreshRate()),
+                        cap.encoderMaxFps) >= Math.min(fps, 30)
+                && (rateSupported(cap, fps) || cap.cleanFps >= fps);
+    }
+
+    /**
+     * Exact plan with professional fallback chain and plain note:
+     * size+fps+codec -> lower fps -> lower resolution -> other codec
+     * -> 720/30 safe. Any user choice is guarded, never silent lag.
+     */
     private Plan computePlan() {
         Plan p = new Plan();
         p.wantedFps = fpsValue;
-        p.codecActual = effectiveCodec(resIndex, fpsValue);
+        int refresh = Math.round(displayRefreshRate());
+        int firstCodec = effectiveCodec(resIndex, fpsValue);
+        int[] codecs = codecIndex == CODEC_AUTO
+                ? new int[]{firstCodec, 1 - firstCodec}
+                : new int[]{firstCodec, 1 - firstCodec};
+        int chosenRes = resIndex, chosenCodec = firstCodec, chosenFps = fpsValue;
+        boolean found = false;
+        // Build candidate list in research fallback order.
+        java.util.List<int[]> candidates = new java.util.ArrayList<>();
+        candidates.add(new int[]{resIndex, fpsValue, codecs[0]});
+        for (int i = fpsOptions.length - 1; i >= 0; i--) {
+            if (fpsOptions[i] < fpsValue) {
+                candidates.add(new int[]{resIndex, fpsOptions[i], codecs[0]});
+            }
+        }
+        for (int r : resOptionIdx) {
+            if (RES_SHORT_SIDE[r] < RES_SHORT_SIDE[resIndex]) {
+                candidates.add(new int[]{r, fpsValue, codecs[0]});
+                candidates.add(new int[]{r, fpsOptionAtMost(30), codecs[0]});
+            }
+        }
+        candidates.add(new int[]{resIndex, fpsValue, codecs[1]});
+        for (int r : resOptionIdx) {
+            if (RES_SHORT_SIDE[r] < RES_SHORT_SIDE[resIndex]) {
+                candidates.add(new int[]{r, fpsValue, codecs[1]});
+            }
+        }
+        candidates.add(new int[]{resIndexForShortSideAtMost(720),
+                fpsOptionAtMost(30), codecs[0]});
+        candidates.add(new int[]{resIndexForShortSideAtMost(720),
+                fpsOptionAtMost(30), codecs[1]});
+        for (int[] cand : candidates) {
+            Cap c = analyseDevice()[cand[2]][cand[0]];
+            if (candidateOk(c, cand[1])) {
+                chosenRes = cand[0]; chosenFps = cand[1]; chosenCodec = cand[2];
+                found = true;
+                break;
+            }
+        }
+        if (!found) { chosenRes = resIndex; chosenFps = fpsValue; chosenCodec = firstCodec; }
+        p.resActual = chosenRes;
+        p.codecActual = chosenCodec;
         p.codecLabel = p.codecActual == 1 ? "HEVC" : "H.264";
-        Cap cap = analyseDevice()[p.codecActual][resIndex];
+        Cap cap = analyseDevice()[p.codecActual][chosenRes];
         p.width = cap.width;
         p.height = cap.height;
         p.encoderName = cap.encoderName;
         p.encoderMaxFps = cap.encoderMaxFps;
         p.sizeSupported = cap.sizeSupported;
         p.supportedRanges = cap.supportedRanges;
-        int refresh = Math.round(displayRefreshRate());
-        p.fps = snapFpsToDivisor(fpsValue, refresh, p.encoderMaxFps);
+        p.fps = snapFpsToDivisor(chosenFps, refresh, p.encoderMaxFps);
         StringBuilder warn = new StringBuilder();
-        if (codecIndex == CODEC_AUTO && p.codecActual == 1) {
+        if (presetIndex == PRESET_MAX) {
+            warn.append("Max: full screen, up to ").append(fpsValue)
+                .append(" FPS (experimental). Actual depends on phone/content. ");
+        }
+        if (chosenRes != resIndex || chosenCodec != firstCodec
+                || chosenFps != fpsValue) {
+            warn.append("Auto-corrected to ").append(RES_LABELS[chosenRes])
+                .append(" (").append(p.width).append("x").append(p.height)
+                .append(") ").append(p.codecLabel).append(" @ ")
+                .append(p.fps).append(" FPS for smooth recording. ");
+        } else if (codecIndex == CODEC_AUTO && p.codecActual == 1) {
             warn.append("Format auto: HEVC for this size, smooth quality. ");
         }
-        if (p.fps < fpsValue) {
+        if (p.fps < chosenFps) {
             warn.append("Recording auto-set to ").append(p.fps)
                 .append(" FPS, your phone's smooth rate at this size.");
         } else if (p.encoderMaxFps > 0 && p.encoderMaxFps < p.fps * 1.10) {
@@ -1045,8 +1208,10 @@ public class MainActivity extends Activity {
         Cap cap = analyseDevice()[p.codecActual][resIndex];
         for (int i = 0; i < resButtons.length; i++) {
             styleChoice(resButtons[i], resOptionIdx[i] == resIndex);
-            resButtons[i].setTextSize(15);
-            resButtons[i].setText(RES_LABELS[resOptionIdx[i]]);
+            resButtons[i].setTextSize(13);
+            Cap rc = analyseDevice()[p.codecActual][resOptionIdx[i]];
+            resButtons[i].setText(RES_LABELS[resOptionIdx[i]] + "\n"
+                    + rc.width + "x" + rc.height);
         }
         int prevEffective = -1;
         for (int i = 0; i < fpsButtons.length; i++) {
@@ -1061,7 +1226,10 @@ public class MainActivity extends Activity {
             prevEffective = Math.max(prevEffective, effective);
         }
         for (int i = 0; i < audioButtons.length; i++) {
-            styleChoice(audioButtons[i], i == audioIndex);
+            styleChoice(audioButtons[i], AUDIO_OPTION_IDX[i] == audioIndex);
+        }
+        for (int i = 0; i < presetButtons.length; i++) {
+            styleChoice(presetButtons[i], i == presetIndex);
         }
         for (int i = 0; i < bitrateButtons.length; i++) {
             styleChoice(bitrateButtons[i], i == bitrateIndex);
@@ -1070,39 +1238,31 @@ public class MainActivity extends Activity {
             styleChoice(codecButtons[i], i == codecIndex);
         }
         int[] auto = autoBestChoice();
-        boolean autoBestOn = auto != null && resIndex == auto[0]
-                && fpsValue == fpsOptionForClean(auto[2])
-                && codecIndex == CODEC_AUTO
-                && bitrateIndex == 0 && !gameMode;
         if (auto != null) {
             Cap autoCap = analyseDevice()[auto[1]][auto[0]];
-            heroSummary.setText(RES_LABELS[auto[0]] + " \u2022 "
+            heroSummary.setText(RES_LABELS[auto[0]] + " ("
+                    + autoCap.width + "x" + autoCap.height + ") \u2022 "
                     + auto[2] + " FPS");
-            autoBestButton.setText(autoBestOn
-                    ? "Auto Best is on" : "Use Auto Best");
-            heroSummary.setContentDescription(autoCap.width + "x" + autoCap.height);
         } else {
             heroSummary.setText("Auto Best");
-            autoBestButton.setText("Use Auto Best");
         }
-        autoBestButton.setBackground(rounded(
-                autoBestOn ? colorAccent : colorUnselected, 16));
-        autoBestButton.setTextColor(autoBestOn ? Color.WHITE : colorText);
-        gameModeButton.setText(gameMode ? "Game Mode is on" : "Game Mode");
-        gameModeButton.setBackground(rounded(gameMode ? colorAccent : colorUnselected, 16));
-        gameModeButton.setTextColor(gameMode ? Color.WHITE : colorText);
         int[] disp = displaySize();
         StringBuilder sb = new StringBuilder();
         sb.append("Screen: ").append(disp[0]).append("x").append(disp[1])
           .append(" @ ").append(refresh).append(" Hz\n");
+        sb.append("Preset: ").append(presetIndex >= 0
+                ? PRESET_LABELS[presetIndex] : "Custom").append("\n");
         if (gameMode) sb.append("Game Mode: ON\n");
-        sb.append("Record: ").append(RES_LABELS[resIndex]).append(" (")
+        sb.append("Record: ").append(RES_LABELS[p.resActual]).append(" (")
           .append(p.width).append("x").append(p.height).append(") ")
           .append(p.codecLabel).append(" @ ").append(p.fps).append(" FPS, ~")
           .append(String.format(Locale.US, "%.0f",
                   p.bitrate / 8.0 * 60 / 1_000_000.0))
-          .append(" MB/min max, ").append(AUDIO_LABELS[audioIndex]);
-sb.append("\nAlgorithm rework v0.2.12: fresh low-load Direct core.");
+          .append(" MB/min max, ")
+          .append(audioIndex == RecorderService.AUDIO_BOTH ? "System + Mic"
+                  : audioIndex == RecorderService.AUDIO_INTERNAL ? "System"
+                  : audioIndex == RecorderService.AUDIO_MIC ? "Mic" : "None");
+        sb.append("\nProfessional algorithm v0.2.13: device-probed options, fallback chain, encoder FPS cap.");
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
         refreshState();
@@ -1152,8 +1312,7 @@ sb.append("\nAlgorithm rework v0.2.12: fresh low-load Direct core.");
         for (Button b : audioButtons) b.setEnabled(!busy);
         for (Button b : bitrateButtons) b.setEnabled(!busy);
         for (Button b : codecButtons) b.setEnabled(!busy);
-        gameModeButton.setEnabled(!busy);
-        autoBestButton.setEnabled(!busy);
+        for (Button b : presetButtons) b.setEnabled(!busy);
         if (recording) {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
