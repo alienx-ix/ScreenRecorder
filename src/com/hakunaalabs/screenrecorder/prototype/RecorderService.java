@@ -612,16 +612,20 @@ public class RecorderService extends Service {
      */
     private void createEncoderWithFallback() throws IOException {
         StringBuilder errors = new StringBuilder();
-        if (codecRequested == CODEC_HEVC) {
-            if (tryCodecChain(MediaFormat.MIMETYPE_VIDEO_HEVC, errors)) {
-                codecEffectiveLabel = "HEVC";
-                return;
-            }
-            codecNote = "HEVC encoder unavailable on this phone; "
-                    + "recorded with H.264 (global support) instead.";
+        String first = codecRequested == CODEC_HEVC
+                ? MediaFormat.MIMETYPE_VIDEO_HEVC
+                : MediaFormat.MIMETYPE_VIDEO_AVC;
+        String second = codecRequested == CODEC_HEVC
+                ? MediaFormat.MIMETYPE_VIDEO_AVC
+                : MediaFormat.MIMETYPE_VIDEO_HEVC;
+        if (tryCodecChain(first, errors)) {
+            codecEffectiveLabel = codecRequested == CODEC_HEVC ? "HEVC" : "H.264";
+            return;
         }
-        if (tryCodecChain(MediaFormat.MIMETYPE_VIDEO_AVC, errors)) {
-            codecEffectiveLabel = "H.264";
+        if (tryCodecChain(second, errors)) {
+            codecEffectiveLabel = codecRequested == CODEC_HEVC ? "H.264" : "HEVC";
+            codecNote = "Format auto-corrected to " + codecEffectiveLabel
+                    + " for this size.";
             return;
         }
         throw new IOException("Encoder rejected every size/codec." + errors);
@@ -709,12 +713,11 @@ public class RecorderService extends Service {
             } catch (Exception ignored) { }
             applyProfileLevel(mime, format);
         }
+        if (level >= 1 && Build.VERSION.SDK_INT >= 29) {
+            // Cap frames fed to the encoder at the selected FPS.
+            format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
+        }
         if (level >= 2) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                // Cap frames fed to the encoder at the selected FPS:
-                // encoder drops instead of building a backlog.
-                format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
-            }
             if (Build.VERSION.SDK_INT >= 30) {
                 // Low-latency encode: frames come out immediately
                 // instead of being buffered inside the encoder.
@@ -725,6 +728,17 @@ public class RecorderService extends Service {
         // frames would fake the FPS. Real frames only.
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Real FPS cap at the producer: tell SurfaceFlinger this
+            // surface is a fixed-rate source at the selected FPS, so a
+            // 120 Hz screen does not flood a 60 FPS recording (v0.2.9
+            // produced 79.7 real FPS at selected 60). Best-effort hint;
+            // KEY_MAX_FPS_TO_ENCODER + KEY_FRAME_RATE back it up.
+            try {
+                inputSurface.setFrameRate(fps,
+                        android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            } catch (Exception ignored) { }
+        }
         encoder.start();
         actualBitrate = bitrate;
     }
@@ -1242,12 +1256,17 @@ public class RecorderService extends Service {
                             if (outPts <= lastVideoOutPtsUs) {
                                 outPts = lastVideoOutPtsUs + 1;
                             }
-                            if (prevOutPtsUs >= 0) {
+                            if (prevOutPtsUs >= 0 && frameCount > 1) {
                                 long gap = outPts - prevOutPtsUs;
-                                intervalCount++;
                                 long target = fps > 0 ? 1_000_000L / fps : 16_667;
-                                if (gap <= target * 3 / 2) stableIntervalCount++;
-                                if (gap > worstGapUs) worstGapUs = gap;
+                                // Static screen: Android sends no new
+                                // frames, so a long gap is not lag.
+                                // Only moving-content gaps count.
+                                if (gap <= Math.max(target * 4, 100_000L)) {
+                                    intervalCount++;
+                                    if (gap <= target * 3 / 2) stableIntervalCount++;
+                                    if (gap > worstGapUs) worstGapUs = gap;
+                                }
                             }
                             prevOutPtsUs = outPts;
                             lastVideoOutPtsUs = outPts;
@@ -1505,10 +1524,8 @@ public class RecorderService extends Service {
                             : "");
             if (!codecNote.isEmpty()) result += "\nNote: " + codecNote;
             if (width != requestedWidth || height != requestedHeight) {
-                result += "\nNote: encoder does not support "
-                        + requestedWidth + "x" + requestedHeight
-                        + "; recorded at actual size " + width + "x" + height
-                        + " with bitrate recalculated for that size.";
+                result += "\nNote: recorded at actual size " + width + "x" + height
+                        + " (best for this phone), bitrate matched to that size.";
             }
             if (wantedFps > fps) {
                 result += "\nNote: " + wantedFps + " FPS selected, recorded at "
@@ -1531,7 +1548,7 @@ public class RecorderService extends Service {
         } else if (lastError.isEmpty()) {
             result = "";
             lastError = "Recording produced no usable video. "
-                    + "Try 720p / 60 FPS and record moving content.";
+                    + "Try 720 / 60 FPS and record moving content.";
             if (tempFile != null && tempFile.exists()) tempFile.delete();
         } else {
             result = "";

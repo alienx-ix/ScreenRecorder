@@ -5,7 +5,15 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.2.9, algorithm-only strict guard after Alien rejected v0.2.8
+v0.2.10, dynamic global options after Alien's v0.2.9 phone screenshot
+(H.264 forced 480, selected 60 produced 79.7 real FPS, worst gap
+373 ms): sizes 2K/1080/960/720/640/480 shown only when the screen can
+give them, FPS options per refresh (60Hz 24/30/60, 90Hz 24/30/45/90,
+120Hz 24/30/40/60/120, 144Hz 24/36/48/72/144), Format Auto default
+picking H.264 where supported and HEVC for large portrait sizes,
+Auto Best across both codecs, Surface.setFrameRate fixed-source cap
+plus encoder FPS cap, static/start gaps excluded from Worst gap,
+leaner guarded bitrate. Earlier v0.2.9, algorithm-only strict guard after Alien rejected v0.2.8
 (0% satisfy, smoothness still not coming) and ruled algorithm first,
 "user edhu choose panalu Best a irukanum": every selectable
 combination is guarded (clean divisor FPS within refresh/encoder
@@ -20,7 +28,7 @@ Quality), technical phone details hidden behind a toggle, recordings
 list. Auto Best device analysis re-applies on upgrade to v0.2.9 and
 by button; manual changes are respected afterwards. Direct recording
 keeps clean display-refresh divisor FPS within the encoder's real
-max, quality bitrate (bpp 0.07 H.264 / 0.05 HEVC, Auto floor ~6 Mbps
+max, quality bitrate (bpp 0.06 H.264 / 0.043 HEVC, Auto floor ~5 Mbps
 at 720x1600@60, VBR), explicit High profile + BT.709 limited colour,
 hardware encoder verified (never silently software), graduated
 encoder fallback, countdown inside the foreground service,
@@ -42,11 +50,9 @@ Phase 1 proper app.
   max -> clean FPS; plain-words summary on the home screen, full
   phone-max table under Phone details and in the result; default set
   by the app on first launch/upgrade, re-appliable by button.
-- **Resolution** Native / 1080p / 720p / 540p / 480p (default =
-  Auto Best), orientation from the display at record start, and
-  **frame rate** 30 / 60 / 90 / 120 FPS snapped to a clean refresh
-  divisor the hardware encoder actually supports; unsustainable
-  options disabled/marked with the real effective rate.
+- **Resolution** 2K / 1080 / 960 / 720 / 640 / 480, shown dynamically
+  per screen (default = Auto Best), and **frame rate** options per
+  refresh rate, snapped to a clean divisor the encoder supports.
 - **Game Mode** one-tap preset: Auto Best smooth size, stable
   divisor FPS up to 60, Internal + Mic, Auto quality. Any manual
   setting change exits the preset.
