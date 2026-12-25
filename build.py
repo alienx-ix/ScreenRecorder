@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual build for Screen Recorder Prototype.
+"""Manual build for Screen Recorder (Phase 1).
 Pipeline: aapt2 link -> javac -> d8 -> zipalign -P16 -> apksigner v2+v3.
 Always a FULL clean of out/ first (Femilaa lesson: stale markers /
 flat zips ship broken APKs). No Gradle, no libraries, Java only.
@@ -18,10 +18,10 @@ ANDROID_JAR = os.path.join(SDK, "platforms", "android-36", "android.jar")
 JAVA_HOME = "/home/hatch/jdk-17"
 JAVAC = os.path.join(JAVA_HOME, "bin", "javac")
 KEYTOOL = os.path.join(JAVA_HOME, "bin", "keytool")
-VERSION_CODE = "2"
-VERSION_NAME = "0.1.1"
+VERSION_CODE = "3"
+VERSION_NAME = "0.2.0"
 FINAL_APK = os.path.expanduser(
-    "~/workspace/your_files/ScreenRecorderPrototype-v0.1.1.apk")
+    "~/workspace/your_files/ScreenRecorder-v0.2.0.apk")
 
 
 def run(cmd, **kw):

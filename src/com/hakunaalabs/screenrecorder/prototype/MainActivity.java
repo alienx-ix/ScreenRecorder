@@ -1,20 +1,26 @@
 package com.hakunaalabs.screenrecorder.prototype;
 
 import android.app.Activity;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
-import android.hardware.display.DisplayManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.util.DisplayMetrics;
 import android.util.Range;
 import android.view.Display;
@@ -22,31 +28,62 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 1001;
     private static final int REQ_NOTIFICATION = 1002;
+    private static final int REQ_MIC = 1003;
+    private static final int REQ_DELETE = 1004;
+    private static final String PREFS = "screen_recorder_settings";
 
     // Resolution modes: short-side target. 0 = native.
     private static final int[] RES_SHORT_SIDE = {0, 1080, 720};
     private static final String[] RES_LABELS = {"Native", "1080p", "720p"};
     private static final int[] FPS_OPTIONS = {30, 60, 90, 120};
+    private static final String[] AUDIO_LABELS =
+            {"Internal", "Microphone", "Internal + Mic", "None"};
+    private static final String[] BITRATE_LABELS = {"Auto", "Low", "High"};
+    private static final double[] BITRATE_FACTORS = {1.0, 0.5, 1.8};
 
-    private int resIndex = 2; // 720p first: best chance of a smooth first test
-    private int fpsIndex = 1; // 60
+    private int resIndex = 2;     // 720p
+    private int fpsIndex = 1;     // 60
+    private int audioIndex = 0;   // Internal
+    private int bitrateIndex = 0; // Auto
+
+    private boolean night;
+    private int colorBg, colorCard, colorText, colorSub, colorAccent,
+            colorUnselected, colorRecord;
 
     private Button[] resButtons;
     private Button[] fpsButtons;
-    private Button startButton;
+    private Button[] audioButtons;
+    private Button[] bitrateButtons;
+    private Button recordButton;
+    private Button pauseButton;
     private Button stopButton;
     private TextView infoText;
     private TextView statusText;
+    private LinearLayout recordingsContainer;
+    private FrameLayout countdownOverlay;
+    private TextView countdownText;
+    private boolean prevRecording = false;
+    private boolean countingDown = false;
+    private int countdownGeneration = 0;
+
+    // Pending start data held during the countdown.
+    private int pendingResultCode;
+    private Intent pendingResultData;
 
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable ticker = new Runnable() {
@@ -58,6 +95,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        loadSettings();
+        setupColors();
         buildUi();
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -73,6 +112,7 @@ public class MainActivity extends Activity {
         super.onResume();
         uiHandler.removeCallbacks(ticker);
         uiHandler.post(ticker);
+        refreshRecordings();
     }
 
     @Override protected void onPause() {
@@ -80,16 +120,67 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
+    private void loadSettings() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        resIndex = clamp(p.getInt("resIndex", 2), RES_LABELS.length);
+        fpsIndex = clamp(p.getInt("fpsIndex", 1), FPS_OPTIONS.length);
+        audioIndex = clamp(p.getInt("audioIndex", 0), AUDIO_LABELS.length);
+        bitrateIndex = clamp(p.getInt("bitrateIndex", 0), BITRATE_LABELS.length);
+    }
+
+    private static int clamp(int v, int count) {
+        return Math.max(0, Math.min(count - 1, v));
+    }
+
+    private void saveSettings() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putInt("resIndex", resIndex)
+                .putInt("fpsIndex", fpsIndex)
+                .putInt("audioIndex", audioIndex)
+                .putInt("bitrateIndex", bitrateIndex)
+                .apply();
+    }
+
+    private void setupColors() {
+        night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        if (night) {
+            colorBg = Color.rgb(16, 18, 24);
+            colorCard = Color.rgb(30, 34, 44);
+            colorText = Color.rgb(238, 241, 246);
+            colorSub = Color.rgb(160, 168, 182);
+            colorAccent = Color.rgb(66, 140, 230);
+            colorUnselected = Color.rgb(44, 50, 64);
+        } else {
+            colorBg = Color.rgb(244, 246, 250);
+            colorCard = Color.WHITE;
+            colorText = Color.rgb(20, 24, 32);
+            colorSub = Color.rgb(90, 98, 110);
+            colorAccent = Color.rgb(21, 101, 192);
+            colorUnselected = Color.rgb(225, 230, 238);
+        }
+        colorRecord = Color.rgb(211, 47, 47);
+        getWindow().setStatusBarColor(colorBg);
+        getWindow().setNavigationBarColor(colorBg);
+    }
+
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        return d;
     }
 
     private TextView label(String text, float size, boolean bold) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(size);
-        t.setTextColor(Color.rgb(20, 24, 32));
-        if (bold) t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        t.setTextColor(colorText);
+        if (bold) t.setTypeface(t.getTypeface(), Typeface.BOLD);
         return t;
     }
 
@@ -104,92 +195,193 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private LinearLayout choiceRow(String[] labels, Button[] buttons,
+                                   java.util.function.IntConsumer onPick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            buttons[i] = choiceButton(labels[i]);
+            buttons[i].setOnClickListener(v -> {
+                onPick.accept(idx);
+                saveSettings();
+                updateSelectionUi();
+            });
+            row.addView(buttons[i]);
+        }
+        return row;
+    }
+
+    private TextView sectionLabel(String text) {
+        TextView t = label(text, 16, true);
+        t.setPadding(dp(2), dp(14), 0, dp(4));
+        return t;
+    }
+
     private void buildUi() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(colorBg);
+
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(24), dp(20), dp(24));
         scroll.addView(root);
+        frame.addView(scroll);
 
-        TextView title = label("Screen Recorder", 28, true);
-        root.addView(title);
-        TextView sub = label("Prototype v0.1.1 — video only, hardware-direct record. "
-                + "No fake FPS: the result shows the real recorded FPS.", 14, false);
+        root.addView(label("Screen Recorder", 30, true));
+        TextView sub = label("v0.2.0 — hardware-direct record, real FPS, no fake frames.",
+                14, false);
+        sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
         root.addView(sub);
 
-        root.addView(label("Resolution", 16, true));
-        LinearLayout resRow = new LinearLayout(this);
-        resRow.setOrientation(LinearLayout.HORIZONTAL);
+        // Settings card
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(colorCard, 16));
+        card.setPadding(dp(14), dp(6), dp(14), dp(14));
+        root.addView(card);
+
+        card.addView(sectionLabel("Resolution"));
         resButtons = new Button[RES_LABELS.length];
-        for (int i = 0; i < RES_LABELS.length; i++) {
-            final int idx = i;
-            resButtons[i] = choiceButton(RES_LABELS[i]);
-            resButtons[i].setOnClickListener(v -> {
-                resIndex = idx;
-                updateSelectionUi();
-            });
-            resRow.addView(resButtons[i]);
-        }
-        root.addView(resRow);
+        card.addView(choiceRow(RES_LABELS, resButtons, i -> resIndex = i));
 
-        TextView fpsLabel = label("Frame rate (FPS)", 16, true);
-        fpsLabel.setPadding(0, dp(12), 0, 0);
-        root.addView(fpsLabel);
-        LinearLayout fpsRow = new LinearLayout(this);
-        fpsRow.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(sectionLabel("Frame rate (FPS)"));
         fpsButtons = new Button[FPS_OPTIONS.length];
+        String[] fpsLabels = new String[FPS_OPTIONS.length];
         for (int i = 0; i < FPS_OPTIONS.length; i++) {
+            fpsLabels[i] = String.valueOf(FPS_OPTIONS[i]);
+        }
+        card.addView(choiceRow(fpsLabels, fpsButtons, i -> fpsIndex = i));
+
+        card.addView(sectionLabel("Audio"));
+        audioButtons = new Button[AUDIO_LABELS.length];
+        LinearLayout audioRow1 = new LinearLayout(this);
+        audioRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout audioRow2 = new LinearLayout(this);
+        audioRow2.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < AUDIO_LABELS.length; i++) {
             final int idx = i;
-            fpsButtons[i] = choiceButton(String.valueOf(FPS_OPTIONS[i]));
-            fpsButtons[i].setOnClickListener(v -> {
-                fpsIndex = idx;
+            audioButtons[i] = choiceButton(AUDIO_LABELS[i]);
+            audioButtons[i].setOnClickListener(v -> {
+                audioIndex = idx;
+                saveSettings();
                 updateSelectionUi();
             });
-            fpsRow.addView(fpsButtons[i]);
+            (i < 2 ? audioRow1 : audioRow2).addView(audioButtons[i]);
         }
-        root.addView(fpsRow);
+        card.addView(audioRow1);
+        card.addView(audioRow2);
 
-        infoText = label("", 14, false);
-        infoText.setPadding(dp(4), dp(14), dp(4), dp(14));
-        root.addView(infoText);
+        card.addView(sectionLabel("Bitrate"));
+        bitrateButtons = new Button[BITRATE_LABELS.length];
+        card.addView(choiceRow(BITRATE_LABELS, bitrateButtons, i -> bitrateIndex = i));
 
-        startButton = new Button(this);
-        startButton.setText("Start Recording");
-        startButton.setAllCaps(false);
-        startButton.setTextSize(18);
-        startButton.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(60)));
-        startButton.setOnClickListener(v -> startCaptureRequest());
-        root.addView(startButton);
+        infoText = label("", 13, false);
+        infoText.setTextColor(colorSub);
+        infoText.setPadding(dp(4), dp(12), dp(4), 0);
+        card.addView(infoText);
+
+        recordButton = new Button(this);
+        recordButton.setText("●  Record");
+        recordButton.setAllCaps(false);
+        recordButton.setTextSize(20);
+        recordButton.setTextColor(Color.WHITE);
+        recordButton.setBackground(rounded(colorRecord, 36));
+        LinearLayout.LayoutParams recLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(72));
+        recLp.setMargins(0, dp(20), 0, 0);
+        recordButton.setLayoutParams(recLp);
+        recordButton.setOnClickListener(v -> onRecordTapped());
+        root.addView(recordButton);
+
+        LinearLayout controlRow = new LinearLayout(this);
+        controlRow.setOrientation(LinearLayout.HORIZONTAL);
+        pauseButton = new Button(this);
+        pauseButton.setText("Pause");
+        pauseButton.setAllCaps(false);
+        pauseButton.setTextSize(17);
+        LinearLayout.LayoutParams pauseLp = new LinearLayout.LayoutParams(
+                0, dp(56), 1f);
+        pauseLp.setMargins(0, dp(12), dp(6), 0);
+        pauseButton.setLayoutParams(pauseLp);
+        pauseButton.setOnClickListener(v -> {
+            Intent i = new Intent(this, RecorderService.class);
+            i.setAction(RecorderService.isPaused()
+                    ? RecorderService.ACTION_RESUME : RecorderService.ACTION_PAUSE);
+            startService(i);
+        });
+        controlRow.addView(pauseButton);
 
         stopButton = new Button(this);
-        stopButton.setText("Stop Recording");
+        stopButton.setText("Stop");
         stopButton.setAllCaps(false);
-        stopButton.setTextSize(18);
+        stopButton.setTextSize(17);
         LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(60));
-        stopLp.setMargins(0, dp(10), 0, 0);
+                0, dp(56), 1f);
+        stopLp.setMargins(dp(6), dp(12), 0, 0);
         stopButton.setLayoutParams(stopLp);
         stopButton.setOnClickListener(v -> {
             Intent i = new Intent(this, RecorderService.class);
             i.setAction(RecorderService.ACTION_STOP);
             startService(i);
         });
-        root.addView(stopButton);
+        controlRow.addView(stopButton);
+        root.addView(controlRow);
 
         statusText = label("", 15, false);
-        statusText.setPadding(dp(4), dp(18), dp(4), dp(8));
+        statusText.setPadding(dp(4), dp(16), dp(4), dp(4));
         root.addView(statusText);
 
-        TextView note = label("Test tip: record scrolling, a video, or a game. "
-                + "On a fully static screen Android sends very few new frames, "
-                + "so the real FPS number will look low — that is normal, not lag. "
-                + "Saved videos go to Movies/ScreenRecorder.", 13, false);
-        note.setTextColor(Color.rgb(90, 98, 110));
+        TextView recTitle = label("Recordings", 20, true);
+        recTitle.setPadding(0, dp(18), 0, dp(8));
+        root.addView(recTitle);
+        recordingsContainer = new LinearLayout(this);
+        recordingsContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(recordingsContainer);
+
+        TextView note = label("Saved to Movies/ScreenRecorder. On a fully static screen "
+                + "Android sends very few new frames, so real FPS looks low — that is "
+                + "normal, not lag. Internal audio records media/game sound from apps "
+                + "that allow capture.", 13, false);
+        note.setTextColor(colorSub);
+        note.setPadding(0, dp(16), 0, 0);
         root.addView(note);
 
-        setContentView(scroll);
+        // Countdown overlay (hidden until recording starts)
+        countdownOverlay = new FrameLayout(this);
+        countdownOverlay.setBackgroundColor(
+                Color.argb(220, night ? 10 : 250, night ? 12 : 250, night ? 16 : 252));
+        countdownOverlay.setVisibility(View.GONE);
+        LinearLayout cdBox = new LinearLayout(this);
+        cdBox.setOrientation(LinearLayout.VERTICAL);
+        cdBox.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams cdLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT);
+        cdBox.setLayoutParams(cdLp);
+        TextView cdLabel = label("Recording starts in", 18, false);
+        cdLabel.setGravity(Gravity.CENTER);
+        cdBox.addView(cdLabel);
+        countdownText = label("3", 96, true);
+        countdownText.setGravity(Gravity.CENTER);
+        cdBox.addView(countdownText);
+        Button cancel = new Button(this);
+        cancel.setText("Cancel");
+        cancel.setAllCaps(false);
+        cancel.setTextSize(17);
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                dp(180), dp(56));
+        cancelLp.gravity = Gravity.CENTER_HORIZONTAL;
+        cancelLp.setMargins(0, dp(24), 0, 0);
+        cancel.setLayoutParams(cancelLp);
+        cancel.setOnClickListener(v -> cancelCountdown());
+        cdBox.addView(cancel);
+        countdownOverlay.addView(cdBox);
+        frame.addView(countdownOverlay);
+
+        setContentView(frame);
     }
 
     /** Real display size in the current orientation. */
@@ -236,7 +428,6 @@ public class MainActivity extends Activity {
             if (!info.isEncoder()) continue;
             for (String type : info.getSupportedTypes()) {
                 if (MediaFormat.MIMETYPE_VIDEO_AVC.equals(type)) {
-                    // Prefer a hardware encoder (name not starting with OMX.google / c2.android).
                     String name = info.getName();
                     boolean software = name.startsWith("OMX.google")
                             || name.startsWith("c2.android");
@@ -279,8 +470,6 @@ public class MainActivity extends Activity {
                 try {
                     rates = caps.getSupportedFrameRatesFor(w, h);
                 } catch (Exception ignored) {
-                    // Portrait size outside the reported ranges: the
-                    // same pixel count in landscape usually is inside.
                     try { rates = caps.getSupportedFrameRatesFor(h, w); }
                     catch (Exception ignored2) { }
                 }
@@ -290,7 +479,8 @@ public class MainActivity extends Activity {
                     if (wantedFps > maxFps && maxFps > 0) {
                         p.fps = maxFps;
                         p.warning = "Encoder max at this size is " + maxFps
-                                + " FPS, so recording will use " + maxFps + " FPS (real, not fake).";
+                                + " FPS, so recording will use " + maxFps
+                                + " FPS (real, not fake).";
                     }
                 }
             } catch (Exception e) {
@@ -298,9 +488,11 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Bitrate: ~0.08 bits per pixel per frame suits screen content.
-        long br = (long) ((double) w * h * p.fps * 0.08);
-        br = Math.max(2_000_000L, Math.min(50_000_000L, br));
+        // Bitrate: ~0.08 bits per pixel per frame suits screen content;
+        // Low/High scale it.
+        long br = (long) ((double) w * h * p.fps * 0.08
+                * BITRATE_FACTORS[bitrateIndex]);
+        br = Math.max(1_000_000L, Math.min(50_000_000L, br));
         if (caps != null) {
             Range<Integer> brRange = caps.getBitrateRange();
             if (brRange != null) br = brRange.clamp((int) br);
@@ -310,13 +502,19 @@ public class MainActivity extends Activity {
     }
 
     private void styleChoice(Button b, boolean selected) {
-        b.setBackgroundColor(selected ? Color.rgb(21, 101, 192) : Color.rgb(225, 230, 238));
-        b.setTextColor(selected ? Color.WHITE : Color.rgb(20, 24, 32));
+        b.setBackground(rounded(selected ? colorAccent : colorUnselected, 12));
+        b.setTextColor(selected ? Color.WHITE : colorText);
     }
 
     private void updateSelectionUi() {
         for (int i = 0; i < resButtons.length; i++) styleChoice(resButtons[i], i == resIndex);
         for (int i = 0; i < fpsButtons.length; i++) styleChoice(fpsButtons[i], i == fpsIndex);
+        for (int i = 0; i < audioButtons.length; i++) {
+            styleChoice(audioButtons[i], i == audioIndex);
+        }
+        for (int i = 0; i < bitrateButtons.length; i++) {
+            styleChoice(bitrateButtons[i], i == bitrateIndex);
+        }
         Plan p = computePlan();
         int[] disp = displaySize();
         StringBuilder sb = new StringBuilder();
@@ -326,7 +524,7 @@ public class MainActivity extends Activity {
         sb.append("Record: ").append(p.width).append("x").append(p.height)
           .append(" @ ").append(p.fps).append(" FPS, ")
           .append(String.format(Locale.US, "%.1f", p.bitrate / 1_000_000.0))
-          .append(" Mbps\n");
+          .append(" Mbps, ").append(AUDIO_LABELS[audioIndex]).append("\n");
         sb.append("Encoder: ").append(p.encoderName);
         if (p.encoderMaxFps > 0) {
             sb.append(" (max ").append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
@@ -337,7 +535,7 @@ public class MainActivity extends Activity {
         }
         if (!p.sizeSupported) {
             sb.append("\nNote: this portrait size is outside the encoder list; "
-                    + "Start will auto-fallback to a supported size if needed.");
+                    + "Record will auto-fallback to a supported size if needed.");
         }
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
@@ -346,14 +544,19 @@ public class MainActivity extends Activity {
 
     private void refreshState() {
         boolean recording = RecorderService.isRecording();
-        startButton.setEnabled(!recording);
+        boolean busy = recording || countingDown;
+        recordButton.setEnabled(!busy);
+        recordButton.setAlpha(busy ? 0.45f : 1f);
+        pauseButton.setEnabled(recording);
         stopButton.setEnabled(recording);
-        for (Button b : resButtons) b.setEnabled(!recording);
-        for (Button b : fpsButtons) b.setEnabled(!recording);
+        pauseButton.setText(RecorderService.isPaused() ? "Resume" : "Pause");
+        for (Button b : resButtons) b.setEnabled(!busy);
+        for (Button b : fpsButtons) b.setEnabled(!busy);
+        for (Button b : audioButtons) b.setEnabled(!busy);
+        for (Button b : bitrateButtons) b.setEnabled(!busy);
         if (recording) {
-            long elapsed = (SystemClock.elapsedRealtime()
-                    - RecorderService.recordingStartedElapsed()) / 1000;
-            statusText.setText("Recording… "
+            long elapsed = RecorderService.elapsedActiveMs() / 1000;
+            statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
                     + String.format(Locale.US, "%02d:%02d", elapsed / 60, elapsed % 60)
                     + "\n" + RecorderService.currentConfig());
         } else if (!RecorderService.lastError().isEmpty()) {
@@ -361,12 +564,66 @@ public class MainActivity extends Activity {
         } else if (!RecorderService.lastResult().isEmpty()) {
             statusText.setText(RecorderService.lastResult());
         } else {
-            statusText.setText("Ready. Choose resolution + FPS, then Start.");
+            statusText.setText("Ready. Choose settings, then Record.");
         }
+        if (prevRecording && !recording) {
+            refreshRecordings();
+        }
+        prevRecording = recording;
+    }
+
+    // ------------------------------------------------------------- start flow
+
+    private void onRecordTapped() {
+        if (RecorderService.isRecording() || countingDown) return;
+        // Internal audio needs Android 10+; degrade clearly, don't crash.
+        if (Build.VERSION.SDK_INT < 29
+                && (audioIndex == RecorderService.AUDIO_INTERNAL
+                || audioIndex == RecorderService.AUDIO_BOTH)) {
+            if (audioIndex == RecorderService.AUDIO_BOTH) {
+                audioIndex = RecorderService.AUDIO_MIC;
+                Toast.makeText(this,
+                        "Internal audio needs Android 10+ — microphone only",
+                        Toast.LENGTH_LONG).show();
+            } else {
+                audioIndex = RecorderService.AUDIO_NONE;
+                Toast.makeText(this,
+                        "Internal audio needs Android 10+ — recording without audio",
+                        Toast.LENGTH_LONG).show();
+            }
+            saveSettings();
+            updateSelectionUi();
+        }
+        if (audioIndex != RecorderService.AUDIO_NONE
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+            // Required for mic and for internal playback capture alike.
+            requestPermissions(
+                    new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        startCaptureRequest();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode,
+            String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_MIC) return;
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (!granted) {
+            audioIndex = RecorderService.AUDIO_NONE;
+            saveSettings();
+            updateSelectionUi();
+            Toast.makeText(this,
+                    "Microphone permission denied — recording without audio",
+                    Toast.LENGTH_LONG).show();
+        }
+        startCaptureRequest();
     }
 
     private void startCaptureRequest() {
-        if (RecorderService.isRecording()) return;
+        if (RecorderService.isRecording() || countingDown) return;
         MediaProjectionManager mpm = (MediaProjectionManager)
                 getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         // Android 14+: createScreenCaptureIntent() lets the user pick
@@ -376,26 +633,261 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_CAPTURE) return;
-        if (resultCode != RESULT_OK || data == null) {
-            Toast.makeText(this, "Screen capture permission denied", Toast.LENGTH_SHORT).show();
+        if (requestCode == REQ_DELETE) {
+            refreshRecordings();
             return;
         }
+        if (requestCode != REQ_CAPTURE) return;
+        if (resultCode != RESULT_OK || data == null) {
+            Toast.makeText(this, "Screen capture permission denied",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingResultCode = resultCode;
+        pendingResultData = data;
+        startCountdown();
+    }
+
+    private void startCountdown() {
+        countingDown = true;
+        final int generation = ++countdownGeneration;
+        countdownOverlay.setVisibility(View.VISIBLE);
+        refreshState();
+        final int[] count = {3};
+        countdownText.setText("3");
+        Runnable step = new Runnable() {
+            @Override public void run() {
+                if (!countingDown || generation != countdownGeneration) return;
+                count[0]--;
+                if (count[0] <= 0) {
+                    countingDown = false;
+                    countdownOverlay.setVisibility(View.GONE);
+                    launchRecordingService();
+                } else {
+                    countdownText.setText(String.valueOf(count[0]));
+                    uiHandler.postDelayed(this, 1000);
+                }
+            }
+        };
+        uiHandler.postDelayed(step, 1000);
+    }
+
+    private void cancelCountdown() {
+        countingDown = false;
+        countdownGeneration++;
+        countdownOverlay.setVisibility(View.GONE);
+        pendingResultData = null;
+        Toast.makeText(this, "Recording cancelled", Toast.LENGTH_SHORT).show();
+        refreshState();
+    }
+
+    private void launchRecordingService() {
+        if (pendingResultData == null) return;
         Plan p = computePlan();
         int[] disp = displaySize();
         Intent svc = new Intent(this, RecorderService.class);
         svc.setAction(RecorderService.ACTION_START);
-        svc.putExtra(RecorderService.EXTRA_RESULT_CODE, resultCode);
-        svc.putExtra(RecorderService.EXTRA_RESULT_DATA, data);
+        svc.putExtra(RecorderService.EXTRA_RESULT_CODE, pendingResultCode);
+        svc.putExtra(RecorderService.EXTRA_RESULT_DATA, pendingResultData);
         svc.putExtra(RecorderService.EXTRA_WIDTH, p.width);
         svc.putExtra(RecorderService.EXTRA_HEIGHT, p.height);
         svc.putExtra(RecorderService.EXTRA_FPS, p.fps);
         svc.putExtra(RecorderService.EXTRA_BITRATE, p.bitrate);
         svc.putExtra(RecorderService.EXTRA_DENSITY_DPI, disp[2]);
+        svc.putExtra(RecorderService.EXTRA_AUDIO_MODE, audioIndex);
+        pendingResultData = null;
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
         else startService(svc);
         // Minimise so the recording captures the user's real screen,
-        // not this app. Stop from the notification or by reopening.
+        // not this app. Pause/Stop from the notification or by reopening.
         moveTaskToBack(true);
+        refreshState();
+    }
+
+    // --------------------------------------------------------- recordings list
+
+    private static class RecordingItem {
+        Uri uri;
+        String name;
+        long dateAddedSec;
+        long sizeBytes;
+        long durationMs;
+    }
+
+    private List<RecordingItem> queryRecordings() {
+        List<RecordingItem> items = new ArrayList<>();
+        boolean q = Build.VERSION.SDK_INT >= 29;
+        String[] projection = q
+                ? new String[]{MediaStore.Video.Media._ID,
+                        MediaStore.Video.Media.DISPLAY_NAME,
+                        MediaStore.Video.Media.DATE_ADDED,
+                        MediaStore.Video.Media.SIZE,
+                        MediaStore.Video.Media.DURATION}
+                : new String[]{MediaStore.Video.Media._ID,
+                        MediaStore.Video.Media.DISPLAY_NAME,
+                        MediaStore.Video.Media.DATE_ADDED,
+                        MediaStore.Video.Media.SIZE};
+        String selection = q
+                ? MediaStore.Video.Media.RELATIVE_PATH + " LIKE ?"
+                : MediaStore.Video.Media.DATA + " LIKE ?";
+        String[] args = q
+                ? new String[]{"Movies/ScreenRecorder%"}
+                : new String[]{"%/Movies/ScreenRecorder/%"};
+        try (Cursor c = getContentResolver().query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projection,
+                selection, args, MediaStore.Video.Media.DATE_ADDED + " DESC")) {
+            if (c == null) return items;
+            int idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID);
+            int nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME);
+            int dateCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED);
+            int sizeCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE);
+            int durCol = q ? c.getColumnIndex(MediaStore.Video.Media.DURATION) : -1;
+            while (c.moveToNext() && items.size() < 50) {
+                RecordingItem item = new RecordingItem();
+                item.uri = ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI, c.getLong(idCol));
+                item.name = c.getString(nameCol);
+                item.dateAddedSec = c.getLong(dateCol);
+                item.sizeBytes = c.getLong(sizeCol);
+                item.durationMs = durCol >= 0 ? c.getLong(durCol) : 0;
+                items.add(item);
+            }
+        } catch (Exception ignored) {
+            // Empty/unreadable MediaStore: show empty state, never crash.
+        }
+        return items;
+    }
+
+    private void refreshRecordings() {
+        if (recordingsContainer == null) return;
+        recordingsContainer.removeAllViews();
+        List<RecordingItem> items = queryRecordings();
+        if (items.isEmpty()) {
+            TextView empty = label("No recordings yet. Your saved videos will appear here.",
+                    14, false);
+            empty.setTextColor(colorSub);
+            empty.setPadding(dp(4), dp(8), dp(4), dp(8));
+            recordingsContainer.addView(empty);
+            return;
+        }
+        SimpleDateFormat dateFmt = new SimpleDateFormat("dd MMM yyyy, hh:mm a",
+                Locale.getDefault());
+        for (RecordingItem item : items) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setBackground(rounded(colorCard, 14));
+            row.setPadding(dp(14), dp(10), dp(14), dp(10));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.setMargins(0, 0, 0, dp(10));
+            row.setLayoutParams(rowLp);
+
+            TextView name = label(item.name == null ? "Recording" : item.name, 15, true);
+            row.addView(name);
+            long durSec = item.durationMs / 1000;
+            String meta = dateFmt.format(new Date(item.dateAddedSec * 1000))
+                    + "  •  " + String.format(Locale.US, "%.1f MB",
+                            item.sizeBytes / 1_000_000.0)
+                    + (item.durationMs > 0
+                            ? "  •  " + String.format(Locale.US, "%02d:%02d",
+                                    durSec / 60, durSec % 60)
+                            : "");
+            TextView metaText = label(meta, 13, false);
+            metaText.setTextColor(colorSub);
+            metaText.setPadding(0, dp(2), 0, dp(6));
+            row.addView(metaText);
+
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            Button play = smallButton("Play");
+            play.setOnClickListener(v -> playRecording(item));
+            actions.addView(play);
+            Button share = smallButton("Share");
+            share.setOnClickListener(v -> shareRecording(item));
+            actions.addView(share);
+            Button delete = smallButton("Delete");
+            delete.setOnClickListener(v -> deleteRecording(item));
+            actions.addView(delete);
+            row.addView(actions);
+
+            row.setOnClickListener(v -> playRecording(item));
+            recordingsContainer.addView(row);
+        }
+    }
+
+    private Button smallButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setBackground(rounded(colorUnselected, 10));
+        b.setTextColor(colorText);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void playRecording(RecordingItem item) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(item.uri, "video/mp4");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "No video player found", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareRecording(RecordingItem item) {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("video/mp4");
+            i.putExtra(Intent.EXTRA_STREAM, item.uri);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, "Share recording"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Share failed: " + e.getMessage(),
+                    Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void deleteRecording(RecordingItem item) {
+        try {
+            int deleted = getContentResolver().delete(item.uri, null, null);
+            if (deleted > 0) {
+                Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
+            }
+            refreshRecordings();
+        } catch (SecurityException e) {
+            // Android 10+: ask the system for delete consent instead
+            // of crashing.
+            try {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.app.PendingIntent pi = MediaStore.createDeleteRequest(
+                            getContentResolver(),
+                            java.util.Collections.singletonList(item.uri));
+                    startIntentSenderForResult(pi.getIntentSender(), REQ_DELETE,
+                            null, 0, 0, 0);
+                } else if (Build.VERSION.SDK_INT >= 29
+                        && e instanceof android.app.RecoverableSecurityException) {
+                    android.app.RecoverableSecurityException rse =
+                            (android.app.RecoverableSecurityException) e;
+                    startIntentSenderForResult(
+                            rse.getUserAction().getActionIntent().getIntentSender(),
+                            REQ_DELETE, null, 0, 0, 0);
+                } else {
+                    Toast.makeText(this, "Delete not allowed for this file",
+                            Toast.LENGTH_SHORT).show();
+                }
+            } catch (Exception ex) {
+                Toast.makeText(this, "Delete failed: " + ex.getMessage(),
+                        Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Delete failed: " + e.getMessage(),
+                    Toast.LENGTH_SHORT).show();
+        }
     }
 }
