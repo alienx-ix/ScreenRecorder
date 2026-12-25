@@ -4,7 +4,7 @@ Hardware-direct Android screen recorder — real FPS, no fake frames.
 
 ## Status
 
-Phase 1, v0.2.3. Proper app: professional UI with persisted settings,
+Phase 1, v0.2.4. Proper app: professional UI with persisted settings,
 countdown, audio modes, pause/resume and a recordings list.
 v0.2.2 added a Smooth (GL) frame-pacing engine (default) next to the
 Direct engine, for A/B smoothness compare on the same scene.
@@ -13,6 +13,14 @@ low-latency encoder mode, B-frames off, a separate muxer writer
 thread so file writes never stall the encoder, urgent thread
 priorities, capture size = encoder size (no GPU scaling step), and
 pooled sample buffers in the hot loops.
+v0.2.4 is smoothness-first: the UI shows the encoder's real max FPS
+at the selected size and warns/clamps honestly when the selected FPS
+exceeds the encoder max or display refresh; a Game Mode preset (one
+tap: Smooth (GL), 720p, stable min(60, encoder max) FPS,
+Internal + Mic, Auto bitrate); adaptive bitrate so 120 FPS no longer
+doubles file size; a live FPS meter in the notification and app; and
+a thermal guard that steps encoder bitrate down on severe heat to
+protect smoothness.
 
 ## Features
 
@@ -29,7 +37,15 @@ pooled sample buffers in the hot loops.
   back to H.264 with a clear note.
 - **Bitrate** Auto / Low / High (default Auto), VBR with smart caps,
   always computed from the actual encoded size (after any fallback
-  shrink), targeting roughly 10-25 MB/min for typical screen content.
+  shrink). Above 60 FPS the bitrate grows sublinearly (adaptive), so
+  120 FPS does not double the file size. The info line shows the
+  estimated Mbps and MB/min max.
+- **Game Mode** one-tap preset for stable gameplay recording; any
+  manual setting change exits the preset.
+- **Live FPS meter** rolling real FPS in the notification (~1/s) and
+  in-app while recording.
+- **Thermal guard** (Android 10+) steps encoder bitrate to 75%/60%
+  on severe/critical heat, with a note in the result.
 - **Engine** Smooth (GL) by default: the VirtualDisplay renders into a
   SurfaceTexture and a GL thread draws the latest frame to the encoder
   on an exact presentation-time grid (1:1 size, grid-aligned

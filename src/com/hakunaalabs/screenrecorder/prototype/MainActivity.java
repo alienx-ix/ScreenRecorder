@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private int bitrateIndex = 0; // Auto
     private int codecIndex = 0;   // H.264 (Global)
     private int engineIndex = 0;  // Smooth (GL)
+    private boolean gameMode = false;
 
     private boolean night;
     private int colorBg, colorCard, colorText, colorSub, colorAccent,
@@ -77,6 +78,7 @@ public class MainActivity extends Activity {
     private Button[] bitrateButtons;
     private Button[] codecButtons;
     private Button[] engineButtons;
+    private Button gameModeButton;
     private Button recordButton;
     private Button pauseButton;
     private Button stopButton;
@@ -136,6 +138,7 @@ public class MainActivity extends Activity {
         bitrateIndex = clamp(p.getInt("bitrateIndex", 0), BITRATE_LABELS.length);
         codecIndex = clamp(p.getInt("codecIndex", 0), CODEC_LABELS.length);
         engineIndex = clamp(p.getInt("engineIndex", 0), ENGINE_LABELS.length);
+        gameMode = p.getBoolean("gameMode", false);
     }
 
     private static int clamp(int v, int count) {
@@ -150,6 +153,7 @@ public class MainActivity extends Activity {
                 .putInt("bitrateIndex", bitrateIndex)
                 .putInt("codecIndex", codecIndex)
                 .putInt("engineIndex", engineIndex)
+                .putBoolean("gameMode", gameMode)
                 .apply();
     }
 
@@ -215,6 +219,7 @@ public class MainActivity extends Activity {
             final int idx = i;
             buttons[i] = choiceButton(labels[i]);
             buttons[i].setOnClickListener(v -> {
+                gameMode = false; // manual change exits Game Mode preset
                 onPick.accept(idx);
                 saveSettings();
                 updateSelectionUi();
@@ -242,7 +247,7 @@ public class MainActivity extends Activity {
         frame.addView(scroll);
 
         root.addView(label("Screen Recorder", 30, true));
-        TextView sub = label("v0.2.3 — Smooth (GL) pacing, real FPS, no fake frames.",
+        TextView sub = label("v0.2.4 — smoothness first, real FPS, no fake frames.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
@@ -254,6 +259,16 @@ public class MainActivity extends Activity {
         card.setBackground(rounded(colorCard, 16));
         card.setPadding(dp(14), dp(6), dp(14), dp(14));
         root.addView(card);
+
+        gameModeButton = new Button(this);
+        gameModeButton.setAllCaps(false);
+        gameModeButton.setTextSize(17);
+        LinearLayout.LayoutParams gmLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(56));
+        gmLp.setMargins(dp(3), dp(10), dp(3), dp(2));
+        gameModeButton.setLayoutParams(gmLp);
+        gameModeButton.setOnClickListener(v -> toggleGameMode());
+        card.addView(gameModeButton);
 
         card.addView(sectionLabel("Resolution"));
         resButtons = new Button[RES_LABELS.length];
@@ -277,6 +292,7 @@ public class MainActivity extends Activity {
             final int idx = i;
             audioButtons[i] = choiceButton(AUDIO_LABELS[i]);
             audioButtons[i].setOnClickListener(v -> {
+                gameMode = false; // manual change exits Game Mode preset
                 audioIndex = idx;
                 saveSettings();
                 updateSelectionUi();
@@ -429,6 +445,38 @@ public class MainActivity extends Activity {
         String supportedRanges = "";
     }
 
+    /**
+     * Game Mode preset (v0.2.4): one tap = Smooth (GL) engine, 720p,
+     * stable FPS target min(60, encoder max) — never a forced 120 —
+     * Internal + Mic audio, Auto bitrate. Codec keeps the user's
+     * choice. Tapping again (or any manual setting change) exits the
+     * preset; the settings themselves stay as they are.
+     */
+    private void toggleGameMode() {
+        if (gameMode) {
+            gameMode = false;
+        } else {
+            engineIndex = 0;              // Smooth (GL)
+            resIndex = 2;                 // 720p
+            audioIndex = RecorderService.AUDIO_BOTH;
+            bitrateIndex = 0;             // Auto
+            fpsIndex = 1;                 // 60, then clamp to encoder max
+            Plan probe = computePlan();
+            int target = 60;
+            if (probe.encoderMaxFps > 0) {
+                target = Math.min(60, (int) Math.floor(probe.encoderMaxFps));
+            }
+            int best = 0;
+            for (int i = 0; i < FPS_OPTIONS.length; i++) {
+                if (FPS_OPTIONS[i] <= target) best = i;
+            }
+            fpsIndex = best;
+            gameMode = true;
+        }
+        saveSettings();
+        updateSelectionUi();
+    }
+
     /** Compute the exact recording plan for the current selection. */
     private Plan computePlan() {
         Plan p = new Plan();
@@ -532,7 +580,12 @@ public class MainActivity extends Activity {
         // 132 MB for 52 s). VBR + smart caps keep typical screen
         // content around 10-25 MB/min.
         double bpp = codecIndex == 1 ? 0.03 : 0.045;
-        long br = (long) ((double) w * h * p.fps * bpp
+        // Adaptive bitrate (v0.2.4): above 60 FPS the bitrate grows
+        // sublinearly, so 120 FPS no longer doubles the file size
+        // (v0.2.3 gave ~41 MB/min at 720x1600/120). Motion quality is
+        // kept by VBR; static content still shrinks automatically.
+        double effFps = Math.min(p.fps, 60) + 0.35 * Math.max(0, p.fps - 60);
+        long br = (long) ((double) w * h * effFps * bpp
                 * BITRATE_FACTORS[bitrateIndex]);
         br = Math.max(1_000_000L,
                 Math.min((long) (8_000_000L * BITRATE_FACTORS[bitrateIndex]), br));
@@ -564,22 +617,30 @@ public class MainActivity extends Activity {
         for (int i = 0; i < engineButtons.length; i++) {
             styleChoice(engineButtons[i], i == engineIndex);
         }
+        gameModeButton.setText(gameMode ? "Game Mode: ON" : "Game Mode");
+        gameModeButton.setBackground(rounded(gameMode ? colorAccent : colorUnselected, 14));
+        gameModeButton.setTextColor(gameMode ? Color.WHITE : colorText);
         Plan p = computePlan();
         int[] disp = displaySize();
         StringBuilder sb = new StringBuilder();
         sb.append("Display: ").append(disp[0]).append("x").append(disp[1])
           .append(" @ ").append(String.format(Locale.US, "%.0f", displayRefreshRate()))
           .append(" Hz\n");
+        if (gameMode) sb.append("Game Mode: ON (stable FPS target)\n");
         sb.append("Record: ").append(ENGINE_LABELS[engineIndex]).append(", ")
           .append(p.codecLabel).append(" ")
           .append(p.width).append("x").append(p.height)
           .append(" @ ").append(p.fps).append(" FPS, ~")
           .append(String.format(Locale.US, "%.1f", p.bitrate / 1_000_000.0))
-          .append(" Mbps VBR, ").append(AUDIO_LABELS[audioIndex]).append("\n");
+          .append(" Mbps VBR (~")
+          .append(String.format(Locale.US, "%.0f",
+                  p.bitrate / 8.0 * 60 / 1_000_000.0))
+          .append(" MB/min max), ").append(AUDIO_LABELS[audioIndex]).append("\n");
         sb.append("Encoder: ").append(p.encoderName);
         if (p.encoderMaxFps > 0) {
-            sb.append(" (max ").append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
-              .append(" FPS at this size)");
+            sb.append("\nEncoder max ~")
+              .append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
+              .append(" FPS at ").append(p.width).append("x").append(p.height);
         }
         if (!p.supportedRanges.isEmpty()) {
             sb.append("\n").append(p.supportedRanges);
@@ -608,10 +669,14 @@ public class MainActivity extends Activity {
         for (Button b : bitrateButtons) b.setEnabled(!busy);
         for (Button b : codecButtons) b.setEnabled(!busy);
         for (Button b : engineButtons) b.setEnabled(!busy);
+        gameModeButton.setEnabled(!busy);
         if (recording) {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
                     + String.format(Locale.US, "%02d:%02d", elapsed / 60, elapsed % 60)
+                    + (RecorderService.isPaused() ? ""
+                            : "   Live FPS: " + String.format(Locale.US, "%.0f",
+                                    RecorderService.liveFps()))
                     + "\n" + RecorderService.currentConfig());
         } else if (!RecorderService.lastError().isEmpty()) {
             statusText.setText("Error: " + RecorderService.lastError());
@@ -754,6 +819,7 @@ public class MainActivity extends Activity {
         svc.putExtra(RecorderService.EXTRA_BITRATE_FACTOR,
                 BITRATE_FACTORS[bitrateIndex]);
         svc.putExtra(RecorderService.EXTRA_WANTED_FPS, p.wantedFps);
+        svc.putExtra(RecorderService.EXTRA_GAME_MODE, gameMode);
         pendingResultData = null;
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
         else startService(svc);

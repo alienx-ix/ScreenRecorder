@@ -32,6 +32,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.MediaStore;
@@ -62,7 +63,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
 /**
- * Screen recording v0.2.3: optimized Smooth (GL) frame-pacing engine by default,
+ * Screen recording v0.2.4: smoothness-first (real encoder max FPS,
+ * Game Mode preset, adaptive bitrate, live FPS meter, thermal guard)
+ * on the optimized Smooth (GL) frame-pacing engine by default,
  * Direct hardware path (v0.2.1) selectable for A/B compare.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer,
  * with optional AAC audio (internal playback capture, microphone, or both
@@ -95,6 +98,7 @@ public class RecorderService extends Service {
     public static final String EXTRA_BITRATE_FACTOR = "bitrateFactor";
     public static final String EXTRA_WANTED_FPS = "wantedFps";
     public static final String EXTRA_ENGINE = "engine";
+    public static final String EXTRA_GAME_MODE = "gameMode";
 
     public static final int ENGINE_SMOOTH_GL = 0;
     public static final int ENGINE_DIRECT = 1;
@@ -123,6 +127,10 @@ public class RecorderService extends Service {
     private static volatile String config = "";
     private static volatile String lastResult = "";
     private static volatile String lastError = "";
+    private static volatile double liveFpsValue = 0;
+
+    /** Rolling real FPS over the last ~2 s of output frames. */
+    public static double liveFps() { return paused ? 0 : liveFpsValue; }
 
     public static boolean isRecording() { return recording; }
     public static boolean isPaused() { return paused; }
@@ -168,6 +176,14 @@ public class RecorderService extends Service {
     private int audioModeRequested = AUDIO_NONE;
     private int audioModeEffective = AUDIO_NONE;
     private String audioWarning = "";
+    private boolean gameMode = false;
+    private String thermalNote = "";
+    private int thermalStep = 0; // 0 none, 1 = 75% bitrate, 2 = 60%
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
+    private Thread meterThread;
+    // Live FPS ring: elapsedRealtime ms of recent output frames.
+    private final long[] frameTimesMs = new long[512];
+    private int frameTimesHead = 0;
 
     private volatile String stage = "init";
     private final AtomicBoolean stopping = new AtomicBoolean(false);
@@ -315,6 +331,11 @@ public class RecorderService extends Service {
         videoOnlyStartQueued.set(false);
         samplesWritten = 0;
         samplesDropped = 0;
+        thermalNote = "";
+        thermalStep = 0;
+        liveFpsValue = 0;
+        frameTimesHead = 0;
+        java.util.Arrays.fill(frameTimesMs, 0);
         writeQueue.clear();
         pendingSamples.clear();
 
@@ -326,7 +347,7 @@ public class RecorderService extends Service {
         wantedFps = intent.getIntExtra(EXTRA_WANTED_FPS, fps);
         codecRequested = intent.getIntExtra(EXTRA_CODEC, CODEC_H264);
         engineRequested = intent.getIntExtra(EXTRA_ENGINE, ENGINE_SMOOTH_GL);
-        bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
+        gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);        bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
         if (bitrateFactor <= 0) bitrateFactor = 1.0;
         int densityDpi = intent.getIntExtra(EXTRA_DENSITY_DPI, 320);
         audioModeRequested = intent.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_NONE);
@@ -435,13 +456,18 @@ public class RecorderService extends Service {
         muxer = new MediaMuxer(tempFile.getAbsolutePath(),
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-        config = engineEffectiveLabel + ", " + codecEffectiveLabel + " " + width + "x" + height
+        config = (gameMode ? "Game Mode, " : "")
+                + engineEffectiveLabel + ", " + codecEffectiveLabel + " " + width + "x" + height
                 + " @ " + fps + " FPS, ~"
                 + String.format(Locale.US, "%.1f", actualBitrate / 1_000_000.0)
                 + " Mbps VBR, " + audioModeLabel(audioModeEffective);
         accumulatedActiveMs = 0;
         activeSinceElapsed = SystemClock.elapsedRealtime();
         recording = true;
+
+        registerThermalGuard();
+        meterThread = new Thread(this::meterLoop, "recorder-meter");
+        meterThread.start();
 
         // 6) Drain threads. Audio starts before the VirtualDisplay so
         //    audio PTS 0 roughly matches the first video frame.
@@ -487,7 +513,14 @@ public class RecorderService extends Service {
      */
     private int computeBitrate(String mime, int w, int h) {
         double bpp = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime) ? 0.03 : 0.045;
-        long br = (long) ((double) w * h * fps * bpp * bitrateFactor);
+        // Adaptive (v0.2.4): fps above 60 counts at 0.35x for bitrate,
+        // so 120 FPS does not double file size. Simulated Auto VBR max:
+        // 720x1600 H.264 @60 = 3.11 Mbps (~23 MB/min), @120 = 4.20 Mbps
+        // (~32 MB/min, was ~41 actual in v0.2.3); HEVC @60 = 2.07 Mbps
+        // (~16 MB/min), @120 = 2.80 Mbps (~21 MB/min). VBR typical is
+        // below these caps on static/mixed content.
+        double effFps = Math.min(fps, 60) + 0.35 * Math.max(0, fps - 60);
+        long br = (long) ((double) w * h * effFps * bpp * bitrateFactor);
         long cap = (long) (8_000_000L * bitrateFactor);
         br = Math.max(1_000_000L, Math.min(cap, br));
         return (int) br;
@@ -1056,6 +1089,7 @@ public class RecorderService extends Service {
                             lastVideoOutPtsUs = outPts;
                             writeSample(false, buffer, info, outPts);
                             frameCount++;
+                            noteOutputFrameForLiveFps();
                         }
                     }
                     encoder.releaseOutputBuffer(index, false);
@@ -1076,6 +1110,76 @@ public class RecorderService extends Service {
     private void drainFinished() {
         if (drainsRemaining.decrementAndGet() <= 0) {
             finishAndPublish();
+        }
+    }
+
+    // ------------------------------------------------- live meter + thermal
+
+    /** Drain-thread only: rolling 2 s real FPS for the live meter. */
+    private void noteOutputFrameForLiveFps() {
+        long now = SystemClock.elapsedRealtime();
+        frameTimesMs[frameTimesHead] = now;
+        frameTimesHead = (frameTimesHead + 1) % frameTimesMs.length;
+        int count = 0;
+        for (long t : frameTimesMs) {
+            if (t > 0 && now - t <= 2000) count++;
+        }
+        liveFpsValue = count / 2.0;
+    }
+
+    /** Updates the notification ~1/s with live FPS; never spams. */
+    private void meterLoop() {
+        while (recording && !finished.get() && !stopping.get()) {
+            try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+            if (recording && !finished.get() && !stopping.get()) {
+                updateNotification();
+            }
+        }
+    }
+
+    /**
+     * Thermal guard (v0.2.4, API 29+): on SEVERE heat the encoder
+     * bitrate steps down (75%, then 60% at CRITICAL) so smoothness
+     * survives a hot phone instead of collapsing. Fully guarded:
+     * unsupported devices simply never fire / never apply.
+     */
+    private void registerThermalGuard() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return;
+            thermalListener = status -> onThermalStatus(status);
+            pm.addThermalStatusListener(thermalListener);
+        } catch (Exception ignored) {
+            thermalListener = null;
+        }
+    }
+
+    private void unregisterThermalGuard() {
+        if (Build.VERSION.SDK_INT < 29 || thermalListener == null) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) pm.removeThermalStatusListener(thermalListener);
+        } catch (Exception ignored) { }
+        thermalListener = null;
+    }
+
+    private void onThermalStatus(int status) {
+        if (!recording || stopping.get() || encoder == null) return;
+        // THERMAL_STATUS_SEVERE = 3, CRITICAL = 4 (API 29+).
+        int wantedStep = status >= 4 ? 2 : (status >= 3 ? 1 : 0);
+        if (wantedStep <= thermalStep || actualBitrate <= 0) return;
+        double factor = wantedStep == 2 ? 0.60 : 0.75;
+        try {
+            Bundle params = new Bundle();
+            params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,
+                    (int) (actualBitrate * factor));
+            encoder.setParameters(params);
+            thermalStep = wantedStep;
+            thermalNote = "Phone got hot during recording; bitrate stepped to "
+                    + (int) (factor * 100) + "% to protect smoothness (thermal guard).";
+        } catch (Exception ignored) {
+            // Encoder refused: keep recording as-is, never crash.
         }
     }
 
@@ -1140,6 +1244,7 @@ public class RecorderService extends Service {
 
     private void finishAndPublish() {
         if (!finished.compareAndSet(false, true)) return;
+        unregisterThermalGuard();
         flushWriter(); // every queued sample written before muxer stop
         boolean wasMuxerStarted = muxerStarted;
         long written = samplesWritten;
@@ -1189,6 +1294,11 @@ public class RecorderService extends Service {
         String result;
         if (published) {
             result = "Saved: Movies/ScreenRecorder/" + displayName
+                    + "\nEngine: " + engineEffectiveLabel
+                    + "  Codec: " + codecEffectiveLabel
+                    + "  Size: " + width + "x" + height
+                    + "\nFPS selected/effective: " + wantedFps + "/" + fps
+                    + "  Game Mode: " + (gameMode ? "ON" : "off")
                     + "\n" + config
                     + "\nFrames: " + frameCount
                     + "  Duration: " + String.format(Locale.US, "%.1f", durationSec) + " s"
@@ -1217,10 +1327,8 @@ public class RecorderService extends Service {
                 result += "\nNote: " + wantedFps + " FPS selected, recorded at "
                         + fps + " FPS (display/encoder real limit).";
             }
-            if (samplesDropped > 0) {
-                result += "\nNote: " + samplesDropped
-                        + " samples dropped under storage pressure.";
-            }
+            result += "\nDropped samples: " + samplesDropped;
+            if (!thermalNote.isEmpty()) result += "\nNote: " + thermalNote;
             if (!audioWarning.isEmpty()) result += "\nNote: " + audioWarning;
             lastError = "";
         } else if (lastError.isEmpty()) {
@@ -1277,6 +1385,7 @@ public class RecorderService extends Service {
         recording = false;
         paused = false;
         finished.set(true);
+        unregisterThermalGuard();
         // Best-effort cleanup so a failed start never leaves a zombie.
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) { }
         if (glEngine != null) { glEngine.shutdown(); glEngine = null; }
@@ -1695,8 +1804,10 @@ public class RecorderService extends Service {
         b.setContentTitle(paused ? "Recording paused" : "Recording screen")
                 .setContentText((config.isEmpty()
                         ? width + "x" + height + " @ " + fps + " FPS" : config)
-                        + (paused ? "  •  " + String.format(Locale.US, "%02d:%02d",
-                                elapsedSec / 60, elapsedSec % 60) : ""))
+                        + (paused ? "  •  Paused " + String.format(Locale.US, "%02d:%02d",
+                                elapsedSec / 60, elapsedSec % 60)
+                                : "  •  Live FPS " + String.format(Locale.US, "%.0f",
+                                        liveFps())))
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
