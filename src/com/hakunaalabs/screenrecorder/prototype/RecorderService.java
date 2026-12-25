@@ -111,7 +111,7 @@ public class RecorderService extends Service {
     private static final int AUDIO_SAMPLE_RATE = 48000;
     private static final int AUDIO_CHANNELS = 2;
     private static final int AUDIO_BITRATE = 128_000;
-    private static final int AUDIO_CHUNK_FRAMES = 1024;
+    private static final int AUDIO_CHUNK_FRAMES = 2048; // v0.2.11: half the audio wakeups/mix passes
     private static final int MAX_QUEUED_SAMPLES = 240;
 
     // State read by MainActivity (same process).
@@ -681,7 +681,7 @@ public class RecorderService extends Service {
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4); // v0.2.11: 2s keyframes spiked encoder load; 4s halves spikes, seek still fine
         encoder = createPreferredEncoder(mime);
         // VBR: static screen content shrinks automatically instead of
         // burning a constant bitrate. Only when the encoder supports it.
@@ -713,17 +713,22 @@ public class RecorderService extends Service {
             } catch (Exception ignored) { }
             applyProfileLevel(mime, format);
         }
-        if (level >= 1 && Build.VERSION.SDK_INT >= 29) {
-            // Cap frames fed to the encoder at the selected FPS.
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Cap frames fed to the encoder at the selected FPS, at
+            // EVERY fallback level (v0.2.11: minimal-keys fallback
+            // previously lost the cap and flooded the encoder).
             format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
         }
-        if (level >= 2) {
-            if (Build.VERSION.SDK_INT >= 30) {
-                // Low-latency encode: frames come out immediately
-                // instead of being buffered inside the encoder.
-                format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
-            }
+        if (level >= 1 && Build.VERSION.SDK_INT >= 29) {
+            // Tell the encoder its real operating rate so Qualcomm
+            // clocks for exactly this rate, not a guessed maximum.
+            try { format.setFloat(MediaFormat.KEY_OPERATING_RATE, fps); }
+            catch (Exception ignored) { }
         }
+        // v0.2.11: KEY_LOW_LATENCY removed. It is a streaming key;
+        // on Qualcomm it can force a fast/low-quality encode mode
+        // with worse frame pacing. File recording wants steady
+        // throughput, not minimum latency.
         // Deliberately NO KEY_REPEAT_PREVIOUS_FRAME_AFTER: duplicate
         // frames would fake the FPS. Real frames only.
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -751,15 +756,16 @@ public class RecorderService extends Service {
                     : MediaCodecInfo.CodecProfileLevel.AVCProfileHigh;
             MediaCodecInfo.CodecProfileLevel[] levels = encoder.getCodecInfo()
                     .getCapabilitiesForType(mime).profileLevels;
-            int bestLevel = -1;
+            boolean profileSupported = false;
             for (MediaCodecInfo.CodecProfileLevel pl : levels) {
-                if (pl.profile == wantedProfile && pl.level > bestLevel) {
-                    bestLevel = pl.level;
-                }
+                if (pl.profile == wantedProfile) profileSupported = true;
             }
-            if (bestLevel >= 0) {
+            if (profileSupported) {
                 format.setInteger(MediaFormat.KEY_PROFILE, wantedProfile);
-                format.setInteger(MediaFormat.KEY_LEVEL, bestLevel);
+                // v0.2.11: no KEY_LEVEL. Forcing the encoder's MAX
+                // level (e.g. HEVC 6.2) makes Qualcomm allocate/clock
+                // for a far bigger stream than this recording; the
+                // encoder picks the smallest sufficient level itself.
             }
         } catch (Exception ignored) {
             // Encoder default profile; graduated fallback covers rejects.
@@ -806,7 +812,7 @@ public class RecorderService extends Service {
         int min = AudioRecord.getMinBufferSize(AUDIO_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT);
         int chunk = AUDIO_CHUNK_FRAMES * AUDIO_CHANNELS * 2;
-        return Math.max(min, chunk * 8);
+        return Math.max(min, chunk * 4);
     }
 
     private void setupAudio() throws IOException {
@@ -991,7 +997,7 @@ public class RecorderService extends Service {
     // wakeups). Async callback was rejected: pause/stop/EOS/format
     // ordering is safer owned by one drain thread per encoder.
     private void audioDrainLoop() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT); // v0.2.11: AAC drain does not need AUDIO priority
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         try {
             while (!finished.get()) {
@@ -1075,7 +1081,25 @@ public class RecorderService extends Service {
         }
         if (!queued) {
             samplesDropped++;
-            recycle(item);
+            recycleWriteItem(item);
+        }
+    }
+
+    private final ArrayDeque<WriteItem> writeItemPool = new ArrayDeque<>();
+    private WriteItem obtainWriteItem() {
+        synchronized (writeItemPool) {
+            WriteItem it = writeItemPool.poll();
+            if (it != null) return it;
+        }
+        return new WriteItem();
+    }
+    private void recycleWriteItem(WriteItem item) {
+        recycle(item);
+        item.format = null;
+        item.done = null;
+        item.size = 0;
+        synchronized (writeItemPool) {
+            if (writeItemPool.size() < 64) writeItemPool.add(item);
         }
     }
 
@@ -1099,7 +1123,7 @@ public class RecorderService extends Service {
     /** Copies the sample (pooled buffer) and enqueues for the writer. */
     private void writeSample(boolean audio, ByteBuffer buffer,
                              MediaCodec.BufferInfo info, long outPtsUs) {
-        WriteItem item = new WriteItem();
+        WriteItem item = obtainWriteItem(); // v0.2.11: no per-frame allocation
         item.type = WriteItem.SAMPLE;
         item.audio = audio;
         item.data = obtainSampleBuffer(info.size);
@@ -1115,7 +1139,7 @@ public class RecorderService extends Service {
 
     /** Single writer thread: owns every MediaMuxer call. */
     private void writerLoop() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT); // v0.2.11: BACKGROUND starved the writer, queue filled, drain blocked on keyframes
         try {
             while (true) {
                 WriteItem item = writeQueue.take();
@@ -1135,12 +1159,12 @@ public class RecorderService extends Service {
                 } else {
                     if (muxerStarted) {
                         writeSampleWriter(item);
-                        recycle(item);
+                        recycleWriteItem(item);
                     } else if (pendingSamples.size() < MAX_QUEUED_SAMPLES) {
                         pendingSamples.add(item);
                     } else {
                         samplesDropped++;
-                        recycle(item);
+                        recycleWriteItem(item);
                     }
                 }
             }
@@ -1166,7 +1190,7 @@ public class RecorderService extends Service {
         WriteItem s;
         while ((s = pendingSamples.poll()) != null) {
             writeSampleWriter(s); // drops audio if no audio track
-            recycle(s);
+            recycleWriteItem(s);
         }
     }
 
@@ -1212,7 +1236,9 @@ public class RecorderService extends Service {
     // immediately on a frame, otherwise only to run the 3 s EOS
     // safety net / notification / rotation checks. No polling.
     private void videoDrainLoop() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
+        // v0.2.11: DISPLAY priority competed with the game/UI thread;
+        // -2 is timely without stealing the display slice.
+        Process.setThreadPriority(-2);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         try {
             while (!finished.get()) {
@@ -1272,7 +1298,7 @@ public class RecorderService extends Service {
                             lastVideoOutPtsUs = outPts;
                             writeSample(false, buffer, info, outPts);
                             frameCount++;
-                            noteOutputFrameForLiveFps();
+                            if ((frameCount & 3) == 0) noteOutputFrameForLiveFps();
                         }
                     }
                     encoder.releaseOutputBuffer(index, false);
@@ -1328,9 +1354,9 @@ public class RecorderService extends Service {
         if (!recording || finished.get() || stopping.get()) return;
         long now = SystemClock.elapsedRealtime();
         double fpsNow = liveFps();
-        boolean due = now - lastNotificationMs >= 2000
-                || (now - lastNotificationMs >= 500
-                        && Math.abs(fpsNow - lastNotificationFps) >= 2);
+        // v0.2.11: was up to every 500 ms (notification rebuild + IPC
+        // churn during recording). Chronometer self-ticks; 5 s is plenty.
+        boolean due = now - lastNotificationMs >= 5000;
         if (!due) return;
         lastNotificationMs = now;
         lastNotificationFps = fpsNow;
@@ -1338,8 +1364,14 @@ public class RecorderService extends Service {
     }
 
     /** Note a mid-record rotation; capture size stays as started. */
+    private long lastRotationCheckMs = 0;
     private void checkRotation() {
         if (rotatedMidRecord) return;
+        // v0.2.11: this ran EVERY drain-loop iteration (per frame):
+        // a WindowManager IPC per frame. Once per 2 s is enough.
+        long nowMs = SystemClock.elapsedRealtime();
+        if (nowMs - lastRotationCheckMs < 2000) return;
+        lastRotationCheckMs = nowMs;
         try {
             WindowManager wm = (WindowManager)
                     getSystemService(Context.WINDOW_SERVICE);

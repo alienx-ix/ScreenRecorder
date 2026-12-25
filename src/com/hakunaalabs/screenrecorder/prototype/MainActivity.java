@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 30; // v0.2.10 dynamic options
+    private static final int AUTO_BEST_VERSION = 31; // v0.2.11 smooth-margin Auto Best
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
     private static final String[] AUDIO_LABELS =
@@ -592,7 +592,7 @@ public class MainActivity extends Activity {
         note.setPadding(0, dp(16), 0, 0);
         root.addView(note);
 
-        TextView version = label("1MB Recorder v0.2.10", 12, false);
+        TextView version = label("1MB Recorder v0.2.11", 12, false);
         version.setTextColor(colorSub);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(20), 0, 0);
@@ -916,7 +916,10 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        for (int pass = 0; pass < 2; pass++) {
+        // v0.2.11: three margin passes. A thin-margin 720@60
+        // (encoder max exactly 60) no longer beats a comfortable
+        // 640@60: sustained smoothness over nominal size.
+        for (int pass = 0; pass < 3; pass++) {
             for (int r : resOptionIdx) {
                 int bestCodec = -1;
                 for (int c = 0; c < 2; c++) {
@@ -925,6 +928,7 @@ public class MainActivity extends Activity {
                     if (anySupported && !cap.sizeSupported) continue;
                     if (cap.cleanFps < 60) continue;
                     if (pass == 0 && cap.encoderMaxFps < 69) continue;
+                    if (pass == 1 && cap.encoderMaxFps < 66) continue;
                     if (bestCodec < 0
                             || cap.cleanFps > caps[bestCodec][r].cleanFps) {
                         bestCodec = c;
@@ -1098,6 +1102,7 @@ public class MainActivity extends Activity {
           .append(String.format(Locale.US, "%.0f",
                   p.bitrate / 8.0 * 60 / 1_000_000.0))
           .append(" MB/min max, ").append(AUDIO_LABELS[audioIndex]);
+sb.append("\nSmooth fix v0.2.11: low-load Direct recording.");
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
         refreshState();
@@ -1284,7 +1289,12 @@ public class MainActivity extends Activity {
         svc.putExtra(RecorderService.EXTRA_HEIGHT, p.height);
         svc.putExtra(RecorderService.EXTRA_FPS, p.fps);
         svc.putExtra(RecorderService.EXTRA_BITRATE, p.bitrate);
-        svc.putExtra(RecorderService.EXTRA_DENSITY_DPI, disp[2]);
+        // v0.2.11: density scaled to the record size, not native:
+        // native density on a smaller VirtualDisplay made the
+        // compositor render/scale at the wrong density.
+        int scaledDensity = disp[0] > 0
+                ? Math.max(120, disp[2] * p.width / disp[0]) : disp[2];
+        svc.putExtra(RecorderService.EXTRA_DENSITY_DPI, scaledDensity);
         svc.putExtra(RecorderService.EXTRA_AUDIO_MODE, audioIndex);
         svc.putExtra(RecorderService.EXTRA_CODEC, p.codecActual);
         svc.putExtra(RecorderService.EXTRA_BITRATE_FACTOR,

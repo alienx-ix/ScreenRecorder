@@ -5,7 +5,16 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.2.10, dynamic global options after Alien's v0.2.9 phone screenshot
+v0.2.11, smoothness root-cause fixes after v0.2.10 still felt
+the same: per-frame WindowManager rotation IPC throttled to 2 s,
+writer thread raised from BACKGROUND (queue starvation), video drain
+off DISPLAY priority, notification updates 500 ms -> 5 s, KEY_LOW_LATENCY
+removed (streaming mode), max profile LEVEL no longer forced,
+KEY_OPERATING_RATE set, FPS cap kept at every fallback level,
+keyframe interval 2 s -> 4 s, scaled VirtualDisplay density,
+WriteItem pooling, larger audio chunks, Auto Best margin passes
+(thin-margin 720@60 no longer beats comfortable 640@60).
+Earlier v0.2.10, dynamic global options after Alien's v0.2.9 phone screenshot
 (H.264 forced 480, selected 60 produced 79.7 real FPS, worst gap
 373 ms): sizes 2K/1080/960/720/640/480 shown only when the screen can
 give them, FPS options per refresh (60Hz 24/30/60, 90Hz 24/30/45/90,
