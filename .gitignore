@@ -1,0 +1,7 @@
+out/
+dex-check/
+*.keystore
+*.jks
+*.apk
+*.aab
+github-tools.json
