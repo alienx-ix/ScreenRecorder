@@ -12,7 +12,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.hardware.display.DisplayManager;
-import android.graphics.SurfaceTexture;
 import android.hardware.display.VirtualDisplay;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -37,14 +36,6 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.MediaStore;
-import android.opengl.EGL14;
-import android.opengl.EGLConfig;
-import android.opengl.EGLContext;
-import android.opengl.EGLDisplay;
-import android.opengl.EGLExt;
-import android.opengl.EGLSurface;
-import android.opengl.GLES11Ext;
-import android.opengl.GLES20;
 import android.view.Surface;
 import android.view.WindowManager;
 
@@ -65,19 +56,16 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
 /**
- * 1MB Recorder v0.2.7: device-analysed Auto Best default (app queries
- * the hardware encoder max per size/codec and sets the best
- * smoothness+quality default itself). Game Mode uses the Auto Best
- * smooth size on the Direct engine (zero extra GPU pass); Smooth
- * (GL) frame pacing is capped at 60 FPS.
- * Clean display-refresh divisor FPS only (no judder values), quality
- * bitrate, hardware encoder verified, countdown inside the service.
+ * 1MB Recorder v0.2.8: Direct recording only.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
  *
- * Frames never touch the CPU, no software encode, no frame copying.
- * No repeat-previous-frame: the encoded FPS is the real FPS.
+ * Frames never touch the CPU and there is no extra GPU pass, no
+ * software encode and no frame copying. No repeat-previous-frame:
+ * the encoded FPS is the real FPS. Clean display-refresh divisor FPS
+ * only, hardware encoder verified, quality bitrate, countdown inside
+ * the service, thermal guard and a non-blocking writer queue.
  *
  * Pause: encoded video/audio samples are discarded while paused and
  * timestamps are rebased on resume (video resumes on a requested sync
@@ -104,13 +92,9 @@ public class RecorderService extends Service {
     public static final String EXTRA_CODEC = "codec";
     public static final String EXTRA_BITRATE_FACTOR = "bitrateFactor";
     public static final String EXTRA_WANTED_FPS = "wantedFps";
-    public static final String EXTRA_ENGINE = "engine";
     public static final String EXTRA_GAME_MODE = "gameMode";
     public static final String EXTRA_START_ROTATION = "startRotation";
     public static final String EXTRA_DEVICE_MAX_NOTE = "deviceMaxNote";
-
-    public static final int ENGINE_SMOOTH_GL = 0;
-    public static final int ENGINE_DIRECT = 1;
 
     public static final int CODEC_H264 = 0;
     public static final int CODEC_HEVC = 1;
@@ -180,11 +164,6 @@ public class RecorderService extends Service {
     private int codecRequested = CODEC_H264;
     private String codecEffectiveLabel = "H.264";
     private String codecNote = "";
-    private int engineRequested = ENGINE_DIRECT;
-    private String engineEffectiveLabel = "Direct";
-    private String engineNote = "";
-    private GlPacingEngine glEngine;
-    private Surface glCaptureSurface;
     private double bitrateFactor = 1.0;
     private int actualBitrate = 0;
     private int audioModeRequested = AUDIO_NONE;
@@ -218,7 +197,7 @@ public class RecorderService extends Service {
     private volatile long stopSignalElapsed = 0;
     private final AtomicInteger drainsRemaining = new AtomicInteger(0);
 
-    // Muxer state is owned by the single writer thread (v0.2.3): drain
+    // Muxer state is owned by the single writer thread: drain
     // threads only enqueue copied samples, so file writes can never
     // stall the encoder drain. Track formats and the video-only
     // watchdog travel through the same queue, preserving order.
@@ -259,7 +238,7 @@ public class RecorderService extends Service {
     private long lastVideoOutPtsUs = -1;
     private volatile boolean waitingForKeyFrame = false;
     private long frameCount = 0;
-    // Frame-timing diagnostics from output PTS intervals (both engines).
+    // Frame-timing diagnostics from output PTS intervals.
     private long prevOutPtsUs = -1;
     private long intervalCount = 0;
     private long stableIntervalCount = 0;
@@ -346,7 +325,6 @@ public class RecorderService extends Service {
         lastAudioOutPtsUs = -1;
         audioWarning = "";
         codecNote = "";
-        engineNote = "";
         prevOutPtsUs = -1;
         intervalCount = 0;
         stableIntervalCount = 0;
@@ -381,11 +359,6 @@ public class RecorderService extends Service {
         fps = intent.getIntExtra(EXTRA_FPS, 60);
         wantedFps = intent.getIntExtra(EXTRA_WANTED_FPS, fps);
         codecRequested = intent.getIntExtra(EXTRA_CODEC, CODEC_H264);
-        engineRequested = intent.getIntExtra(EXTRA_ENGINE, ENGINE_DIRECT);
-        // v0.2.6 defensive hard cap: GL pacing grid never above 60,
-        // even if a stale intent asks for more (MainActivity already
-        // divisor-snaps; this is the last line of defence).
-        if (engineRequested == ENGINE_SMOOTH_GL && fps > 60) fps = 60;
         gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);
         deviceMaxNote = intent.getStringExtra(EXTRA_DEVICE_MAX_NOTE);
         if (deviceMaxNote == null) deviceMaxNote = "";
@@ -433,7 +406,7 @@ public class RecorderService extends Service {
             startForeground(NOTIFICATION_ID, notification);
         }
 
-        // Countdown INSIDE the service (v0.2.5): FGS is already
+        // Countdown INSIDE the service: FGS is already
         // running, so the user can switch to a game immediately;
         // Android 12+ background FGS start can no longer fail us.
         pendingStartIntent = intent;
@@ -504,28 +477,6 @@ public class RecorderService extends Service {
             }
         }
 
-        // 4b) Smooth (GL) engine setup. Any GL failure falls back to
-        //     the Direct path with a note; never a failed start.
-        engineEffectiveLabel = engineRequested == ENGINE_DIRECT
-                ? "Direct" : "Smooth (GL)";
-        if (engineRequested == ENGINE_SMOOTH_GL) {
-            stage = "GL engine setup";
-            try {
-                glEngine = new GlPacingEngine();
-                glCaptureSurface = glEngine.startAndAwaitSurface();
-                if (glCaptureSurface == null) {
-                    throw new IOException(glEngine.initError());
-                }
-            } catch (Exception e) {
-                engineNote = "Smooth (GL) engine unavailable (" + describe(e)
-                        + "); recorded with Direct engine instead.";
-                engineEffectiveLabel = "Direct";
-                if (glEngine != null) glEngine.shutdown();
-                glEngine = null;
-                glCaptureSurface = null;
-            }
-        }
-
         stage = "create muxer";
         // 5) Muxer to a temp file in app storage; published to
         //    Movies/ScreenRecorder after a clean stop.
@@ -540,7 +491,7 @@ public class RecorderService extends Service {
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
         config = (gameMode ? "Game Mode, " : "")
-                + engineEffectiveLabel + ", " + codecEffectiveLabel + " " + width + "x" + height
+                + codecEffectiveLabel + " " + width + "x" + height
                 + (width > height ? " (landscape)" : " (portrait)")
                 + ", encoder " + encoderNameEffective
                 + " @ " + fps + " FPS, ~"
@@ -570,19 +521,14 @@ public class RecorderService extends Service {
 
         stage = "create virtual display";
         // 7) VirtualDisplay renders the screen straight into the
-        //    encoder Surface. Zero CPU frame copies.
-        // GL engine: VD renders at encoder size into the
-        // SurfaceTexture; GL thread paces frames onto the grid.
-        // Direct engine: VD renders straight into the encoder Surface.
-        boolean useGl = glEngine != null && glCaptureSurface != null;
-        // v0.2.3: capture size = final encoder size in BOTH engines
-        // (after any fallback shrink), so the GL quad is 1:1 and no
-        // GPU scaling step runs per frame. Aspect is unchanged.
+        //    encoder Surface at the final encoder size (after any
+        //    fallback shrink). Direct only: zero CPU frame copies and
+        //    no extra GPU pass.
         virtualDisplay = projection.createVirtualDisplay(
                 "ScreenRecorder", width, height,
                 densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                useGl ? glCaptureSurface : inputSurface, null, handler);
+                inputSurface, null, handler);
         if (virtualDisplay == null) throw new IOException("VirtualDisplay is null");
         if (audioEnabled) startAudioCapture();
 
@@ -595,11 +541,11 @@ public class RecorderService extends Service {
      * requested size. v0.2.0 kept the requested-size bitrate after a
      * fallback shrink and produced 132 MB for 52 s; that cannot recur.
      * Quality bitrate: bpp 0.07 H.264 / 0.05 HEVC. Auto floors at
-     * ~6 Mbps at 720x1600@60 H.264 (v0.2.6: general Auto floor, not
-     * Game Mode only; HEVC floor scaled by bpp ratio), scaled by
+     * ~6 Mbps at 720x1600@60 H.264 (HEVC floor scaled by bpp ratio),
+     * scaled by
      * size/effective FPS. Low (0.6x) stays the small-file option.
-     * FPS above 60 counts at 0.6x (was 0.35x, which starved
-     * per-frame quality at 90/120 FPS in the v0.2.5 phone test).
+     * FPS above 60 counts at 0.6x so per-frame quality does not
+     * collapse at 90/120 FPS.
      * VBR caps: Auto max 12 Mbps, scaled by the Low/High factor.
      */
     private int computeBitrate(String mime, int w, int h) {
@@ -719,9 +665,8 @@ public class RecorderService extends Service {
 
     /**
      * level 2 = all keys, 1 = priority+B-frames+colour, 0 = minimal.
-     * Direct engine gets the encoder-side FPS cap (scrcpy model);
-     * GL mode omits it because GL pacing already gates exactly and
-     * double-gating can make the encoder drop correctly-paced frames.
+     * Level 2 includes the encoder-side FPS cap: the encoder drops
+     * excess frames instead of building a backlog.
      */
     private void tryConfigure(String mime, int w, int h, int level)
             throws IOException {
@@ -764,8 +709,7 @@ public class RecorderService extends Service {
             applyProfileLevel(mime, format);
         }
         if (level >= 2) {
-            if (Build.VERSION.SDK_INT >= 29
-                    && engineRequested == ENGINE_DIRECT) {
+            if (Build.VERSION.SDK_INT >= 29) {
                 // Cap frames fed to the encoder at the selected FPS:
                 // encoder drops instead of building a backlog.
                 format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
@@ -1381,7 +1325,7 @@ public class RecorderService extends Service {
     }
 
     /**
-     * Thermal guard (v0.2.4, API 29+): on SEVERE heat the encoder
+     * Thermal guard (API 29+): on SEVERE heat the encoder
      * bitrate steps down (75%, then 60% at CRITICAL) so smoothness
      * survives a hot phone instead of collapsing. Fully guarded:
      * unsupported devices simply never fire / never apply.
@@ -1432,7 +1376,6 @@ public class RecorderService extends Service {
         if (!recording || paused || stopping.get()) return;
         accumulatedActiveMs += SystemClock.elapsedRealtime() - activeSinceElapsed;
         paused = true;
-        if (glEngine != null) glEngine.onPaused();
         updateNotification();
     }
 
@@ -1450,7 +1393,6 @@ public class RecorderService extends Service {
         }
         activeSinceElapsed = SystemClock.elapsedRealtime();
         paused = false;
-        if (glEngine != null) glEngine.onResumed();
         updateNotification();
     }
 
@@ -1474,18 +1416,8 @@ public class RecorderService extends Service {
         try { if (micRecord != null) micRecord.stop(); } catch (Exception ignored) { }
         try { if (internalRecord != null) internalRecord.stop(); }
         catch (Exception ignored) { }
-        if (glEngine != null) {
-            // GL thread must stop drawing before EOS is signalled.
-            final GlPacingEngine gl = glEngine;
-            new Thread(() -> {
-                gl.shutdown();
-                try { if (encoder != null) encoder.signalEndOfInputStream(); }
-                catch (Exception ignored) { }
-            }, "recorder-gl-stop").start();
-        } else {
-            try { if (encoder != null) encoder.signalEndOfInputStream(); }
-            catch (Exception ignored) { }
-        }
+        try { if (encoder != null) encoder.signalEndOfInputStream(); }
+        catch (Exception ignored) { }
         // Drain loops see END_OF_STREAM (or their 3 s safety net) and
         // the last one calls finishAndPublish().
     }
@@ -1506,8 +1438,6 @@ public class RecorderService extends Service {
         } catch (Exception ignored) { }
         muxer = null;
 
-        if (glEngine != null) { glEngine.shutdown(); glEngine = null; }
-        glCaptureSurface = null;
         try { if (encoder != null) { encoder.stop(); encoder.release(); } }
         catch (Exception ignored) { }
         encoder = null;
@@ -1542,8 +1472,7 @@ public class RecorderService extends Service {
         String result;
         if (published) {
             result = "Saved: Movies/ScreenRecorder/" + displayName
-                    + "\nEngine: " + engineEffectiveLabel
-                    + "  Codec: " + codecEffectiveLabel
+                    + "\nCodec: " + codecEffectiveLabel
                     + "  Size: " + width + "x" + height
                     + "\nFPS selected/effective: " + wantedFps + "/" + fps
                     + "  Game Mode: " + (gameMode ? "ON" : "off")
@@ -1563,7 +1492,6 @@ public class RecorderService extends Service {
                                     sizeBytes / 1_000_000.0 / durationSec * 60)
                                     + " MB/min)"
                             : "");
-            if (!engineNote.isEmpty()) result += "\nNote: " + engineNote;
             if (!codecNote.isEmpty()) result += "\nNote: " + codecNote;
             if (width != requestedWidth || height != requestedHeight) {
                 result += "\nNote: encoder does not support "
@@ -1572,15 +1500,8 @@ public class RecorderService extends Service {
                         + " with bitrate recalculated for that size.";
             }
             if (wantedFps > fps) {
-                if (engineRequested == ENGINE_SMOOTH_GL && wantedFps > 60) {
-                    result += "\nNote: Smooth (GL) is capped at 60 FPS "
-                            + "for smoothness and phone performance; "
-                            + wantedFps + " FPS selected, recorded at "
-                            + fps + " FPS. Use Direct for 90/120 FPS.";
-                } else {
-                    result += "\nNote: " + wantedFps + " FPS selected, recorded at "
-                            + fps + " FPS (display/encoder real limit).";
-                }
+                result += "\nNote: " + wantedFps + " FPS selected, recorded at "
+                        + fps + " FPS (your phone's real limit at this size).";
             }
             result += "\nEncoder: " + encoderNameEffective;
             if (!deviceMaxNote.isEmpty()) {
@@ -1654,8 +1575,6 @@ public class RecorderService extends Service {
         unregisterThermalGuard();
         // Best-effort cleanup so a failed start never leaves a zombie.
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) { }
-        if (glEngine != null) { glEngine.shutdown(); glEngine = null; }
-        glCaptureSurface = null;
         flushWriter();
         try { if (encoder != null) { encoder.stop(); encoder.release(); } } catch (Exception ignored) { }
         releaseAudioQuietly();
@@ -1675,372 +1594,6 @@ public class RecorderService extends Service {
         stopSelf();
     }
 
-
-    // ------------------------------------------------------- Smooth (GL) engine
-
-    /**
-     * GL frame-pacing engine (v0.2.2). VirtualDisplay renders into a
-     * SurfaceTexture at encoder size; a dedicated GL thread draws the
-     * latest frame to the encoder Surface on an exact presentation-time
-     * grid (interval = 1/fps) at encoder size (1:1, no scaling step).
-     *
-     * Pacing rules (smoothness + quality, no fake FPS):
-     * - Draw only when a NEW frame arrived.
-     * - Source faster than fps: latest frame wins, intermediates drop.
-     * - Source slower than fps: previous frame is NEVER repeated;
-     *   timestamps stay grid-aligned so gaps are clean multiples.
-     * - Thread parks until the next grid slot (no busy spin).
-     * Pause: no draws while paused; on resume the grid is shifted by
-     * the paused duration, and the existing drain PTS rebase keeps the
-     * output monotonic with no gap.
-     */
-    private class GlPacingEngine implements Runnable {
-        private final Object lock = new Object();
-        private final CountDownLatch initLatch = new CountDownLatch(1);
-        private volatile boolean glStopping = false;
-        private volatile boolean frameAvailable = false;
-        private volatile String initError = "GL init did not complete";
-        private Surface captureSurface;
-        private Thread thread;
-        private long gridStartNs = 0;
-        private long nextSlot = 0;
-        private long pauseStartNs = 0;
-
-        // GL objects, only touched on the GL thread.
-        private EGLDisplay eglDisplay = EGL14.EGL_NO_DISPLAY;
-        private EGLContext eglContext = EGL14.EGL_NO_CONTEXT;
-        private EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
-        private SurfaceTexture surfaceTexture;
-        private int textureId = 0;
-        private int program = 0;
-        private int aPosition = -1, aTexCoord = -1;
-        private int uTexMatrix = -1, uTexture = -1;
-        private final float[] texMatrix = new float[16];
-        private final java.nio.FloatBuffer quadVertices = makeQuad();
-
-        private java.nio.FloatBuffer makeQuad() {
-            // x, y, u, v per vertex; triangle strip.
-            float[] data = {
-                    -1f, -1f, 0f, 0f,
-                     1f, -1f, 1f, 0f,
-                    -1f,  1f, 0f, 1f,
-                     1f,  1f, 1f, 1f,
-            };
-            java.nio.FloatBuffer buf = java.nio.ByteBuffer
-                    .allocateDirect(data.length * 4)
-                    .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
-            buf.put(data).position(0);
-            return buf;
-        }
-
-        String initError() { return initError; }
-
-        /** Starts the GL thread; returns the VD capture Surface or null. */
-        Surface startAndAwaitSurface() throws InterruptedException {
-            thread = new Thread(this, "recorder-gl");
-            thread.start();
-            if (!initLatch.await(3, TimeUnit.SECONDS)) {
-                initError = "GL init timed out";
-                shutdown();
-                return null;
-            }
-            return captureSurface;
-        }
-
-        void onPaused() {
-            synchronized (lock) {
-                pauseStartNs = System.nanoTime();
-                lock.notifyAll();
-            }
-        }
-
-        void onResumed() {
-            synchronized (lock) {
-                if (pauseStartNs > 0 && gridStartNs > 0) {
-                    // Shift the grid by the paused duration so pacing
-                    // continues where it left off (no burst, no gap).
-                    gridStartNs += System.nanoTime() - pauseStartNs;
-                }
-                pauseStartNs = 0;
-                lock.notifyAll();
-            }
-        }
-
-        /** Stops the GL thread and tears down EGL. Safe to call twice. */
-        void shutdown() {
-            glStopping = true;
-            synchronized (lock) { lock.notifyAll(); }
-            Thread t = thread;
-            if (t != null && t != Thread.currentThread()) {
-                try { t.join(3000); } catch (InterruptedException ignored) { }
-            }
-            thread = null;
-        }
-
-        public void run() {
-            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
-            try {
-                initGl();
-                captureSurface = new Surface(surfaceTexture);
-                initError = "";
-            } catch (Exception e) {
-                initError = describe(e);
-                captureSurface = null;
-                teardownGl();
-                initLatch.countDown();
-                return;
-            }
-            initLatch.countDown();
-            try {
-                pacingLoop();
-            } catch (Exception e) {
-                if (recording && !stopping.get() && lastError.isEmpty()) {
-                    lastError = "Smooth (GL) engine stopped: " + describe(e);
-                }
-            } finally {
-                teardownGl();
-            }
-        }
-
-        private void pacingLoop() throws InterruptedException {
-            // Grid is anchored at gridStartNs and slots are computed
-            // from absolute elapsed time, never accumulated sleeps,
-            // so pacing cannot drift over a long recording.
-            // The SurfaceTexture buffer is ALWAYS consumed as soon as
-            // a frame arrives (even while paused or waiting for the
-            // next slot): an unconsumed buffer blocks the
-            // VirtualDisplay producer and stalls the compositor/game.
-            // Latest consumed frame wins; previous frame never repeats.
-            long intervalNs = fps > 0 ? 1_000_000_000L / fps : 16_666_667L;
-            gridStartNs = System.nanoTime();
-            nextSlot = 0;
-            boolean pendingFrame = false;
-            while (!glStopping && !finished.get()) {
-                long slot;
-                synchronized (lock) {
-                    while (!glStopping && !finished.get()) {
-                        if (frameAvailable) {
-                            surfaceTexture.updateTexImage();
-                            surfaceTexture.getTransformMatrix(texMatrix);
-                            frameAvailable = false;
-                            pendingFrame = !paused;
-                            continue;
-                        }
-                        if (paused || !pendingFrame) {
-                            lock.wait(50);
-                            continue;
-                        }
-                        long nowRel = System.nanoTime() - gridStartNs;
-                        long earliestSlot = nowRel / intervalNs;
-                        if (earliestSlot >= nextSlot) break;
-                        long waitNs = nextSlot * intervalNs - nowRel;
-                        lock.wait(Math.max(1, waitNs / 1_000_000),
-                                (int) (waitNs % 1_000_000));
-                    }
-                    if (glStopping || finished.get()) return;
-                    long nowRel = System.nanoTime() - gridStartNs;
-                    // Snap forward if the source was slow: never burst
-                    // catch-up frames, never repeat the previous frame.
-                    slot = Math.max(nextSlot, nowRel / intervalNs);
-                    pendingFrame = false;
-                }
-                drawFrame(slot * intervalNs);
-                nextSlot = slot + 1;
-            }
-        }
-
-        private void drawFrame(long presentationTimeNs) {
-            // Frame already consumed in pacingLoop; texMatrix current.
-            // No glClear: the quad covers every pixel, clearing first
-            // was ~276 MB/s of wasted GPU bandwidth at 720p60.
-            GLES20.glViewport(0, 0, width, height);
-            GLES20.glUseProgram(program);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
-            GLES20.glUniform1i(uTexture, 0);
-            GLES20.glUniformMatrix4fv(uTexMatrix, 1, false, texMatrix, 0);
-            quadVertices.position(0);
-            GLES20.glEnableVertexAttribArray(aPosition);
-            GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT,
-                    false, 16, quadVertices);
-            quadVertices.position(2);
-            GLES20.glEnableVertexAttribArray(aTexCoord);
-            GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT,
-                    false, 16, quadVertices);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-            GLES20.glDisableVertexAttribArray(aPosition);
-            GLES20.glDisableVertexAttribArray(aTexCoord);
-            // Exact grid presentation time: playback timing is regular
-            // even when the source frame arrived slightly early/late.
-            EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface,
-                    presentationTimeNs);
-            if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
-                throw new RuntimeException("eglSwapBuffers failed: 0x"
-                        + Integer.toHexString(EGL14.eglGetError()));
-            }
-        }
-
-        private void initGl() throws IOException {
-            eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
-            if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
-                throw new IOException("eglGetDisplay failed");
-            }
-            int[] version = new int[2];
-            if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
-                throw new IOException("eglInitialize failed");
-            }
-            // EGL_RECORDABLE_ANDROID (0x3142): required for a config
-            // whose surface feeds a MediaCodec encoder.
-            int[] configAttribs = {
-                    EGL14.EGL_RED_SIZE, 8,
-                    EGL14.EGL_GREEN_SIZE, 8,
-                    EGL14.EGL_BLUE_SIZE, 8,
-                    EGL14.EGL_ALPHA_SIZE, 0,
-                    EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-                    0x3142, 1,
-                    EGL14.EGL_NONE,
-            };
-            EGLConfig[] configs = new EGLConfig[1];
-            int[] numConfigs = new int[1];
-            if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0,
-                    configs, 0, 1, numConfigs, 0) || numConfigs[0] == 0) {
-                throw new IOException("eglChooseConfig failed (recordable)");
-            }
-            int[] contextAttribs = {
-                    EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE,
-            };
-            eglContext = EGL14.eglCreateContext(eglDisplay, configs[0],
-                    EGL14.EGL_NO_CONTEXT, contextAttribs, 0);
-            if (eglContext == EGL14.EGL_NO_CONTEXT) {
-                throw new IOException("eglCreateContext failed");
-            }
-            int[] surfaceAttribs = { EGL14.EGL_NONE };
-            eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0],
-                    inputSurface, surfaceAttribs, 0);
-            if (eglSurface == EGL14.EGL_NO_SURFACE) {
-                throw new IOException("eglCreateWindowSurface failed");
-            }
-            if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface,
-                    eglContext)) {
-                throw new IOException("eglMakeCurrent failed");
-            }
-            // Encoder surface must not be throttled toward display
-            // vsync by a driver-default swap interval of 1.
-            try { EGL14.eglSwapInterval(eglDisplay, 0); }
-            catch (Exception ignored) { }
-
-            int[] textures = new int[1];
-            GLES20.glGenTextures(1, textures, 0);
-            textureId = textures[0];
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId);
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-                    GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-                    GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-                    GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-                    GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-
-            surfaceTexture = new SurfaceTexture(textureId);
-            surfaceTexture.setDefaultBufferSize(width, height); // = encoder size, no scale step
-            surfaceTexture.setOnFrameAvailableListener(st -> {
-                synchronized (lock) {
-                    frameAvailable = true;
-                    lock.notifyAll();
-                }
-            });
-
-            try {
-                program = buildProgram("highp");
-            } catch (Exception e) {
-                program = buildProgram("mediump");
-            }
-            aPosition = GLES20.glGetAttribLocation(program, "aPosition");
-            aTexCoord = GLES20.glGetAttribLocation(program, "aTexCoord");
-            uTexMatrix = GLES20.glGetUniformLocation(program, "uTexMatrix");
-            uTexture = GLES20.glGetUniformLocation(program, "uTexture");
-            if (aPosition < 0 || aTexCoord < 0) {
-                throw new IOException("GL shader attributes missing");
-            }
-        }
-
-        private int buildProgram(String precision) throws IOException {
-            String vertex =
-                    "attribute vec4 aPosition;\n"
-                    + "attribute vec4 aTexCoord;\n"
-                    + "uniform mat4 uTexMatrix;\n"
-                    + "varying vec2 vTexCoord;\n"
-                    + "void main() {\n"
-                    + "  gl_Position = aPosition;\n"
-                    + "  vTexCoord = (uTexMatrix * aTexCoord).xy;\n"
-                    + "}\n";
-            String fragment =
-                    "#extension GL_OES_EGL_image_external : require\n"
-                    + "precision " + precision + " float;\n"
-                    + "varying vec2 vTexCoord;\n"
-                    + "uniform samplerExternalOES uTexture;\n"
-                    + "void main() {\n"
-                    + "  gl_FragColor = texture2D(uTexture, vTexCoord);\n"
-                    + "}\n";
-            int vs = compileShader(GLES20.GL_VERTEX_SHADER, vertex);
-            int fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fragment);
-            int prog = GLES20.glCreateProgram();
-            GLES20.glAttachShader(prog, vs);
-            GLES20.glAttachShader(prog, fs);
-            GLES20.glLinkProgram(prog);
-            int[] status = new int[1];
-            GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, status, 0);
-            if (status[0] != GLES20.GL_TRUE) {
-                throw new IOException("GL program link failed: "
-                        + GLES20.glGetProgramInfoLog(prog));
-            }
-            return prog;
-        }
-
-        private int compileShader(int type, String source) throws IOException {
-            int shader = GLES20.glCreateShader(type);
-            GLES20.glShaderSource(shader, source);
-            GLES20.glCompileShader(shader);
-            int[] status = new int[1];
-            GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0);
-            if (status[0] != GLES20.GL_TRUE) {
-                throw new IOException("GL shader compile failed: "
-                        + GLES20.glGetShaderInfoLog(shader));
-            }
-            return shader;
-        }
-
-        private void teardownGl() {
-            try { if (captureSurface != null) captureSurface.release(); }
-            catch (Exception ignored) { }
-            captureSurface = null;
-            try { if (surfaceTexture != null) surfaceTexture.release(); }
-            catch (Exception ignored) { }
-            surfaceTexture = null;
-            if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
-                try {
-                    EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE,
-                            EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
-                } catch (Exception ignored) { }
-                try {
-                    if (eglSurface != EGL14.EGL_NO_SURFACE) {
-                        EGL14.eglDestroySurface(eglDisplay, eglSurface);
-                    }
-                } catch (Exception ignored) { }
-                try {
-                    if (eglContext != EGL14.EGL_NO_CONTEXT) {
-                        EGL14.eglDestroyContext(eglDisplay, eglContext);
-                    }
-                } catch (Exception ignored) { }
-                try { EGL14.eglTerminate(eglDisplay); }
-                catch (Exception ignored) { }
-            }
-            eglSurface = EGL14.EGL_NO_SURFACE;
-            eglContext = EGL14.EGL_NO_CONTEXT;
-            eglDisplay = EGL14.EGL_NO_DISPLAY;
-        }
-    }
 
     // ------------------------------------------------------------ notification
 
