@@ -178,8 +178,8 @@ public class RecorderService extends Service {
     private int codecRequested = CODEC_H264;
     private String codecEffectiveLabel = "H.264";
     private String codecNote = "";
-    private int engineRequested = ENGINE_SMOOTH_GL;
-    private String engineEffectiveLabel = "Smooth (GL)";
+    private int engineRequested = ENGINE_DIRECT;
+    private String engineEffectiveLabel = "Direct";
     private String engineNote = "";
     private GlPacingEngine glEngine;
     private Surface glCaptureSurface;
@@ -378,7 +378,11 @@ public class RecorderService extends Service {
         fps = intent.getIntExtra(EXTRA_FPS, 60);
         wantedFps = intent.getIntExtra(EXTRA_WANTED_FPS, fps);
         codecRequested = intent.getIntExtra(EXTRA_CODEC, CODEC_H264);
-        engineRequested = intent.getIntExtra(EXTRA_ENGINE, ENGINE_SMOOTH_GL);
+        engineRequested = intent.getIntExtra(EXTRA_ENGINE, ENGINE_DIRECT);
+        // v0.2.6 defensive hard cap: GL pacing grid never above 60,
+        // even if a stale intent asks for more (MainActivity already
+        // divisor-snaps; this is the last line of defence).
+        if (engineRequested == ENGINE_SMOOTH_GL && fps > 60) fps = 60;
         gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);
         startRotation = intent.getIntExtra(EXTRA_START_ROTATION, 0);
         bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
@@ -536,7 +540,10 @@ public class RecorderService extends Service {
                 + ", encoder " + encoderNameEffective
                 + " @ " + fps + " FPS, ~"
                 + String.format(Locale.US, "%.1f", actualBitrate / 1_000_000.0)
-                + " Mbps VBR, " + audioModeLabel(audioModeEffective);
+                + " Mbps VBR (~"
+                + String.format(Locale.US, "%.0f",
+                        actualBitrate / 8.0 * 60 / 1_000_000.0)
+                + " MB/min max), " + audioModeLabel(audioModeEffective);
         accumulatedActiveMs = 0;
         activeSinceElapsed = SystemClock.elapsedRealtime();
         recording = true;
@@ -582,19 +589,22 @@ public class RecorderService extends Service {
      * Bitrate from the ACTUAL size being configured, never the
      * requested size. v0.2.0 kept the requested-size bitrate after a
      * fallback shrink and produced 132 MB for 52 s; that cannot recur.
-     * Quality bitrate (v0.2.5): bpp 0.07 H.264 / 0.05 HEVC (peers use
-     * 6-8 Mbps for gameplay; the old 0.045 gave a blocky 3.1 Mbps at
-     * 720x1600@60). Game Mode Auto floors at ~6 Mbps at 720x1600@60,
-     * scaled by size/FPS. Low (0.6x) stays the small-file option.
-     * FPS above 60 counts at 0.35x so 120 FPS does not double size.
+     * Quality bitrate: bpp 0.07 H.264 / 0.05 HEVC. Auto floors at
+     * ~6 Mbps at 720x1600@60 H.264 (v0.2.6: general Auto floor, not
+     * Game Mode only; HEVC floor scaled by bpp ratio), scaled by
+     * size/effective FPS. Low (0.6x) stays the small-file option.
+     * FPS above 60 counts at 0.6x (was 0.35x, which starved
+     * per-frame quality at 90/120 FPS in the v0.2.5 phone test).
      * VBR caps: Auto max 12 Mbps, scaled by the Low/High factor.
      */
     private int computeBitrate(String mime, int w, int h) {
         double bpp = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime) ? 0.05 : 0.07;
-        double effFps = Math.min(fps, 60) + 0.35 * Math.max(0, fps - 60);
+        double effFps = Math.min(fps, 60) + 0.6 * Math.max(0, fps - 60);
         long br = (long) ((double) w * h * effFps * bpp * bitrateFactor);
-        if (gameMode && bitrateFactor == 1.0) {
-            long floor = (long) (6_000_000.0
+        if (bitrateFactor == 1.0) { // Auto only; Low stays small-file
+            double floorBase = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime)
+                    ? 6_000_000.0 * (0.05 / 0.07) : 6_000_000.0;
+            long floor = (long) (floorBase
                     * ((double) w * h / (720.0 * 1600.0)) * (effFps / 60.0));
             br = Math.max(br, floor);
         }
@@ -1557,8 +1567,15 @@ public class RecorderService extends Service {
                         + " with bitrate recalculated for that size.";
             }
             if (wantedFps > fps) {
-                result += "\nNote: " + wantedFps + " FPS selected, recorded at "
-                        + fps + " FPS (display/encoder real limit).";
+                if (engineRequested == ENGINE_SMOOTH_GL && wantedFps > 60) {
+                    result += "\nNote: Smooth (GL) is capped at 60 FPS "
+                            + "for smoothness and phone performance; "
+                            + wantedFps + " FPS selected, recorded at "
+                            + fps + " FPS. Use Direct for 90/120 FPS.";
+                } else {
+                    result += "\nNote: " + wantedFps + " FPS selected, recorded at "
+                            + fps + " FPS (display/encoder real limit).";
+                }
             }
             result += "\nEncoder: " + encoderNameEffective;
             if (rotatedMidRecord) {

@@ -57,7 +57,8 @@ public class MainActivity extends Activity {
     private static final double[] BITRATE_FACTORS = {1.0, 0.6, 1.6};
     // Codec: 0 = H.264 (global support, default), 1 = HEVC (small size).
     private static final String[] CODEC_LABELS = {"H.264 (Global)", "HEVC (Small size)"};
-    // Engine: 0 = Smooth (GL) frame pacing (default), 1 = Direct (v0.2.1).
+    // Engine: 0 = Smooth (GL) frame pacing (hard-capped at 60 FPS,
+    // v0.2.6), 1 = Direct (default; zero extra GPU pass).
     private static final String[] ENGINE_LABELS = {"Smooth (GL)", "Direct"};
 
     private int resIndex = 2;     // 720p
@@ -65,7 +66,7 @@ public class MainActivity extends Activity {
     private int audioIndex = 0;   // Internal
     private int bitrateIndex = 0; // Auto
     private int codecIndex = 0;   // H.264 (Global)
-    private int engineIndex = 0;  // Smooth (GL)
+    private int engineIndex = 1;  // Direct (default)
     private boolean gameMode = false;
 
     private boolean night;
@@ -137,7 +138,7 @@ public class MainActivity extends Activity {
         audioIndex = clamp(p.getInt("audioIndex", 0), AUDIO_LABELS.length);
         bitrateIndex = clamp(p.getInt("bitrateIndex", 0), BITRATE_LABELS.length);
         codecIndex = clamp(p.getInt("codecIndex", 0), CODEC_LABELS.length);
-        engineIndex = clamp(p.getInt("engineIndex", 0), ENGINE_LABELS.length);
+        engineIndex = clamp(p.getInt("engineIndex", 1), ENGINE_LABELS.length); // Direct default; saved GL choice respected (capped)
         gameMode = p.getBoolean("gameMode", false);
     }
 
@@ -247,7 +248,7 @@ public class MainActivity extends Activity {
         frame.addView(scroll);
 
         root.addView(label("1MB Recorder", 30, true));
-        TextView sub = label("v0.2.5 — best algorithm, real FPS, no fake frames.",
+        TextView sub = label("v0.2.6 — Direct default, GL capped at 60, real FPS, no fake frames.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
@@ -592,14 +593,26 @@ public class MainActivity extends Activity {
         // Smoothness: clean display-refresh divisor only, never above
         // the refresh rate or the encoder's real max, never judder
         // values like 47 FPS on a 120 Hz panel.
-        p.fps = snapFpsToDivisor(wantedFps, refresh, p.encoderMaxFps);
+        // v0.2.6: Smooth (GL) is HARD-CAPPED at 60 FPS effective.
+        // GL at 120 FPS failed the v0.2.5 phone test (full lag, poor
+        // quality, phone performance affected): the extra GPU pass
+        // doubles at 120 and the encoder cannot sustain it. 90/120
+        // FPS is Direct-only, still divisor-snapped to encoder max.
+        boolean glCapped = engineIndex == 0 && wantedFps > 60;
+        int snapWanted = glCapped ? 60 : wantedFps;
+        p.fps = snapFpsToDivisor(snapWanted, refresh, p.encoderMaxFps);
         if (p.fps < wantedFps) {
             StringBuilder warn = new StringBuilder();
-            if (refresh > 0 && wantedFps > refresh) {
+            if (glCapped) {
+                warn.append("Smooth (GL) is capped at 60 FPS for "
+                        + "smoothness and phone performance. "
+                        + "Use Direct for 90/120 FPS. ");
+            }
+            if (refresh > 0 && snapWanted > refresh) {
                 warn.append("Display refresh is ").append(refresh)
                     .append(" Hz. ");
             }
-            if (p.encoderMaxFps > 0 && wantedFps > Math.floor(p.encoderMaxFps)) {
+            if (p.encoderMaxFps > 0 && snapWanted > Math.floor(p.encoderMaxFps)) {
                 warn.append("Encoder max at this size is ~")
                     .append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
                     .append(" FPS. ");
@@ -615,17 +628,21 @@ public class MainActivity extends Activity {
         // 132 MB for 52 s). VBR + smart caps keep typical screen
         // content; game motion gets peer-level bitrate (v0.2.5).
         double bpp = codecIndex == 1 ? 0.05 : 0.07;
-        // Adaptive bitrate (v0.2.4): above 60 FPS the bitrate grows
-        // sublinearly, so 120 FPS no longer doubles the file size
-        // (v0.2.3 gave ~41 MB/min at 720x1600/120). Motion quality is
-        // kept by VBR; static content still shrinks automatically.
-        double effFps = Math.min(p.fps, 60) + 0.35 * Math.max(0, p.fps - 60);
+        // Adaptive bitrate: above 60 FPS the bitrate grows at 0.6x
+        // (v0.2.6, was 0.35x which starved per-frame quality at
+        // 90/120 FPS — v0.2.5 phone test quality was poor). VBR keeps
+        // static content small; MB/min estimate is shown in the UI.
+        double effFps = Math.min(p.fps, 60) + 0.6 * Math.max(0, p.fps - 60);
         long br = (long) ((double) w * h * effFps * bpp
                 * BITRATE_FACTORS[bitrateIndex]);
-        if (gameMode && bitrateIndex == 0) {
-            // Game quality floor: ~6 Mbps at 720x1600@60, scaled by
-            // size/FPS. Fast game motion at the old 3.1 Mbps was blocky.
-            long floor = (long) (6_000_000.0 * ((double) w * h / (720.0 * 1600.0))
+        if (bitrateIndex == 0) {
+            // Auto quality floor (v0.2.6: general, not Game Mode
+            // only): ~6 Mbps at 720x1600@60 H.264, scaled by
+            // size/effective FPS; HEVC floor scaled by its bpp ratio
+            // so small-size stays smaller. Low stays small-file.
+            double floorBase = codecIndex == 1
+                    ? 6_000_000.0 * (0.05 / 0.07) : 6_000_000.0;
+            long floor = (long) (floorBase * ((double) w * h / (720.0 * 1600.0))
                     * (effFps / 60.0));
             br = Math.max(br, floor);
         }
@@ -669,8 +686,11 @@ public class MainActivity extends Activity {
           .append(" @ ").append(String.format(Locale.US, "%.0f", displayRefreshRate()))
           .append(" Hz\n");
         if (gameMode) sb.append("Game Mode: ON (stable FPS target)\n");
-        sb.append("Record: ").append(ENGINE_LABELS[engineIndex]).append(", ")
-          .append(p.codecLabel).append(" ")
+        sb.append("Engine: ").append(ENGINE_LABELS[engineIndex])
+          .append("  Selected FPS: ").append(p.wantedFps)
+          .append("  Effective FPS: ").append(p.fps).append("\n");
+        sb.append("Recommended: Direct, 60 FPS for smooth scroll/game.\n");
+        sb.append("Record: ").append(p.codecLabel).append(" ")
           .append(p.width).append("x").append(p.height)
           .append(" @ ").append(p.fps).append(" FPS, ~")
           .append(String.format(Locale.US, "%.1f", p.bitrate / 1_000_000.0))

@@ -5,11 +5,16 @@ Target: final Play Store app under 1 MB (currently ~50 KB, no libraries).
 
 ## Status
 
-v0.2.5, best-algorithm hybrid (internet + GitHub research + deep code
-analysis): Game Mode uses the Direct engine (scrcpy model —
-VirtualDisplay straight into the encoder Surface, encoder-side FPS
-cap, zero extra GPU pass competing with the game); Smooth (GL) frame
-pacing stays the default for scroll/tutorial. Effective FPS snaps to
+v0.2.6, fix after the v0.2.5 phone test failed (scroll + 120 FPS +
+Smooth (GL) = full lag, poor quality, phone performance affected):
+Direct is now the default engine (zero extra GPU pass), Smooth (GL)
+is hard-capped at 60 FPS effective with the reason shown in the UI
+and result (90/120 FPS is Direct-only, still divisor-snapped to the
+encoder's real max), Auto bitrate floors at ~6 Mbps at 720x1600@60
+generally (not Game Mode only) and FPS above 60 counts at 0.6x so
+per-frame quality does not collapse. Game Mode uses Direct (scrcpy
+model). Earlier v0.2.5 hybrid (internet + GitHub research + deep
+code analysis). Effective FPS snaps to
 clean display-refresh divisors (120 Hz -> 120/60/40/30) within the
 encoder's real max — no judder values, Game Mode never collapses to
 30 when the encoder sustains 40+. Quality bitrate (bpp 0.07 H.264 /
@@ -39,7 +44,7 @@ option with actual-size bitrate; v0.2.0 Phase 1 proper app.
 - **Game Mode** one-tap preset: Direct engine, 720p, stable divisor
   FPS up to 60, Internal + Mic, Auto quality bitrate. Any manual
   setting change exits the preset.
-- **Engine** Smooth (GL) default: VirtualDisplay -> SurfaceTexture ->
+- **Engine** Direct default (recommended 60 FPS for scroll/game). Smooth (GL), hard-capped at 60 FPS: VirtualDisplay -> SurfaceTexture ->
   GL thread draws the latest frame to the encoder on an exact
   presentation-time grid (buffer always consumed, latest wins,
   previous frame never repeated). Direct: VirtualDisplay straight
@@ -54,8 +59,11 @@ option with actual-size bitrate; v0.2.0 Phase 1 proper app.
   H.264 with a note. Hardware encoder is verified and named in the
   result; software encode is never silently used.
 - **Bitrate** Auto / Low / High (default Auto), VBR, always computed
-  from the actual encoded size. Above 60 FPS bitrate grows
-  sublinearly. Info line shows estimated Mbps and MB/min max.
+  from the actual encoded size. Auto floors at ~6 Mbps at
+  720x1600@60; above 60 FPS bitrate counts at 0.6x. Low stays the
+  small-file option. Info line shows engine, selected/effective FPS,
+  encoder name/max, estimated Mbps and MB/min max, and any cap
+  reason in plain words.
 - **Countdown** 3-2-1 inside the foreground service with Cancel
   (app overlay + notification); switching apps during countdown is
   safe.
