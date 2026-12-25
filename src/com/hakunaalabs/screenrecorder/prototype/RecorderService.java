@@ -56,7 +56,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
 /**
- * 1MB Recorder v0.2.8: Direct recording only.
+ * 1MB Recorder v0.2.9: Direct recording only, strict algorithm guard.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
@@ -95,6 +95,8 @@ public class RecorderService extends Service {
     public static final String EXTRA_GAME_MODE = "gameMode";
     public static final String EXTRA_START_ROTATION = "startRotation";
     public static final String EXTRA_DEVICE_MAX_NOTE = "deviceMaxNote";
+    public static final String EXTRA_ENCODER_MAX = "encoderMax";
+    public static final String EXTRA_GUARD_NOTE = "guardNote";
 
     public static final int CODEC_H264 = 0;
     public static final int CODEC_HEVC = 1;
@@ -110,7 +112,7 @@ public class RecorderService extends Service {
     private static final int AUDIO_CHANNELS = 2;
     private static final int AUDIO_BITRATE = 128_000;
     private static final int AUDIO_CHUNK_FRAMES = 1024;
-    private static final int MAX_QUEUED_SAMPLES = 1000;
+    private static final int MAX_QUEUED_SAMPLES = 240;
 
     // State read by MainActivity (same process).
     private static volatile boolean recording = false;
@@ -171,8 +173,10 @@ public class RecorderService extends Service {
     private String audioWarning = "";
     private boolean gameMode = false;
     private String deviceMaxNote = "";
+    private double encoderMaxFps = -1;
+    private String guardNote = "";
     private String thermalNote = "";
-    private int thermalStep = 0; // 0 none, 1 = 75% bitrate, 2 = 60%
+    private int thermalStep = 0; // 0 none, 1=85%, 2=75%, 3=60% bitrate
     private PowerManager.OnThermalStatusChangedListener thermalListener;
     private volatile boolean discardUntilEos = false;
     private int startRotation = 0;
@@ -203,10 +207,11 @@ public class RecorderService extends Service {
     // watchdog travel through the same queue, preserving order.
     // Queue-full policy: offer with a short timeout; on timeout drop
     // (counted) rather than deadlock or stall the encoder. The queue
-    // holds ~4 s of samples, so this only triggers under extreme
+    // holds ~1.5 s of samples; late non-key frames drop (counted)
+    // instead of building a backlog the encoder must wait behind.
     // storage pressure; a dropped non-keyframe may artifact until the
     // next keyframe, which beats a frozen recording.
-    private static final int WRITE_QUEUE_CAPACITY = 240;
+    private static final int WRITE_QUEUE_CAPACITY = 90;
     private final BlockingQueue<WriteItem> writeQueue =
             new ArrayBlockingQueue<>(WRITE_QUEUE_CAPACITY);
     private final ArrayDeque<WriteItem> pendingSamples = new ArrayDeque<>();
@@ -362,6 +367,9 @@ public class RecorderService extends Service {
         gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);
         deviceMaxNote = intent.getStringExtra(EXTRA_DEVICE_MAX_NOTE);
         if (deviceMaxNote == null) deviceMaxNote = "";
+        encoderMaxFps = intent.getDoubleExtra(EXTRA_ENCODER_MAX, -1);
+        guardNote = intent.getStringExtra(EXTRA_GUARD_NOTE);
+        if (guardNote == null) guardNote = "";
         startRotation = intent.getIntExtra(EXTRA_START_ROTATION, 0);
         bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
         if (bitrateFactor <= 0) bitrateFactor = 1.0;
@@ -549,19 +557,12 @@ public class RecorderService extends Service {
      * VBR caps: Auto max 12 Mbps, scaled by the Low/High factor.
      */
     private int computeBitrate(String mime, int w, int h) {
-        double bpp = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime) ? 0.05 : 0.07;
-        double effFps = Math.min(fps, 60) + 0.6 * Math.max(0, fps - 60);
-        long br = (long) ((double) w * h * effFps * bpp * bitrateFactor);
-        if (bitrateFactor == 1.0) { // Auto only; Low stays small-file
-            double floorBase = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime)
-                    ? 6_000_000.0 * (0.05 / 0.07) : 6_000_000.0;
-            long floor = (long) (floorBase
-                    * ((double) w * h / (720.0 * 1600.0)) * (effFps / 60.0));
-            br = Math.max(br, floor);
-        }
-        long cap = (long) (12_000_000L * bitrateFactor);
-        br = Math.max(1_000_000L, Math.min(cap, br));
-        return (int) br;
+        // Same guarded algorithm as the plan display, recomputed from
+        // the ACTUAL size: smooth-first ceiling, quality floor, thin
+        // encoder margin and Both/Game load all factored.
+        return MainActivity.guardedBitrate(w, h, fps,
+                MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime),
+                bitrateFactor, audioModeEffective, gameMode, encoderMaxFps);
     }
 
     /**
@@ -923,7 +924,7 @@ public class RecorderService extends Service {
             // Signal EOS so the audio drain can finish.
             try {
                 if (audioEncoder != null && !finished.get()) {
-                    int index = audioEncoder.dequeueInputBuffer(100_000);
+                    int index = audioEncoder.dequeueInputBuffer(500_000);
                     if (index >= 0) {
                         audioEncoder.queueInputBuffer(index, 0, 0, audioPtsUs,
                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM);
@@ -949,7 +950,7 @@ public class RecorderService extends Service {
         if (audioEncoder == null || finished.get()) return;
         int index;
         try {
-            index = audioEncoder.dequeueInputBuffer(50_000);
+            index = audioEncoder.dequeueInputBuffer(200_000);
         } catch (Exception e) {
             return;
         }
@@ -972,6 +973,9 @@ public class RecorderService extends Service {
         } catch (Exception ignored) { }
     }
 
+    // Long blocking dequeue on a dedicated thread (no 50 ms polling
+    // wakeups). Async callback was rejected: pause/stop/EOS/format
+    // ordering is safer owned by one drain thread per encoder.
     private void audioDrainLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -981,7 +985,7 @@ public class RecorderService extends Service {
                         && SystemClock.elapsedRealtime() - stopSignalElapsed > 3000) {
                     break;
                 }
-                int index = audioEncoder.dequeueOutputBuffer(info, 50_000);
+                int index = audioEncoder.dequeueOutputBuffer(info, 500_000);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     onTrackFormat(true, audioEncoder.getOutputFormat());
                 } else if (index >= 0) {
@@ -1043,11 +1047,11 @@ public class RecorderService extends Service {
     private void enqueue(WriteItem item, boolean important) {
         // Non-key video: never block the encoder drain (a blocked
         // drain backpressures the encoder and the game feels it).
-        // Keyframes/audio/formats get a short timeout only.
+        // Keyframes/audio/formats get a 100 ms timeout only.
         boolean queued;
         if (important) {
             try {
-                queued = writeQueue.offer(item, 500, TimeUnit.MILLISECONDS);
+                queued = writeQueue.offer(item, 100, TimeUnit.MILLISECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 queued = false;
@@ -1070,9 +1074,9 @@ public class RecorderService extends Service {
     }
 
     private void recycle(WriteItem item) {
-        if (item.data != null && item.data.length <= 1_000_000) {
+        if (item.data != null && item.data.length <= 512_000) {
             synchronized (sampleBufferPool) {
-                if (sampleBufferPool.size() < 64) sampleBufferPool.add(item.data);
+                if (sampleBufferPool.size() < 32) sampleBufferPool.add(item.data);
             }
         }
         item.data = null;
@@ -1190,6 +1194,9 @@ public class RecorderService extends Service {
 
     // ------------------------------------------------------------ video drain
 
+    // Long blocking dequeue (500 ms) on a dedicated thread: wakes
+    // immediately on a frame, otherwise only to run the 3 s EOS
+    // safety net / notification / rotation checks. No polling.
     private void videoDrainLoop() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY);
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -1204,7 +1211,7 @@ public class RecorderService extends Service {
                 maybeStartMuxerWithoutAudio();
                 maybeUpdateNotification();
                 checkRotation();
-                int index = encoder.dequeueOutputBuffer(info, 50_000);
+                int index = encoder.dequeueOutputBuffer(info, 500_000);
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     onTrackFormat(false, encoder.getOutputFormat());
                 } else if (index >= 0) {
@@ -1353,10 +1360,14 @@ public class RecorderService extends Service {
 
     private void onThermalStatus(int status) {
         if (!recording || stopping.get() || encoder == null) return;
-        // THERMAL_STATUS_SEVERE = 3, CRITICAL = 4 (API 29+).
-        int wantedStep = status >= 4 ? 2 : (status >= 3 ? 1 : 0);
+        // THERMAL_STATUS_MODERATE = 2, SEVERE = 3, CRITICAL = 4.
+        // Step bitrate down early to protect FPS; never restore
+        // mid-record (wantedStep only ever increases).
+        int wantedStep = status >= 4 ? 3 : (status >= 3 ? 2
+                : (status >= 2 ? 1 : 0));
         if (wantedStep <= thermalStep || actualBitrate <= 0) return;
-        double factor = wantedStep == 2 ? 0.60 : 0.75;
+        double factor = wantedStep == 3 ? 0.60
+                : (wantedStep == 2 ? 0.75 : 0.85);
         try {
             Bundle params = new Bundle();
             params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,
@@ -1512,6 +1523,7 @@ public class RecorderService extends Service {
                         + "capture size stayed " + width + "x" + height
                         + " as started. Start in landscape for landscape games.";
             }
+            if (!guardNote.isEmpty()) result += "\nNote: " + guardNote;
             result += "\nDropped samples: " + samplesDropped;
             if (!thermalNote.isEmpty()) result += "\nNote: " + thermalNote;
             if (!audioWarning.isEmpty()) result += "\nNote: " + audioWarning;

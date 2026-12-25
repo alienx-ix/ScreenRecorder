@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {0, 1080, 720, 540, 480};
     private static final String[] RES_LABELS =
             {"Native", "1080p", "720p", "540p", "480p"};
-    private static final int AUTO_BEST_VERSION = 28; // v0.2.8 Direct-only redesign
+    private static final int AUTO_BEST_VERSION = 29; // v0.2.9 strict algorithm guard
     private static final int[] FPS_OPTIONS = {30, 60, 90, 120};
     private static final String[] AUDIO_LABELS =
             {"Internal", "Microphone", "Internal + Mic", "None"};
@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
         codecIndex = clamp(p.getInt("codecIndex", 0), CODEC_LABELS.length);
         gameMode = p.getBoolean("gameMode", false);
         autoBestVersion = p.getInt("autoBestVersion", 0);
-        // v0.2.8: first launch / upgrade — the app analyses this
+        // v0.2.9: first launch / upgrade — the app analyses this
         // device's real encoder max per size/codec and sets the
         // Auto Best default itself. Manual changes afterwards are
         // respected; the Auto Best button re-applies on demand.
@@ -531,7 +531,7 @@ public class MainActivity extends Activity {
         note.setPadding(0, dp(16), 0, 0);
         root.addView(note);
 
-        TextView version = label("1MB Recorder v0.2.8", 12, false);
+        TextView version = label("1MB Recorder v0.2.9", 12, false);
         version.setTextColor(colorSub);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(20), 0, 0);
@@ -657,6 +657,69 @@ public class MainActivity extends Activity {
         return best > 0 ? best : Math.max(1, cap);
     }
 
+    /**
+     * v0.2.9 any-choice-best guard. Encoder-reported max is a claim,
+     * not a sustained guarantee. When the margin above the effective
+     * clean FPS is thin, encoder load (bitrate ceiling) is reduced
+     * instead of silently forcing an unsustainable rate; when the
+     * choice itself exceeds refresh/encoder max, FPS is snapped to
+     * the clean divisor below it and the caller shows a plain note.
+     */
+    static double marginLoadFactor(int effectiveFps, double encoderMax) {
+        if (effectiveFps <= 0 || encoderMax <= 0) return 0.85;
+        double ratio = encoderMax / effectiveFps;
+        if (ratio >= 1.25) return 1.0;
+        if (ratio >= 1.10) return 0.92;
+        if (ratio >= 1.0) return 0.82;
+        return 0.75;
+    }
+
+    static double comboLoadFactor(int audioMode, boolean gameMode) {
+        boolean both = audioMode == RecorderService.AUDIO_BOTH;
+        if (both && gameMode) return 0.85;
+        if (both || gameMode) return 0.92;
+        return 1.0;
+    }
+
+    /**
+     * Single guarded bitrate used by BOTH the plan display and the
+     * service (recomputed there from the actual encoder size), so
+     * every size x FPS x codec x quality x audio x Game Mode combo
+     * gets a smooth-first ceiling and a quality floor.
+     * qualityFactor: Auto 1.0, Low 0.6, High 1.6.
+     */
+    static int guardedBitrate(int w, int h, int fps, boolean hevc,
+                              double qualityFactor, int audioMode,
+                              boolean gameMode, double encoderMax) {
+        double bpp = hevc ? 0.05 : 0.07;
+        double effFps = Math.min(fps, 60) + 0.6 * Math.max(0, fps - 60);
+        double pixels = (double) w * h;
+        long br = (long) (pixels * effFps * bpp * qualityFactor);
+        long floor = 0;
+        if (qualityFactor == 1.0) { // Auto floor; Low stays small-file
+            double floorBase = hevc ? 6_000_000.0 * (0.05 / 0.07) : 6_000_000.0;
+            floor = (long) (floorBase * (pixels / (720.0 * 1600.0))
+                    * (effFps / 60.0));
+            br = Math.max(br, floor);
+        }
+        // Smooth-first ceiling: even High quality cannot overload the
+        // encoder; ceiling grows only 1.25x for High, not the full 1.6x.
+        double ceilingBpp = hevc ? 0.065 : 0.09;
+        long ceiling = (long) (pixels * effFps * ceilingBpp
+                * Math.min(qualityFactor, 1.25));
+        br = Math.min(br, Math.max(ceiling, 800_000L));
+        // Thin encoder margin / Both-audio / Game load: step the
+        // ceiling down to protect FPS, but never below 80% of the
+        // Auto quality floor (not blocky).
+        double load = marginLoadFactor(fps, encoderMax)
+                * comboLoadFactor(audioMode, gameMode);
+        long loaded = (long) (br * load);
+        if (floor > 0) loaded = Math.max(loaded, (long) (floor * 0.8));
+        long cap = (long) (12_000_000L * qualityFactor);
+        loaded = Math.max(800_000L, Math.min(cap, loaded));
+        return (int) loaded;
+    }
+
     // ------------------------------------------------ device analysis
     // The app analyses this device itself. For every
     // candidate size (Native/1080p/720p/540p/480p, aspect-preserving
@@ -780,9 +843,18 @@ public class MainActivity extends Activity {
      * to the larger size. Unsupported sizes are skipped when any
      * supported size exists. Returns -1 when nothing is usable.
      */
-    static int chooseAutoBestIndex(int[] cleanFps, boolean[] supported) {
+    static int chooseAutoBestIndex(int[] cleanFps, boolean[] supported,
+                                   double[] encoderMax) {
         boolean anySupported = false;
         for (boolean b : supported) if (b) { anySupported = true; break; }
+        // Strict first: largest size sustaining clean 60 with at
+        // least 15% encoder margin above 60 (claim != sustained).
+        for (int i = 0; i < cleanFps.length; i++) {
+            if (anySupported && !supported[i]) continue;
+            if (cleanFps[i] >= 60 && encoderMax[i] >= 69) return i;
+        }
+        // Then largest clean-60 size (load guard protects it), then
+        // highest clean FPS, ties to the larger size.
         for (int i = 0; i < cleanFps.length; i++) {
             if (anySupported && !supported[i]) continue;
             if (cleanFps[i] >= 60) return i;
@@ -807,14 +879,16 @@ public class MainActivity extends Activity {
         Cap[] caps = analyseDevice()[codecIdx];
         int[] clean = new int[caps.length];
         boolean[] supported = new boolean[caps.length];
+        double[] encMax = new double[caps.length];
         boolean anyEncoder = false;
         for (int i = 0; i < caps.length; i++) {
             clean[i] = caps[i].cleanFps;
             supported[i] = caps[i].sizeSupported;
+            encMax[i] = caps[i].encoderMaxFps;
             if (caps[i].encoderPresent) anyEncoder = true;
         }
         if (!anyEncoder) return -1;
-        return chooseAutoBestIndex(clean, supported);
+        return chooseAutoBestIndex(clean, supported, encMax);
     }
 
     /**
@@ -883,9 +957,15 @@ public class MainActivity extends Activity {
                     .append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
                     .append(" FPS at this size. ");
             }
-            warn.append("Recording uses ").append(p.fps)
-                .append(" FPS, real frames only.");
+            warn.append("Recording auto-set to ").append(p.fps)
+                .append(" FPS for smooth real frames.");
             p.warning = warn.toString();
+        }
+
+        if (p.warning.isEmpty() && p.encoderMaxFps > 0
+                && p.encoderMaxFps < p.fps * 1.10) {
+            p.warning = "This size is near your phone limit; quality "
+                    + "auto-balanced to protect smoothness.";
         }
 
         // Bitrate estimate for display only. The service recomputes it
@@ -893,25 +973,9 @@ public class MainActivity extends Activity {
         // shrunk size can never keep a big-size bitrate (v0.2.0 bug:
         // 132 MB for 52 s). VBR + smart caps keep typical screen
         // content; game motion gets peer-level bitrate (v0.2.5).
-        double bpp = codecIndex == 1 ? 0.05 : 0.07;
-        // Adaptive bitrate: above 60 FPS the bitrate grows at 0.6x
-        // so per-frame quality does not collapse at 90/120 FPS. VBR keeps
-        // static content small; MB/min estimate is shown in the UI.
-        double effFps = Math.min(p.fps, 60) + 0.6 * Math.max(0, p.fps - 60);
-        long br = (long) ((double) w * h * effFps * bpp
-                * BITRATE_FACTORS[bitrateIndex]);
-        if (bitrateIndex == 0) {
-            // Auto quality floor: ~6 Mbps at 720x1600@60 H.264, scaled by
-            // size/effective FPS; HEVC floor scaled by its bpp ratio
-            // so small-size stays smaller. Low stays small-file.
-            double floorBase = codecIndex == 1
-                    ? 6_000_000.0 * (0.05 / 0.07) : 6_000_000.0;
-            long floor = (long) (floorBase * ((double) w * h / (720.0 * 1600.0))
-                    * (effFps / 60.0));
-            br = Math.max(br, floor);
-        }
-        br = Math.max(1_000_000L,
-                Math.min((long) (12_000_000L * BITRATE_FACTORS[bitrateIndex]), br));
+        long br = guardedBitrate(w, h, p.fps, codecIndex == 1,
+                BITRATE_FACTORS[bitrateIndex], audioIndex, gameMode,
+                p.encoderMaxFps);
         if (cap.bitrateRange != null) br = cap.bitrateRange.clamp((int) br);
         p.bitrate = (int) br;
         return p;
@@ -1217,6 +1281,8 @@ public class MainActivity extends Activity {
         svc.putExtra(RecorderService.EXTRA_GAME_MODE, gameMode);
         svc.putExtra(RecorderService.EXTRA_DEVICE_MAX_NOTE,
                 deviceMaxLine(codecIndex));
+        svc.putExtra(RecorderService.EXTRA_ENCODER_MAX, p.encoderMaxFps);
+        svc.putExtra(RecorderService.EXTRA_GUARD_NOTE, p.warning);
         svc.putExtra(RecorderService.EXTRA_START_ROTATION,
                 getWindowManager().getDefaultDisplay().getRotation());
         pendingResultData = null;

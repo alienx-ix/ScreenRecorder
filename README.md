@@ -5,12 +5,19 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.2.8, Direct-only redesign after Alien rejected v0.2.7 and
-approved "Direct only": the GL engine and all Engine UI/settings are
-removed. Home is simple and professional — plain-words Auto Best
+v0.2.9, algorithm-only strict guard after Alien rejected v0.2.8
+(0% satisfy, smoothness still not coming) and ruled algorithm first,
+"user edhu choose panalu Best a irukanum": every selectable
+combination is guarded (clean divisor FPS within refresh/encoder
+max, thin-margin and Both/Game load reduce bitrate ceiling, plain
+auto-correct note, never silent lag), strict Auto Best prefers a
+clean-60 size with 15% encoder margin, long blocking encoder dequeue
+(no 50 ms polling), smaller bounded writer queue dropping late
+non-key frames, earlier thermal bitrate step-down. Design unchanged
+from v0.2.8 Direct-only. Home is simple and professional — plain-words Auto Best
 summary, big Record button, grouped Settings (Video / Sound /
 Quality), technical phone details hidden behind a toggle, recordings
-list. Auto Best device analysis re-applies on upgrade to v0.2.8 and
+list. Auto Best device analysis re-applies on upgrade to v0.2.9 and
 by button; manual changes are respected afterwards. Direct recording
 keeps clean display-refresh divisor FPS within the encoder's real
 max, quality bitrate (bpp 0.07 H.264 / 0.05 HEVC, Auto floor ~6 Mbps
@@ -23,7 +30,7 @@ writer enqueue, O(1) live FPS, thermal guard, landscape capture when
 started in landscape. No floating button, facecam, draw, trim, ads
 or libraries; final size target stays under 1 MB.
 
-Earlier: v0.2.7 Auto Best device analysis; v0.2.6 GL cap after the
+Earlier: v0.2.8 Direct-only redesign; v0.2.7 Auto Best device analysis; v0.2.6 GL cap after the
 v0.2.5 scroll/120 FPS/GL phone test failed; v0.2.5 hybrid; v0.2.4
 smoothness-first; v0.2.3 optimization; v0.2.2 GL frame-pacing +
 Direct A/B; v0.2.1 H.264 global default / HEVC option; v0.2.0
@@ -66,8 +73,8 @@ Phase 1 proper app.
   while paused, timestamps rebased on resume (sync frame), stop
   while paused discards until EOS — output has no gap/jump.
 - **Live FPS meter** rolling real FPS in notification and app.
-- **Thermal guard** (Android 10+) steps encoder bitrate to 75%/60%
-  on severe/critical heat, with a note in the result.
+- **Thermal guard** (Android 10+) steps encoder bitrate to 85%/75%/60%
+  on moderate/severe/critical heat, never restored mid-record, with a note in the result.
 - **Recordings list** from `Movies/ScreenRecorder`: play, share,
   delete (with system delete consent where Android requires it).
 - Dark/light aware UI, settings saved between launches.
