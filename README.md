@@ -4,7 +4,7 @@ Hardware-direct Android screen recorder — real FPS, no fake frames.
 
 ## Status
 
-Phase 1, v0.2.0. Proper app: professional UI with persisted settings,
+Phase 1, v0.2.1. Proper app: professional UI with persisted settings,
 countdown, audio modes, pause/resume and a recordings list.
 
 ## Features
@@ -17,7 +17,15 @@ countdown, audio modes, pause/resume and a recordings list.
   Internal + Mic (mixed), or None (default Internal). AAC-LC 128 kbps,
   44.1 kHz stereo, muxed into the same MP4. If permission is denied or
   audio setup fails, recording continues video-only with a clear note.
-- **Bitrate** Auto / Low / High (default Auto).
+- **Codec** H.264 (Global) by default — plays everywhere. HEVC
+  (Small size) is an option; if the phone has no HEVC encoder it falls
+  back to H.264 with a clear note.
+- **Bitrate** Auto / Low / High (default Auto), VBR with smart caps,
+  always computed from the actual encoded size (after any fallback
+  shrink), targeting roughly 10-25 MB/min for typical screen content.
+- **Smoothness** selected FPS is clamped to the display refresh rate
+  and the encoder input is capped at that FPS, so frame timing stays
+  regular. Real frames only, never fake FPS.
 - **Countdown** 3-2-1 with Cancel after screen-capture permission.
 - **Pause / Resume** from the notification and in-app. Samples are
   discarded while paused and timestamps rebased on resume (video

@@ -54,12 +54,15 @@ public class MainActivity extends Activity {
     private static final String[] AUDIO_LABELS =
             {"Internal", "Microphone", "Internal + Mic", "None"};
     private static final String[] BITRATE_LABELS = {"Auto", "Low", "High"};
-    private static final double[] BITRATE_FACTORS = {1.0, 0.5, 1.8};
+    private static final double[] BITRATE_FACTORS = {1.0, 0.6, 1.6};
+    // Codec: 0 = H.264 (global support, default), 1 = HEVC (small size).
+    private static final String[] CODEC_LABELS = {"H.264 (Global)", "HEVC (Small size)"};
 
     private int resIndex = 2;     // 720p
     private int fpsIndex = 1;     // 60
     private int audioIndex = 0;   // Internal
     private int bitrateIndex = 0; // Auto
+    private int codecIndex = 0;   // H.264 (Global)
 
     private boolean night;
     private int colorBg, colorCard, colorText, colorSub, colorAccent,
@@ -69,6 +72,7 @@ public class MainActivity extends Activity {
     private Button[] fpsButtons;
     private Button[] audioButtons;
     private Button[] bitrateButtons;
+    private Button[] codecButtons;
     private Button recordButton;
     private Button pauseButton;
     private Button stopButton;
@@ -126,6 +130,7 @@ public class MainActivity extends Activity {
         fpsIndex = clamp(p.getInt("fpsIndex", 1), FPS_OPTIONS.length);
         audioIndex = clamp(p.getInt("audioIndex", 0), AUDIO_LABELS.length);
         bitrateIndex = clamp(p.getInt("bitrateIndex", 0), BITRATE_LABELS.length);
+        codecIndex = clamp(p.getInt("codecIndex", 0), CODEC_LABELS.length);
     }
 
     private static int clamp(int v, int count) {
@@ -138,6 +143,7 @@ public class MainActivity extends Activity {
                 .putInt("fpsIndex", fpsIndex)
                 .putInt("audioIndex", audioIndex)
                 .putInt("bitrateIndex", bitrateIndex)
+                .putInt("codecIndex", codecIndex)
                 .apply();
     }
 
@@ -230,7 +236,7 @@ public class MainActivity extends Activity {
         frame.addView(scroll);
 
         root.addView(label("Screen Recorder", 30, true));
-        TextView sub = label("v0.2.0 — hardware-direct record, real FPS, no fake frames.",
+        TextView sub = label("v0.2.1 — hardware-direct record, real FPS, no fake frames.",
                 14, false);
         sub.setTextColor(colorSub);
         sub.setPadding(0, dp(4), 0, dp(16));
@@ -273,6 +279,10 @@ public class MainActivity extends Activity {
         }
         card.addView(audioRow1);
         card.addView(audioRow2);
+
+        card.addView(sectionLabel("Codec"));
+        codecButtons = new Button[CODEC_LABELS.length];
+        card.addView(choiceRow(CODEC_LABELS, codecButtons, i -> codecIndex = i));
 
         card.addView(sectionLabel("Bitrate"));
         bitrateButtons = new Button[BITRATE_LABELS.length];
@@ -400,6 +410,8 @@ public class MainActivity extends Activity {
 
     static class Plan {
         int width, height, fps, bitrate;
+        int wantedFps;
+        String codecLabel = "H.264";
         String encoderName = "unknown";
         double encoderMaxFps = -1;
         boolean sizeSupported = true;
@@ -421,13 +433,18 @@ public class MainActivity extends Activity {
         int w = (int) Math.round(dw * scale);
         int h = (int) Math.round(dh * scale);
 
-        // Ask the real hardware AVC encoder what it supports.
+        String mime = codecIndex == 1
+                ? MediaFormat.MIMETYPE_VIDEO_HEVC
+                : MediaFormat.MIMETYPE_VIDEO_AVC;
+        p.codecLabel = codecIndex == 1 ? "HEVC" : "H.264";
+
+        // Ask the real hardware encoder for the selected codec.
         MediaCodecInfo.VideoCapabilities caps = null;
         MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
         for (MediaCodecInfo info : list.getCodecInfos()) {
             if (!info.isEncoder()) continue;
             for (String type : info.getSupportedTypes()) {
-                if (MediaFormat.MIMETYPE_VIDEO_AVC.equals(type)) {
+                if (mime.equals(type)) {
                     String name = info.getName();
                     boolean software = name.startsWith("OMX.google")
                             || name.startsWith("c2.android");
@@ -455,7 +472,17 @@ public class MainActivity extends Activity {
         p.height = h;
 
         int wantedFps = FPS_OPTIONS[fpsIndex];
+        p.wantedFps = wantedFps;
         p.fps = wantedFps;
+        // Smoothness: never ask for more FPS than the display itself
+        // refreshes at. Frames above the refresh rate cannot exist, so
+        // asking for them only makes frame timing irregular.
+        int refresh = Math.round(displayRefreshRate());
+        if (refresh > 0 && p.fps > refresh) {
+            p.fps = refresh;
+            p.warning = "Display refresh is " + refresh + " Hz, so recording "
+                    + "uses " + refresh + " FPS (real frames only).";
+        }
         if (caps != null) {
             try {
                 p.sizeSupported = caps.isSizeSupported(w, h);
@@ -476,11 +503,12 @@ public class MainActivity extends Activity {
                 if (rates != null) {
                     p.encoderMaxFps = rates.getUpper();
                     int maxFps = (int) Math.floor(rates.getUpper());
-                    if (wantedFps > maxFps && maxFps > 0) {
+                    if (p.fps > maxFps && maxFps > 0) {
                         p.fps = maxFps;
-                        p.warning = "Encoder max at this size is " + maxFps
+                        String encWarn = "Encoder max at this size is " + maxFps
                                 + " FPS, so recording will use " + maxFps
                                 + " FPS (real, not fake).";
+                        p.warning = p.warning.isEmpty() ? encWarn : p.warning + "\n" + encWarn;
                     }
                 }
             } catch (Exception e) {
@@ -488,11 +516,16 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Bitrate: ~0.08 bits per pixel per frame suits screen content;
-        // Low/High scale it.
-        long br = (long) ((double) w * h * p.fps * 0.08
+        // Bitrate estimate for display only. The service recomputes it
+        // from the ACTUAL encoder size after any fallback shrink, so a
+        // shrunk size can never keep a big-size bitrate (v0.2.0 bug:
+        // 132 MB for 52 s). VBR + smart caps keep typical screen
+        // content around 10-25 MB/min.
+        double bpp = codecIndex == 1 ? 0.03 : 0.045;
+        long br = (long) ((double) w * h * p.fps * bpp
                 * BITRATE_FACTORS[bitrateIndex]);
-        br = Math.max(1_000_000L, Math.min(50_000_000L, br));
+        br = Math.max(1_000_000L,
+                Math.min((long) (8_000_000L * BITRATE_FACTORS[bitrateIndex]), br));
         if (caps != null) {
             Range<Integer> brRange = caps.getBitrateRange();
             if (brRange != null) br = brRange.clamp((int) br);
@@ -515,16 +548,20 @@ public class MainActivity extends Activity {
         for (int i = 0; i < bitrateButtons.length; i++) {
             styleChoice(bitrateButtons[i], i == bitrateIndex);
         }
+        for (int i = 0; i < codecButtons.length; i++) {
+            styleChoice(codecButtons[i], i == codecIndex);
+        }
         Plan p = computePlan();
         int[] disp = displaySize();
         StringBuilder sb = new StringBuilder();
         sb.append("Display: ").append(disp[0]).append("x").append(disp[1])
           .append(" @ ").append(String.format(Locale.US, "%.0f", displayRefreshRate()))
           .append(" Hz\n");
-        sb.append("Record: ").append(p.width).append("x").append(p.height)
-          .append(" @ ").append(p.fps).append(" FPS, ")
+        sb.append("Record: ").append(p.codecLabel).append(" ")
+          .append(p.width).append("x").append(p.height)
+          .append(" @ ").append(p.fps).append(" FPS, ~")
           .append(String.format(Locale.US, "%.1f", p.bitrate / 1_000_000.0))
-          .append(" Mbps, ").append(AUDIO_LABELS[audioIndex]).append("\n");
+          .append(" Mbps VBR, ").append(AUDIO_LABELS[audioIndex]).append("\n");
         sb.append("Encoder: ").append(p.encoderName);
         if (p.encoderMaxFps > 0) {
             sb.append(" (max ").append(String.format(Locale.US, "%.0f", p.encoderMaxFps))
@@ -535,7 +572,8 @@ public class MainActivity extends Activity {
         }
         if (!p.sizeSupported) {
             sb.append("\nNote: this portrait size is outside the encoder list; "
-                    + "Record will auto-fallback to a supported size if needed.");
+                    + "Record will auto-fallback to a supported size and the "
+                    + "bitrate will be recalculated for that actual size.");
         }
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
@@ -554,6 +592,7 @@ public class MainActivity extends Activity {
         for (Button b : fpsButtons) b.setEnabled(!busy);
         for (Button b : audioButtons) b.setEnabled(!busy);
         for (Button b : bitrateButtons) b.setEnabled(!busy);
+        for (Button b : codecButtons) b.setEnabled(!busy);
         if (recording) {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
@@ -695,6 +734,10 @@ public class MainActivity extends Activity {
         svc.putExtra(RecorderService.EXTRA_BITRATE, p.bitrate);
         svc.putExtra(RecorderService.EXTRA_DENSITY_DPI, disp[2]);
         svc.putExtra(RecorderService.EXTRA_AUDIO_MODE, audioIndex);
+        svc.putExtra(RecorderService.EXTRA_CODEC, codecIndex);
+        svc.putExtra(RecorderService.EXTRA_BITRATE_FACTOR,
+                BITRATE_FACTORS[bitrateIndex]);
+        svc.putExtra(RecorderService.EXTRA_WANTED_FPS, p.wantedFps);
         pendingResultData = null;
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(svc);
         else startService(svc);

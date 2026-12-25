@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Hardware-direct screen recording, Phase 1 (v0.2.0):
+ * Hardware-direct screen recording, Phase 1 (v0.2.1):
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer,
  * with optional AAC audio (internal playback capture, microphone, or both
  * mixed) muxed into the same MP4.
@@ -76,6 +76,12 @@ public class RecorderService extends Service {
     public static final String EXTRA_BITRATE = "bitrate";
     public static final String EXTRA_DENSITY_DPI = "densityDpi";
     public static final String EXTRA_AUDIO_MODE = "audioMode";
+    public static final String EXTRA_CODEC = "codec";
+    public static final String EXTRA_BITRATE_FACTOR = "bitrateFactor";
+    public static final String EXTRA_WANTED_FPS = "wantedFps";
+
+    public static final int CODEC_H264 = 0;
+    public static final int CODEC_HEVC = 1;
 
     public static final int AUDIO_INTERNAL = 0;
     public static final int AUDIO_MIC = 1;
@@ -128,6 +134,12 @@ public class RecorderService extends Service {
     private File tempFile;
     private String displayName;
     private int width, height, fps;
+    private int requestedWidth, requestedHeight, wantedFps;
+    private int codecRequested = CODEC_H264;
+    private String codecEffectiveLabel = "H.264";
+    private String codecNote = "";
+    private double bitrateFactor = 1.0;
+    private int actualBitrate = 0;
     private int audioModeRequested = AUDIO_NONE;
     private int audioModeEffective = AUDIO_NONE;
     private String audioWarning = "";
@@ -241,6 +253,8 @@ public class RecorderService extends Service {
         audioPtsUs = 0;
         lastAudioOutPtsUs = -1;
         audioWarning = "";
+        codecNote = "";
+        actualBitrate = 0;
         synchronized (muxerLock) {
             videoTrackFormat = null;
             audioTrackFormat = null;
@@ -253,8 +267,13 @@ public class RecorderService extends Service {
 
         width = intent.getIntExtra(EXTRA_WIDTH, 720);
         height = intent.getIntExtra(EXTRA_HEIGHT, 1280);
+        requestedWidth = width;
+        requestedHeight = height;
         fps = intent.getIntExtra(EXTRA_FPS, 60);
-        int bitrate = intent.getIntExtra(EXTRA_BITRATE, 8_000_000);
+        wantedFps = intent.getIntExtra(EXTRA_WANTED_FPS, fps);
+        codecRequested = intent.getIntExtra(EXTRA_CODEC, CODEC_H264);
+        bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
+        if (bitrateFactor <= 0) bitrateFactor = 1.0;
         int densityDpi = intent.getIntExtra(EXTRA_DENSITY_DPI, 320);
         audioModeRequested = intent.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_NONE);
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
@@ -312,7 +331,7 @@ public class RecorderService extends Service {
         // 3) Hardware video encoder with a Surface input, with fallback
         //    chain if the encoder rejects the requested size/keys.
         stage = "encoder configure";
-        createEncoderWithFallback(bitrate);
+        createEncoderWithFallback();
 
         // 4) Audio (optional). Failure degrades to video-only.
         if (audioEnabled) {
@@ -340,8 +359,10 @@ public class RecorderService extends Service {
         muxer = new MediaMuxer(tempFile.getAbsolutePath(),
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-        config = width + "x" + height + " @ " + fps + " FPS, "
-                + audioModeLabel(audioModeEffective);
+        config = codecEffectiveLabel + " " + width + "x" + height
+                + " @ " + fps + " FPS, ~"
+                + String.format(Locale.US, "%.1f", actualBitrate / 1_000_000.0)
+                + " Mbps VBR, " + audioModeLabel(audioModeEffective);
         accumulatedActiveMs = 0;
         activeSinceElapsed = SystemClock.elapsedRealtime();
         recording = true;
@@ -373,68 +394,120 @@ public class RecorderService extends Service {
     }
 
     /**
-     * Try, in order: requested size with all keys, requested size
-     * with minimal keys, then an aspect-preserving size inside the
-     * encoder's reported supported ranges. Each attempt uses a fresh
-     * encoder; failures are collected so the final error names every
-     * attempt instead of being empty.
+     * Bitrate from the ACTUAL size being configured, never the
+     * requested size. v0.2.0 kept the requested-size bitrate after a
+     * fallback shrink and produced 132 MB for 52 s; that cannot recur.
+     * VBR caps: Auto clamps to 1-8 Mbps, Low 0.6x, High 1.6x.
      */
-    private void createEncoderWithFallback(int bitrate) throws IOException {
-        int reqW = width, reqH = height;
-        StringBuilder errors = new StringBuilder();
+    private int computeBitrate(String mime, int w, int h) {
+        double bpp = MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime) ? 0.03 : 0.045;
+        long br = (long) ((double) w * h * fps * bpp * bitrateFactor);
+        long cap = (long) (8_000_000L * bitrateFactor);
+        br = Math.max(1_000_000L, Math.min(cap, br));
+        return (int) br;
+    }
 
-        try {
-            tryConfigure(reqW, reqH, bitrate, true);
+    /**
+     * Fallback chain per codec: requested size with all keys, requested
+     * size with minimal keys, then an aspect-preserving size inside the
+     * encoder's reported ranges (bitrate recalculated for that size).
+     * HEVC failure falls back to H.264 with a note. Each attempt uses a
+     * fresh encoder; errors are collected so the final error names
+     * every attempt instead of being empty.
+     */
+    private void createEncoderWithFallback() throws IOException {
+        StringBuilder errors = new StringBuilder();
+        if (codecRequested == CODEC_HEVC) {
+            if (tryCodecChain(MediaFormat.MIMETYPE_VIDEO_HEVC, errors)) {
+                codecEffectiveLabel = "HEVC";
+                return;
+            }
+            codecNote = "HEVC encoder unavailable on this phone; "
+                    + "recorded with H.264 (global support) instead.";
+        }
+        if (tryCodecChain(MediaFormat.MIMETYPE_VIDEO_AVC, errors)) {
+            codecEffectiveLabel = "H.264";
             return;
+        }
+        throw new IOException("Encoder rejected every size/codec." + errors);
+    }
+
+    private boolean tryCodecChain(String mime, StringBuilder errors) {
+        int reqW = requestedWidth, reqH = requestedHeight;
+        width = reqW;
+        height = reqH;
+        try {
+            tryConfigure(mime, reqW, reqH, true);
+            return true;
         } catch (Exception e) {
-            errors.append(" [requested ").append(reqW).append("x").append(reqH)
+            errors.append(" [").append(mime).append(" requested ")
+                  .append(reqW).append("x").append(reqH)
                   .append(": ").append(describe(e)).append("]");
             releaseEncoderQuietly();
         }
         try {
-            tryConfigure(reqW, reqH, bitrate, false);
-            return;
+            tryConfigure(mime, reqW, reqH, false);
+            return true;
         } catch (Exception e) {
-            errors.append(" [minimal keys: ").append(describe(e)).append("]");
+            errors.append(" [").append(mime).append(" minimal keys: ")
+                  .append(describe(e)).append("]");
             releaseEncoderQuietly();
         }
-        int[] fit = fitInsideEncoderRanges(reqW, reqH);
+        int[] fit = fitInsideEncoderRanges(mime, reqW, reqH);
         if (fit != null && (fit[0] != reqW || fit[1] != reqH)) {
             try {
-                tryConfigure(fit[0], fit[1], bitrate, false);
+                tryConfigure(mime, fit[0], fit[1], false);
                 width = fit[0];
                 height = fit[1];
-                return;
+                return true;
             } catch (Exception e) {
-                errors.append(" [fallback ").append(fit[0]).append("x")
-                      .append(fit[1]).append(": ").append(describe(e)).append("]");
+                errors.append(" [").append(mime).append(" fallback ")
+                      .append(fit[0]).append("x").append(fit[1])
+                      .append(": ").append(describe(e)).append("]");
                 releaseEncoderQuietly();
             }
         }
-        throw new IOException("Encoder rejected every size." + errors);
+        return false;
     }
 
-    private void tryConfigure(int w, int h, int bitrate, boolean allKeys)
+    private void tryConfigure(String mime, int w, int h, boolean allKeys)
             throws IOException {
-        MediaFormat format = MediaFormat.createVideoFormat(
-                MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
+        int bitrate = computeBitrate(mime, w, h);
+        MediaFormat format = MediaFormat.createVideoFormat(mime, w, h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4);
+        encoder = MediaCodec.createEncoderByType(mime);
+        // VBR: static screen content shrinks automatically instead of
+        // burning a constant bitrate. Only when the encoder supports it.
+        try {
+            MediaCodecInfo.EncoderCapabilities encCaps = encoder.getCodecInfo()
+                    .getCapabilitiesForType(mime).getEncoderCapabilities();
+            if (encCaps != null && encCaps.isBitrateModeSupported(
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
+                format.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+            }
+        } catch (Exception ignored) { }
         if (allKeys) {
             format.setInteger(MediaFormat.KEY_PRIORITY, 0);
             if (Build.VERSION.SDK_INT >= 23) {
                 format.setInteger(MediaFormat.KEY_OPERATING_RATE, fps);
             }
+            if (Build.VERSION.SDK_INT >= 29) {
+                // Cap frames fed to the encoder at the selected FPS:
+                // smoother timing, less encoder load.
+                format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
+            }
         }
         // Deliberately NO KEY_REPEAT_PREVIOUS_FRAME_AFTER: duplicate
         // frames would fake the FPS. Real frames only.
-        encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();
         encoder.start();
+        actualBitrate = bitrate;
     }
 
     private void releaseEncoderQuietly() {
@@ -446,13 +519,12 @@ public class RecorderService extends Service {
         encoder = null;
     }
 
-    private int[] fitInsideEncoderRanges(int w, int h) {
+    private int[] fitInsideEncoderRanges(String mime, int w, int h) {
         try {
-            MediaCodec probe = MediaCodec.createEncoderByType(
-                    MediaFormat.MIMETYPE_VIDEO_AVC);
+            MediaCodec probe = MediaCodec.createEncoderByType(mime);
             try {
                 MediaCodecInfo.VideoCapabilities caps = probe.getCodecInfo()
-                        .getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                        .getCapabilitiesForType(mime)
                         .getVideoCapabilities();
                 if (caps == null) return null;
                 int maxW = caps.getSupportedWidths().getUpper();
@@ -922,7 +994,23 @@ public class RecorderService extends Service {
                     + "\nFrames: " + frameCount
                     + "  Duration: " + String.format(Locale.US, "%.1f", durationSec) + " s"
                     + "\nReal FPS: " + String.format(Locale.US, "%.1f", realFps)
-                    + "\nSize: " + String.format(Locale.US, "%.1f", sizeBytes / 1_000_000.0) + " MB";
+                    + "\nSize: " + String.format(Locale.US, "%.1f", sizeBytes / 1_000_000.0) + " MB"
+                    + (durationSec > 0
+                            ? " (" + String.format(Locale.US, "%.1f",
+                                    sizeBytes / 1_000_000.0 / durationSec * 60)
+                                    + " MB/min)"
+                            : "");
+            if (!codecNote.isEmpty()) result += "\nNote: " + codecNote;
+            if (width != requestedWidth || height != requestedHeight) {
+                result += "\nNote: encoder does not support "
+                        + requestedWidth + "x" + requestedHeight
+                        + "; recorded at actual size " + width + "x" + height
+                        + " with bitrate recalculated for that size.";
+            }
+            if (wantedFps > fps) {
+                result += "\nNote: " + wantedFps + " FPS selected, recorded at "
+                        + fps + " FPS (display/encoder real limit).";
+            }
             if (!audioWarning.isEmpty()) result += "\nNote: " + audioWarning;
             lastError = "";
         } else if (lastError.isEmpty()) {
