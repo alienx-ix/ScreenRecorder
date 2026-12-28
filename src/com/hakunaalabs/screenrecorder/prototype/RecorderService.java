@@ -35,6 +35,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 import android.os.Process;
 import android.os.SystemClock;
+import android.util.Range;
 import android.provider.MediaStore;
 import android.view.Surface;
 import android.view.WindowManager;
@@ -52,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1MB Recorder v0.2.13: Direct recording, professional device-probed algorithm.
+ * 1MB Recorder v0.2.14: Direct recording, professional device-probed algorithm.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
@@ -230,6 +231,10 @@ public class RecorderService extends Service {
     private long intervalCount = 0;
     private long stableIntervalCount = 0;
     private long worstGapUs = 0;
+    private long uniqueFrameCount = 0;
+    private long lastUniquePtsUs = -1;
+    private volatile boolean waitingKeyFrameNoRebase = false;
+    private int baseDensityDpi = 320;
 
     // Audio PTS: generated from samples actually fed, so paused audio
     // (discarded, never fed) leaves no gap.
@@ -316,6 +321,9 @@ public class RecorderService extends Service {
         intervalCount = 0;
         stableIntervalCount = 0;
         worstGapUs = 0;
+        uniqueFrameCount = 0;
+        lastUniquePtsUs = -1;
+        waitingKeyFrameNoRebase = false;
         actualBitrate = 0;
         videoTrackFormat = null;
         audioTrackFormat = null;
@@ -355,6 +363,7 @@ public class RecorderService extends Service {
         bitrateFactor = intent.getDoubleExtra(EXTRA_BITRATE_FACTOR, 1.0);
         if (bitrateFactor <= 0) bitrateFactor = 1.0;
         densityDpi = intent.getIntExtra(EXTRA_DENSITY_DPI, 320);
+        baseDensityDpi = densityDpi;
         audioModeRequested = intent.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_NONE);
         int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
         Intent resultData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
@@ -551,11 +560,17 @@ public class RecorderService extends Service {
      * encoder is used only when no hardware encoder exists at all.
      */
     private MediaCodec createPreferredEncoder(String mime) throws IOException {
+        return createPreferredEncoder(mime, width, height, fps);
+    }
+
+    /** v0.2.14: score EVERY encoder for exact size+rate. Old code
+     *  broke on first hardware encoder even if it rejected the size. */
+    private MediaCodec createPreferredEncoder(String mime, int w, int h, int f)
+            throws IOException {
         MediaCodecInfo chosen = null;
-        boolean chosenHardware = false;
+        double chosenScore = -1;
         try {
-            MediaCodecList list =
-                    new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
             for (MediaCodecInfo info : list.getCodecInfos()) {
                 if (!info.isEncoder()) continue;
                 boolean supports = false;
@@ -563,12 +578,20 @@ public class RecorderService extends Service {
                     if (mime.equals(type)) { supports = true; break; }
                 }
                 if (!supports) continue;
-                boolean hardware = MainActivity.isHardwareEncoder(info);
-                if (chosen == null || (hardware && !chosenHardware)) {
-                    chosen = info;
-                    chosenHardware = hardware;
-                    if (hardware) break;
-                }
+                double score = MainActivity.isHardwareEncoder(info) ? 1000 : 0;
+                try {
+                    MediaCodecInfo.VideoCapabilities vc = info
+                            .getCapabilitiesForType(mime).getVideoCapabilities();
+                    if (vc != null) {
+                        if (vc.isSizeSupported(w, h)) score += 10000;
+                        if (vc.areSizeAndRateSupported(w, h, f)) score += 5000;
+                        try {
+                            Range<Double> ach = vc.getAchievableFrameRatesFor(w, h);
+                            if (ach != null) score += Math.min(240, ach.getUpper());
+                        } catch (Exception ignored) { }
+                    }
+                } catch (Exception ignored) { }
+                if (score > chosenScore) { chosenScore = score; chosen = info; }
             }
         } catch (Exception ignored) { }
         if (chosen != null) {
@@ -618,7 +641,14 @@ public class RecorderService extends Service {
      */
     private boolean tryCodecChain(String mime, StringBuilder errors) {
         int reqW = requestedWidth, reqH = requestedHeight, reqFps = fps;
-        int[] fpsSteps = {reqFps, 60, 40, 30, 24};
+        int refresh = 60;
+        try { refresh = Math.round(((WindowManager) getSystemService(
+                Context.WINDOW_SERVICE)).getDefaultDisplay().getRefreshRate()); }
+        catch (Exception ignored) { }
+        int[] fpsAsc = MainActivity.fpsOptionsForRefresh(refresh);
+        int[] fpsSteps = new int[fpsAsc.length + 1];
+        fpsSteps[0] = reqFps;
+        for (int i = 0; i < fpsAsc.length; i++) fpsSteps[i + 1] = fpsAsc[fpsAsc.length - 1 - i];
         java.util.TreeSet<Integer> triedFps = new java.util.TreeSet<>();
         for (int f : fpsSteps) {
             if (f > reqFps || f <= 0 || !triedFps.add(f)) continue;
@@ -663,8 +693,10 @@ public class RecorderService extends Service {
                         + f + " FPS for smooth recording.";
             }
             // Density follows actual size, not requested size.
-            if (requestedWidth > 0 && w != requestedWidth) {
-                densityDpi = Math.max(120, densityDpi * w / requestedWidth);
+            if (requestedWidth > 0) {
+                // From BASE density each attempt; old code scaled the
+                // already-scaled value again on every fallback.
+                densityDpi = Math.max(120, baseDensityDpi * w / requestedWidth);
             }
             return true;
         } catch (Exception e) {
@@ -683,62 +715,78 @@ public class RecorderService extends Service {
      */
     private void tryConfigure(String mime, int w, int h, int attemptFps)
             throws IOException {
+        // Level 2 full keys -> level 0 minimal+cap. Old single format:
+        // one rejected key failed every size/FPS step identically.
+        Exception last = null;
+        for (int level = 2; level >= 0; level -= 2) {
+            try {
+                tryConfigureLevel(mime, w, h, attemptFps, level);
+                return;
+            } catch (Exception e) {
+                last = e;
+                releaseEncoderQuietly();
+            }
+        }
+        if (last instanceof IOException) throw (IOException) last;
+        throw new IOException(last == null ? "configure failed" : describe(last));
+    }
+
+    private void tryConfigureLevel(String mime, int w, int h, int attemptFps,
+                                   int level) throws IOException {
         int savedFps = fps;
         fps = attemptFps;
         int bitrate;
+        try { bitrate = computeBitrate(mime, w, h); }
+        finally { fps = savedFps; }
+        encoder = createPreferredEncoder(mime, w, h, attemptFps);
+        boolean vbr = false;
         try {
-            bitrate = computeBitrate(mime, w, h);
-        } finally {
-            fps = savedFps;
-        }
+            MediaCodecInfo.VideoCapabilities vc = encoder.getCodecInfo()
+                    .getCapabilitiesForType(mime).getVideoCapabilities();
+            if (vc != null && vc.getBitrateRange() != null) {
+                // Clamp BEFORE putting into format. Old code clamped a
+                // local variable after KEY_BIT_RATE was already set.
+                bitrate = vc.getBitrateRange().clamp(bitrate);
+            }
+            MediaCodecInfo.EncoderCapabilities encCaps = encoder.getCodecInfo()
+                    .getCapabilitiesForType(mime).getEncoderCapabilities();
+            vbr = encCaps != null && encCaps.isBitrateModeSupported(
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+        } catch (Exception ignored) { }
         MediaFormat format = MediaFormat.createVideoFormat(mime, w, h);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         format.setInteger(MediaFormat.KEY_FRAME_RATE, attemptFps);
-        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 4); // v0.2.11: 2s keyframes spiked encoder load; 4s halves spikes, seek still fine
-        encoder = createPreferredEncoder(mime);
-        // VBR: static screen content shrinks automatically instead of
-        // burning a constant bitrate. Only when the encoder supports it.
-        try {
-            MediaCodecInfo.VideoCapabilities vc = encoder.getCodecInfo()
-                    .getCapabilitiesForType(mime).getVideoCapabilities();
-            if (vc != null && vc.getBitrateRange() != null) {
-                bitrate = vc.getBitrateRange().clamp(bitrate);
-            }
-            MediaCodecInfo.EncoderCapabilities encCaps = encoder.getCodecInfo()
-                    .getCapabilitiesForType(mime).getEncoderCapabilities();
-            if (encCaps != null && encCaps.isBitrateModeSupported(
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
-                format.setInteger(MediaFormat.KEY_BITRATE_MODE,
-                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
-            }
-        } catch (Exception ignored) { }
+        format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+        if (vbr) format.setInteger(MediaFormat.KEY_BITRATE_MODE,
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
         if (Build.VERSION.SDK_INT >= 29) {
-            // Cap frames fed to the encoder at the selected FPS, at
-            // EVERY fallback level (v0.2.11: minimal-keys fallback
-            // previously lost the cap and flooded the encoder).
-            format.setInteger(MediaFormat.KEY_MAX_FPS_TO_ENCODER, attemptFps);
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            // Tell the encoder its real operating rate so Qualcomm
-            // clocks for exactly this rate, not a guessed maximum.
+            // KEY_MAX_FPS_TO_ENCODER is a FLOAT key. Old setInteger
+            // could be ignored by the encoder -> 60 selected, 79.7 out.
+            format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, attemptFps);
             try { format.setFloat(MediaFormat.KEY_OPERATING_RATE, attemptFps); }
             catch (Exception ignored) { }
         }
-        // v0.2.11: KEY_LOW_LATENCY removed. It is a streaming key;
-        // on Qualcomm it can force a fast/low-quality encode mode
-        // with worse frame pacing. File recording wants steady
-        // throughput, not minimum latency.
-        // Deliberately NO KEY_REPEAT_PREVIOUS_FRAME_AFTER: duplicate
-        // frames would fake the FPS. Real frames only.
+        if (level >= 2) {
+            // Realtime priority + no B-frame reorder (research/scrcpy).
+            try { format.setInteger(MediaFormat.KEY_PRIORITY, 0); }
+            catch (Exception ignored) { }
+            if (Build.VERSION.SDK_INT >= 29) {
+                try { format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0); }
+                catch (Exception ignored) { }
+            }
+            try {
+                format.setInteger(MediaFormat.KEY_PROFILE,
+                        MediaFormat.MIMETYPE_VIDEO_HEVC.equals(mime)
+                                ? MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
+                                : MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
+            } catch (Exception ignored) { }
+        }
+        // No KEY_LOW_LATENCY, no REPEAT_PREVIOUS_FRAME, no
+        // Surface.setFrameRate (no effect on codec surface).
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();
-        // v0.2.13 research correction: NO Surface.setFrameRate here.
-        // It votes for display refresh and has no effect on a surface
-        // consumed by a codec. The real cap is KEY_MAX_FPS_TO_ENCODER
-        // (encoder drops excess input frames) + KEY_FRAME_RATE hint
-        // + KEY_OPERATING_RATE, set above at every fallback attempt.
         encoder.start();
         actualBitrate = bitrate;
     }
@@ -754,7 +802,9 @@ public class RecorderService extends Service {
 
     private int[] fitInsideEncoderRanges(String mime, int w, int h) {
         try {
-            MediaCodec probe = createPreferredEncoder(mime);
+            String savedEncName = encoderNameEffective;
+            MediaCodec probe = createPreferredEncoder(mime, w, h, fps);
+            encoderNameEffective = savedEncName;
             try {
                 MediaCodecInfo.VideoCapabilities caps = probe.getCodecInfo()
                         .getCapabilitiesForType(mime)
@@ -949,6 +999,7 @@ public class RecorderService extends Service {
             // Encoder busy: drop the chunk but advance the timeline
             // so later audio stays in sync with video.
             audioPtsUs += (bytes / (AUDIO_CHANNELS * 2)) * 1_000_000L / AUDIO_SAMPLE_RATE;
+            samplesDropped++;
             return;
         }
         ByteBuffer input = audioEncoder.getInputBuffer(index);
@@ -1047,23 +1098,23 @@ public class RecorderService extends Service {
     }
 
     /** Direct muxer write, zero copy once muxer started. */
-    private void writeSample(boolean audio, ByteBuffer buffer,
+    private boolean writeSample(boolean audio, ByteBuffer buffer,
                              MediaCodec.BufferInfo info, long outPtsUs) {
         synchronized (muxerLock) {
             if (muxerStarted) {
                 int track = audio ? audioTrackIndex : videoTrackIndex;
-                if (track < 0 || muxer == null) { samplesDropped++; return; }
+                if (track < 0 || muxer == null) { samplesDropped++; return false; }
                 MediaCodec.BufferInfo out = new MediaCodec.BufferInfo();
                 out.set(info.offset, info.size, outPtsUs, info.flags);
-                try { muxer.writeSampleData(track, buffer, out); samplesWritten++; }
+                try { muxer.writeSampleData(track, buffer, out); samplesWritten++; return true; }
                 catch (Exception e) {
                     samplesDropped++;
                     if (lastError.isEmpty() && !stopping.get())
                         lastError = "Muxer write failed: " + describe(e);
+                    return false;
                 }
-                return;
             }
-            if (pendingSamples.size() >= MAX_QUEUED_SAMPLES) { samplesDropped++; return; }
+            if (pendingSamples.size() >= MAX_QUEUED_SAMPLES) { samplesDropped++; return false; }
             WriteItem item = new WriteItem();
             item.audio = audio;
             item.data = obtainSampleBuffer(info.size);
@@ -1073,6 +1124,7 @@ public class RecorderService extends Service {
             buffer.get(item.data, 0, info.size);
             item.info.set(0, info.size, outPtsUs, info.flags);
             pendingSamples.add(item);
+            return true;
         }
     }
 
@@ -1139,18 +1191,17 @@ public class RecorderService extends Service {
                     if (buffer != null && info.size > 0 && !configBuffer) {
                         if (paused || discardUntilEos) {
                             // Discard while paused.
-                        } else if (waitingForKeyFrame && !keyFrame) {
-                            // Discard until the requested sync frame so
-                            // resumed video never references paused frames.
+                        } else if ((waitingForKeyFrame || waitingKeyFrameNoRebase)
+                                && !keyFrame) {
+                            samplesDropped++;
                         } else {
                             if (waitingForKeyFrame) {
                                 waitingForKeyFrame = false;
-                                // Rebase: first resumed frame lands one
-                                // frame interval after the last written.
                                 long interval = fps > 0 ? 1_000_000L / fps : 16_667;
                                 videoPtsOffsetUs = info.presentationTimeUs
                                         - (lastVideoOutPtsUs + interval);
                             }
+                            waitingKeyFrameNoRebase = false;
                             if (videoPtsOffsetUs == Long.MIN_VALUE) {
                                 videoPtsOffsetUs = info.presentationTimeUs;
                             }
@@ -1158,23 +1209,45 @@ public class RecorderService extends Service {
                             if (outPts <= lastVideoOutPtsUs) {
                                 outPts = lastVideoOutPtsUs + 1;
                             }
-                            if (prevOutPtsUs >= 0 && frameCount > 1) {
-                                long gap = outPts - prevOutPtsUs;
-                                long target = fps > 0 ? 1_000_000L / fps : 16_667;
-                                // Static screen: Android sends no new
-                                // frames, so a long gap is not lag.
-                                // Only moving-content gaps count.
-                                if (gap <= Math.max(target * 4, 100_000L)) {
+                            // Late-frame guard: encoder >1s behind
+                            // realtime on a non-key frame = lag backlog.
+                            // Drop to next keyframe (counted), keep PTS
+                            // timeline for A/V sync. Never queue lag.
+                            long behindUs = elapsedActiveMs() * 1000L - outPts;
+                            if (!keyFrame && frameCount > 120
+                                    && behindUs > 1_000_000L && !stopping.get()) {
+                                samplesDropped++;
+                                waitingKeyFrameNoRebase = true;
+                                try {
+                                    Bundle params = new Bundle();
+                                    params.putInt(
+                                            MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+                                    encoder.setParameters(params);
+                                } catch (Exception ignored) { }
+                            } else if (writeSample(false, buffer, info, outPts)) {
+                                if (prevOutPtsUs >= 0 && frameCount >= 1) {
+                                    long gap = outPts - prevOutPtsUs;
+                                    long target = fps > 0 ? 1_000_000L / fps : 16_667;
+                                    // Honest: ALL intervals count. Old
+                                    // code excluded gaps >100ms, hiding
+                                    // the 373ms worst gap and inflating
+                                    // Stable %. Static screens will show
+                                    // low stable - that is truth, noted in UI.
                                     intervalCount++;
                                     if (gap <= target * 3 / 2) stableIntervalCount++;
                                     if (gap > worstGapUs) worstGapUs = gap;
                                 }
+                                if (outPts != lastUniquePtsUs) {
+                                    uniqueFrameCount++;
+                                    lastUniquePtsUs = outPts;
+                                }
+                                prevOutPtsUs = outPts;
+                                lastVideoOutPtsUs = outPts;
+                                frameCount++;
+                                // Every frame: old every-4th sampling
+                                // made Live FPS read ~1/4 of real.
+                                noteOutputFrameForLiveFps();
                             }
-                            prevOutPtsUs = outPts;
-                            lastVideoOutPtsUs = outPts;
-                            writeSample(false, buffer, info, outPts);
-                            frameCount++;
-                            if ((frameCount & 3) == 0) noteOutputFrameForLiveFps();
                         }
                     }
                     encoder.releaseOutputBuffer(index, false);
@@ -1271,6 +1344,7 @@ public class RecorderService extends Service {
             if (pm == null) return;
             thermalListener = status -> onThermalStatus(status);
             pm.addThermalStatusListener(thermalListener);
+            onThermalStatus(pm.getCurrentThermalStatus());
         } catch (Exception ignored) {
             thermalListener = null;
         }
@@ -1400,6 +1474,8 @@ public class RecorderService extends Service {
                 ? lastVideoOutPtsUs / 1_000_000.0 : 0;
         double realFps = (durationSec > 0 && frameCount > 1)
                 ? (frameCount - 1) / durationSec : 0;
+        double uniqueFps = (durationSec > 0 && uniqueFrameCount > 1)
+                ? (uniqueFrameCount - 1) / durationSec : 0;
 
         boolean published = false;
         long sizeBytes = (tempFile != null && tempFile.exists()) ? tempFile.length() : 0;
@@ -1418,7 +1494,7 @@ public class RecorderService extends Service {
                     + "\nFrames: " + frameCount
                     + "  Duration: " + String.format(Locale.US, "%.1f", durationSec) + " s"
                     + "\nUnique FPS (from frame times): "
-                    + String.format(Locale.US, "%.1f", realFps)
+                    + String.format(Locale.US, "%.1f", uniqueFps)
                     + "  Real FPS: " + String.format(Locale.US, "%.1f", realFps)
                     + "  Stable: " + (intervalCount > 0
                             ? String.format(Locale.US, "%.0f%%",

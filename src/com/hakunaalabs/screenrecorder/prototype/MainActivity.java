@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 33; // v0.2.13 professional presets re-analyse
+    private static final int AUTO_BEST_VERSION = 34; // v0.2.14 stable-Auto re-analyse
     // Presets: Auto / Game / Tutorial / Small / Max; -1 = manual.
     private static final String[] PRESET_LABELS =
             {"Auto", "Game", "Tutorial", "Small", "Max"};
@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
             {"System + Mic", "System", "Mic", "None"};
     private static final String[] BITRATE_LABELS =
             {"Auto", "Low", "Balanced", "High"};
-    private static final double[] BITRATE_FACTORS = {1.0, 0.6, 1.15, 1.6};
+    private static final double[] BITRATE_FACTORS = {1.0, 0.55, 1.25, 1.7};
     // Codec: 0 = H.264 (global support, default), 1 = HEVC (small size).
     // v0.2.8: Direct recording only. No engine choice is shown or used.
     private static final String[] CODEC_LABELS =
@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
         hero.addView(heroSummary);
 
         TextView heroNote = label(
-                "Checked from your phone itself. One tap sets the smoothest size and frame rate it can really record.",
+                "Smoothness fix v0.2.14: stable Auto 60 FPS, real encoder FPS cap, full-quality Max. Checked from your phone itself.",
                 14, false);
         heroNote.setTextColor(colorSub);
         heroNote.setLineSpacing(0, 1.15f);
@@ -630,7 +630,7 @@ public class MainActivity extends Activity {
         note.setPadding(0, dp(16), 0, 0);
         root.addView(note);
 
-        TextView version = label("1MB Recorder v0.2.13", 12, false);
+        TextView version = label("1MB Recorder v0.2.14", 12, false);
         version.setTextColor(colorSub);
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(20), 0, 0);
@@ -822,31 +822,28 @@ public class MainActivity extends Activity {
     static int guardedBitrate(int w, int h, int fps, boolean hevc,
                               double qualityFactor, int audioMode,
                               boolean gameMode, double encoderMax) {
-        double bpp = hevc ? 0.043 : 0.06;
+        // v0.2.14: monotonic quality. Old Balanced (1.15x, no floor)
+        // could produce LESS bitrate than Auto (floor) at 720x1600@60.
+        // Now floor scales with quality and bpp is raised for full
+        // quality: H.264 0.06->0.075, HEVC 0.043->0.052.
+        double bpp = hevc ? 0.052 : 0.075;
         double effFps = Math.min(fps, 60) + 0.6 * Math.max(0, fps - 60);
         double pixels = (double) w * h;
         long br = (long) (pixels * effFps * bpp * qualityFactor);
-        long floor = 0;
-        if (qualityFactor == 1.0) { // Auto floor; Low stays small-file
-            double floorBase = hevc ? 5_000_000.0 * (0.043 / 0.06) : 5_000_000.0;
-            floor = (long) (floorBase * (pixels / (720.0 * 1600.0))
-                    * (effFps / 60.0));
-            br = Math.max(br, floor);
-        }
-        // Smooth-first ceiling: even High quality cannot overload the
-        // encoder; ceiling grows only 1.25x for High, not the full 1.6x.
-        double ceilingBpp = hevc ? 0.055 : 0.075;
+        double floorBase = hevc ? 6_000_000.0 * (0.052 / 0.075) : 6_000_000.0;
+        long floor = qualityFactor < 1.0 ? 0 : (long) (floorBase
+                * (pixels / (720.0 * 1600.0)) * (effFps / 60.0)
+                * qualityFactor);
+        br = Math.max(br, floor);
+        double ceilingBpp = hevc ? 0.07 : 0.10;
         long ceiling = (long) (pixels * effFps * ceilingBpp
-                * Math.min(qualityFactor, 1.25));
+                * Math.min(qualityFactor, 1.35));
         br = Math.min(br, Math.max(ceiling, 800_000L));
-        // Thin encoder margin / Both-audio / Game load: step the
-        // ceiling down to protect FPS, but never below 80% of the
-        // Auto quality floor (not blocky).
         double load = marginLoadFactor(fps, encoderMax)
                 * comboLoadFactor(audioMode, gameMode);
         long loaded = (long) (br * load);
-        if (floor > 0) loaded = Math.max(loaded, (long) (floor * 0.8));
-        long cap = (long) (12_000_000L * qualityFactor);
+        if (floor > 0) loaded = Math.max(loaded, (long) (floor * 0.85));
+        long cap = (long) (14_000_000L * qualityFactor);
         loaded = Math.max(800_000L, Math.min(cap, loaded));
         return (int) loaded;
     }
@@ -865,6 +862,7 @@ public class MainActivity extends Activity {
         double encoderMaxFps = -1;
         boolean sizeSupported = false;
         boolean encoderPresent = false;
+        boolean hardware = false;
         String encoderName = "unknown";
         String supportedRanges = "";
         Range<Integer> bitrateRange;
@@ -886,8 +884,14 @@ public class MainActivity extends Activity {
         }
         int w = (int) Math.round(dw * scale);
         int h = (int) Math.round(dh * scale);
-        w = Math.max(alignW, (w / alignW) * alignW);
-        h = Math.max(alignH, (h / alignH) * alignH);
+        if (scale < 1.0) {
+            w = Math.max(alignW, (w / alignW) * alignW);
+            h = Math.max(alignH, (h / alignH) * alignH);
+        } else {
+            // Max = exact native screen (1080x2400), never alignment-
+            // shrunk to 1072x2400. Encoder fallback handles rejection.
+            w = dw; h = dh;
+        }
         return new int[]{w, h};
     }
 
@@ -896,102 +900,115 @@ public class MainActivity extends Activity {
         int refresh = Math.round(displayRefreshRate());
         String key = disp[0] + "x" + disp[1] + "@" + refresh;
         if (capCache != null && key.equals(capCacheKey)) return capCache;
-        Cap[][] caps = new Cap[2][RES_LABELS.length]; // [H.264, HEVC][size]
+        Cap[][] caps = new Cap[2][RES_LABELS.length];
         MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
         for (int c = 0; c < 2; c++) {
             String mime = c == 1 ? MediaFormat.MIMETYPE_VIDEO_HEVC
                     : MediaFormat.MIMETYPE_VIDEO_AVC;
-            MediaCodecInfo chosen = null;
-            boolean chosenHardware = false;
+            // v0.2.14: probe EVERY encoder for this codec. Old code
+            // broke on the first hardware encoder; if that one could
+            // not take a portrait size, a second hardware encoder
+            // that could was never seen and Auto forced 480.
+            java.util.List<MediaCodecInfo> encoders = new ArrayList<>();
             for (MediaCodecInfo info : list.getCodecInfos()) {
                 if (!info.isEncoder()) continue;
-                boolean supports = false;
                 for (String type : info.getSupportedTypes()) {
-                    if (mime.equals(type)) { supports = true; break; }
+                    if (mime.equals(type)) { encoders.add(info); break; }
                 }
-                if (!supports) continue;
-                boolean hardware = isHardwareEncoder(info);
-                if (chosen == null || (hardware && !chosenHardware)) {
-                    chosen = info;
-                    chosenHardware = hardware;
-                    if (hardware) break;
-                }
-            }
-            MediaCodecInfo.VideoCapabilities vc = null;
-            String encName = "unknown";
-            if (chosen != null) {
-                try {
-                    vc = chosen.getCapabilitiesForType(mime)
-                            .getVideoCapabilities();
-                    encName = chosen.getName();
-                } catch (Exception ignored) { }
-            }
-            int alignW = 2, alignH = 2;
-            if (vc != null) {
-                alignW = Math.max(2, vc.getWidthAlignment());
-                alignH = Math.max(2, vc.getHeightAlignment());
             }
             for (int r = 0; r < RES_LABELS.length; r++) {
-                Cap cap = new Cap();
-                cap.resIndex = r;
-                cap.encoderPresent = vc != null;
-                cap.encoderName = encName;
-                cap.alignW = alignW;
-                cap.alignH = alignH;
-                cap.rateOk = new boolean[fpsOptions.length];
-                int[] size = sizeForRes(r, disp[0], disp[1], alignW, alignH);
-                cap.width = size[0];
-                cap.height = size[1];
-                if (vc != null) {
-                    try {
-                        cap.sizeSupported = vc.isSizeSupported(cap.width, cap.height);
-                        Range<Integer> sw = vc.getSupportedWidths();
-                        Range<Integer> sh = vc.getSupportedHeights();
-                        if (sw != null && sh != null) {
-                            cap.supportedRanges = "Encoder supports width "
-                                    + sw.getLower() + "-" + sw.getUpper()
-                                    + ", height " + sh.getLower() + "-"
-                                    + sh.getUpper();
-                        }
-                        cap.bitrateRange = vc.getBitrateRange();
-                    } catch (Exception ignored) { }
-                    try {
-                        cap.supportedRates = vc.getSupportedFrameRatesFor(
-                                cap.width, cap.height);
-                        if (cap.supportedRates != null) {
-                            cap.encoderMaxFps = cap.supportedRates.getUpper();
-                        }
-                    } catch (Exception ignored) { }
-                    try {
-                        cap.achievableRates = vc.getAchievableFrameRatesFor(
-                                cap.width, cap.height);
-                        if (cap.achievableRates != null) {
-                            double ach = cap.achievableRates.getUpper();
-                            // Achievable is the sustained estimate: guard
-                            // with the lower of supported/achievable.
-                            if (ach > 0 && (cap.encoderMaxFps <= 0
-                                    || ach < cap.encoderMaxFps)) {
-                                cap.encoderMaxFps = ach;
-                            }
-                        }
-                    } catch (Exception ignored) { }
-                    for (int fi = 0; fi < fpsOptions.length; fi++) {
-                        try {
-                            cap.rateOk[fi] = vc.areSizeAndRateSupported(
-                                    cap.width, cap.height, fpsOptions[fi]);
-                        } catch (Exception ignored) {
-                            cap.rateOk[fi] = cap.sizeSupported
-                                    && cap.encoderMaxFps >= fpsOptions[fi];
-                        }
-                    }
+                Cap best = null;
+                for (MediaCodecInfo info : encoders) {
+                    Cap cap = probeOne(info, mime, r, disp, refresh);
+                    if (best == null || capScore(cap) > capScore(best)) best = cap;
                 }
-                cap.cleanFps = snapFpsToDivisor(Math.max(refresh, 24), refresh, cap.encoderMaxFps);
-                caps[c][r] = cap;
+                if (best == null) {
+                    best = new Cap();
+                    best.resIndex = r;
+                    int[] size = sizeForRes(r, disp[0], disp[1], 2, 2);
+                    best.width = size[0]; best.height = size[1];
+                    best.rateOk = new boolean[fpsOptions.length];
+                }
+                caps[c][r] = best;
             }
         }
         capCache = caps;
         capCacheKey = key;
         return caps;
+    }
+
+    private static double capScore(Cap cap) {
+        double score = cap.encoderPresent ? 1 : 0;
+        if (cap.hardware) score += 1000;
+        if (cap.sizeSupported) score += 10000;
+        score += Math.min(240, Math.max(0, cap.encoderMaxFps));
+        for (boolean ok : cap.rateOk) if (ok) score += 10;
+        return score;
+    }
+
+    private Cap probeOne(MediaCodecInfo info, String mime, int r,
+                         int[] disp, int refresh) {
+        Cap cap = new Cap();
+        cap.resIndex = r;
+        cap.hardware = isHardwareEncoder(info);
+        cap.encoderName = info.getName();
+        cap.rateOk = new boolean[fpsOptions.length];
+        MediaCodecInfo.VideoCapabilities vc = null;
+        try {
+            vc = info.getCapabilitiesForType(mime).getVideoCapabilities();
+        } catch (Exception ignored) { }
+        cap.encoderPresent = vc != null;
+        int alignW = 2, alignH = 2;
+        if (vc != null) {
+            alignW = Math.max(2, vc.getWidthAlignment());
+            alignH = Math.max(2, vc.getHeightAlignment());
+        }
+        cap.alignW = alignW; cap.alignH = alignH;
+        int[] size = sizeForRes(r, disp[0], disp[1], alignW, alignH);
+        cap.width = size[0]; cap.height = size[1];
+        if (vc != null) {
+            try {
+                cap.sizeSupported = vc.isSizeSupported(cap.width, cap.height);
+                Range<Integer> sw = vc.getSupportedWidths();
+                Range<Integer> sh = vc.getSupportedHeights();
+                if (sw != null && sh != null) {
+                    cap.supportedRanges = "Encoder supports width "
+                            + sw.getLower() + "-" + sw.getUpper()
+                            + ", height " + sh.getLower() + "-"
+                            + sh.getUpper();
+                }
+                cap.bitrateRange = vc.getBitrateRange();
+            } catch (Exception ignored) { }
+            try {
+                cap.supportedRates = vc.getSupportedFrameRatesFor(cap.width, cap.height);
+                if (cap.supportedRates != null) {
+                    cap.encoderMaxFps = cap.supportedRates.getUpper();
+                }
+            } catch (Exception ignored) { }
+            try {
+                cap.achievableRates = vc.getAchievableFrameRatesFor(cap.width, cap.height);
+                if (cap.achievableRates != null) {
+                    double ach = cap.achievableRates.getUpper();
+                    if (ach > 0 && (cap.encoderMaxFps <= 0 || ach < cap.encoderMaxFps)) {
+                        cap.encoderMaxFps = ach;
+                    }
+                }
+            } catch (Exception ignored) { }
+            for (int fi = 0; fi < fpsOptions.length; fi++) {
+                try {
+                    cap.rateOk[fi] = vc.areSizeAndRateSupported(
+                            cap.width, cap.height, fpsOptions[fi]);
+                } catch (Exception ignored) {
+                    cap.rateOk[fi] = cap.sizeSupported
+                            && cap.encoderMaxFps >= fpsOptions[fi];
+                }
+            }
+        }
+        // Unknown max must not claim clean refresh FPS.
+        cap.cleanFps = cap.encoderMaxFps > 0
+                ? snapFpsToDivisor(Math.max(refresh, 24), refresh, cap.encoderMaxFps)
+                : 0;
+        return cap;
     }
 
     /**
@@ -1003,46 +1020,47 @@ public class MainActivity extends Activity {
      */
     private int[] autoBestChoice() {
         Cap[][] caps = analyseDevice();
-        boolean anySupported = false;
-        for (int r : resOptionIdx) {
-            for (int c = 0; c < 2; c++) {
-                if (caps[c][r].encoderPresent && caps[c][r].sizeSupported) {
-                    anySupported = true;
-                }
-            }
+        int[][] clean = new int[2][RES_LABELS.length];
+        double[][] max = new double[2][RES_LABELS.length];
+        boolean[][] sup = new boolean[2][RES_LABELS.length];
+        long[][] pix = new long[2][RES_LABELS.length];
+        for (int c = 0; c < 2; c++) for (int r = 0; r < RES_LABELS.length; r++) {
+            clean[c][r] = caps[c][r].cleanFps;
+            max[c][r] = caps[c][r].encoderMaxFps;
+            sup[c][r] = caps[c][r].encoderPresent && caps[c][r].sizeSupported;
+            pix[c][r] = (long) caps[c][r].width * caps[c][r].height;
         }
-        // v0.2.11: three margin passes. A thin-margin 720@60
-        // (encoder max exactly 60) no longer beats a comfortable
-        // 640@60: sustained smoothness over nominal size.
-        for (int pass = 0; pass < 3; pass++) {
-            for (int r : resOptionIdx) {
+        return autoBestPure(resOptionIdx, clean, max, sup, pix);
+    }
+
+    /** Pure Auto selection (simulated vs device tables).
+     *  Stable 60 with margin; Auto pixel-rate cap 125 Mpx/s so a
+     *  claimed 1080@60 (156 Mpx/s) cannot beat comfortable 960/720
+     *  in Auto. Max preset still gives full native potential. */
+    static int[] autoBestPure(int[] resOpts, int[][] clean, double[][] max,
+                              boolean[][] sup, long[][] pix) {
+        boolean anySup = false;
+        for (int r : resOpts) for (int c = 0; c < 2; c++) if (sup[c][r]) anySup = true;
+        double[] margins = {75, 69, 63, 60};
+        for (double margin : margins) {
+            for (int r : resOpts) {
                 int bestCodec = -1;
                 for (int c = 0; c < 2; c++) {
-                    Cap cap = caps[c][r];
-                    if (!cap.encoderPresent) continue;
-                    if (anySupported && !cap.sizeSupported) continue;
-                    if (cap.cleanFps < 60) continue;
-                    if (pass == 0 && cap.encoderMaxFps < 69) continue;
-                    if (pass == 1 && cap.encoderMaxFps < 66) continue;
-                    if (bestCodec < 0
-                            || cap.cleanFps > caps[bestCodec][r].cleanFps) {
-                        bestCodec = c;
-                    }
+                    if (anySup && !sup[c][r]) continue;
+                    if (clean[c][r] < 60 || max[c][r] < margin) continue;
+                    if (pix[c][r] * 60L > 125_000_000L && margin > 60) continue;
+                    if (bestCodec < 0 || max[c][r] > max[bestCodec][r]) bestCodec = c;
                 }
-                if (bestCodec >= 0) {
-                    return new int[]{r, bestCodec, caps[bestCodec][r].cleanFps};
-                }
+                if (bestCodec >= 0) return new int[]{r, bestCodec, 60};
             }
         }
         int[] best = null;
-        for (int r : resOptionIdx) {
+        for (int r : resOpts) {
             for (int c = 0; c < 2; c++) {
-                Cap cap = caps[c][r];
-                if (!cap.encoderPresent) continue;
-                if (anySupported && !cap.sizeSupported) continue;
-                if (best == null || cap.cleanFps > best[2]) {
-                    best = new int[]{r, c, cap.cleanFps};
-                }
+                if (anySup && !sup[c][r]) continue;
+                if (clean[c][r] <= 0) continue;
+                int fps = Math.min(60, clean[c][r]);
+                if (best == null || fps > best[2]) best = new int[]{r, c, fps};
             }
         }
         return best;
@@ -1075,12 +1093,13 @@ public class MainActivity extends Activity {
         boolean h264Ok = h264.encoderPresent && h264.sizeSupported
                 && h264.cleanFps >= target && rateSupported(h264, target);
         if (h264Ok) return 0;
-        boolean hevcOk = hevc.encoderPresent && hevc.sizeSupported;
+        boolean hevcOk = hevc.encoderPresent && hevc.sizeSupported
+                && hevc.cleanFps >= target && rateSupported(hevc, target);
         if (hevcOk && (!h264.sizeSupported || hevc.cleanFps > h264.cleanFps)) {
             return 1;
         }
         if (h264.encoderPresent && h264.sizeSupported) return 0;
-        if (hevcOk) return 1;
+        if (hevc.encoderPresent && hevc.sizeSupported) return 1;
         return h264.encoderPresent ? 0 : 1;
     }
 
@@ -1089,7 +1108,9 @@ public class MainActivity extends Activity {
         if (auto == null) return false;
         resIndex = auto[0];
         codecIndex = CODEC_AUTO;
-        fpsValue = fpsOptionForClean(auto[2]);
+        // v0.2.14: Auto is stable 60 max. Old code set 90/120 when
+        // cleanFps was 90/120, so Auto itself caused lag.
+        fpsValue = fpsOptionAtMost(Math.min(60, auto[2]));
         bitrateIndex = 0;  // Auto quality
         return true;
     }
@@ -1102,10 +1123,13 @@ public class MainActivity extends Activity {
     }
 
     private boolean candidateOk(Cap cap, int fps) {
+        // Strict: old check accepted 120 FPS candidate with encoder
+        // max 47 (snap 40 >= 30), so fallback never stepped down.
         return cap.encoderPresent && cap.sizeSupported
+                && rateSupported(cap, fps)
+                && (cap.encoderMaxFps <= 0 || cap.encoderMaxFps >= fps)
                 && snapFpsToDivisor(fps, Math.round(displayRefreshRate()),
-                        cap.encoderMaxFps) >= Math.min(fps, 30)
-                && (rateSupported(cap, fps) || cap.cleanFps >= fps);
+                        cap.encoderMaxFps) == fps;
     }
 
     /**
@@ -1118,9 +1142,7 @@ public class MainActivity extends Activity {
         p.wantedFps = fpsValue;
         int refresh = Math.round(displayRefreshRate());
         int firstCodec = effectiveCodec(resIndex, fpsValue);
-        int[] codecs = codecIndex == CODEC_AUTO
-                ? new int[]{firstCodec, 1 - firstCodec}
-                : new int[]{firstCodec, 1 - firstCodec};
+        int[] codecs = new int[]{firstCodec, 1 - firstCodec};
         int chosenRes = resIndex, chosenCodec = firstCodec, chosenFps = fpsValue;
         boolean found = false;
         // Build candidate list in research fallback order.
@@ -1137,10 +1159,18 @@ public class MainActivity extends Activity {
                 candidates.add(new int[]{r, fpsOptionAtMost(30), codecs[0]});
             }
         }
+        // Other codec only after same-codec size/FPS steps (manual
+        // codec choice is respected; switch is last resort + note).
         candidates.add(new int[]{resIndex, fpsValue, codecs[1]});
+        for (int i = fpsOptions.length - 1; i >= 0; i--) {
+            if (fpsOptions[i] < fpsValue) {
+                candidates.add(new int[]{resIndex, fpsOptions[i], codecs[1]});
+            }
+        }
         for (int r : resOptionIdx) {
             if (RES_SHORT_SIDE[r] < RES_SHORT_SIDE[resIndex]) {
                 candidates.add(new int[]{r, fpsValue, codecs[1]});
+                candidates.add(new int[]{r, fpsOptionAtMost(30), codecs[1]});
             }
         }
         candidates.add(new int[]{resIndexForShortSideAtMost(720),
@@ -1262,7 +1292,7 @@ public class MainActivity extends Activity {
           .append(audioIndex == RecorderService.AUDIO_BOTH ? "System + Mic"
                   : audioIndex == RecorderService.AUDIO_INTERNAL ? "System"
                   : audioIndex == RecorderService.AUDIO_MIC ? "Mic" : "None");
-        sb.append("\nProfessional algorithm v0.2.13: device-probed options, fallback chain, encoder FPS cap.");
+        sb.append("\nSmoothness fix v0.2.14: stable Auto 60, float FPS cap, all-encoder probe, monotonic quality.");
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
         refreshState();

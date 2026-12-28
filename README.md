@@ -5,7 +5,20 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.2.13 PROFESSIONAL ALGORITHM (after deep research of AZ/XRecorder/
+v0.2.14 SMOOTHNESS ROOT FIX (audit of v0.2.13 found real defects):
+Auto capped at stable 60 FPS (old Auto selected 90/120 when encoder
+claimed it), KEY_MAX_FPS_TO_ENCODER set as float (old integer could be
+ignored -> 60 selected produced 79.7), ALL hardware encoders probed
+per size/codec (old broke on first), strict fallback candidate check
+(old accepted 120 with encoder max 47), monotonic quality bitrate
+(old Balanced < Auto; bpp H.264 0.075 / HEVC 0.052, floor scales),
+bitrate clamped before format set, full-keys -> minimal+cap configure
+levels with realtime priority/no B-frames/profile, I-frame 2s, exact
+native Max size, Auto pixel-rate cap 125 Mpx/s, Live FPS every frame
+(old read ~1/4 real), honest Stable/Worst-gap (all intervals), unique
+FPS from distinct PTS, late-frame (>1s behind) drop to keyframe
+counted, dynamic-refresh fallback FPS steps, thermal initial status.
+Earlier v0.2.13 PROFESSIONAL ALGORITHM (after deep research of AZ/XRecorder/
 Mobizen/ADV/Misty/Samsung/Xiaomi + scrcpy/HBRecorder/yrom + Android
 docs): visible presets Auto/Game/Tutorial/Small/Max (Max = full
 native screen, up to refresh, experimental plain note), device probing
