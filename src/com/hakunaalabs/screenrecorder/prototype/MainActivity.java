@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 38; // v0.2.18 new MediaRecorder engine, Auto full screen
+    private static final int AUTO_BEST_VERSION = 39; // v0.2.19 Smooth 720@90 default emphasis
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -166,13 +166,13 @@ public class MainActivity extends Activity {
         }
         if (!contains(fpsOptions, fpsValue)) fpsValue = nearestFpsOption(fpsValue);
         if (autoBestVersion < AUTO_BEST_VERSION) {
-            // Upgrade: simple Auto is the safe default.
-            gameMode = false; autoMode = true; modeIndex = MODE_AUTO;
-            if (applyAutoBest()) {
-                audioIndex = RecorderService.AUDIO_MIC; bitrateIndex = 2;
-                autoBestVersion = AUTO_BEST_VERSION;
-                savePrefs();
-            }
+            // v0.2.19 upgrade: Alien asked more smoothness/FPS, so
+            // Smooth 720@90 is the one-time default emphasis.
+            gameMode = false;
+            applyMode(MODE_SMOOTH);
+            audioIndex = RecorderService.AUDIO_MIC;
+            autoBestVersion = AUTO_BEST_VERSION;
+            savePrefs();
         }
     }
 
@@ -317,7 +317,7 @@ public class MainActivity extends Activity {
         } else {
             autoMode = true;
             applyAutoBest();
-            bitrateIndex = 2; // Balanced full screen
+            bitrateIndex = 0; // Auto load-tuned full screen
         }
         savePrefs(); updateSelectionUi();
     }
@@ -473,7 +473,7 @@ public class MainActivity extends Activity {
         recordingsContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(recordingsContainer);
 
-        TextView version = label("v0.2.18  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.19  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -608,10 +608,13 @@ public class MainActivity extends Activity {
     }
 
     static double comboLoadFactor(int audioMode, boolean gameMode) {
-        boolean both = audioMode == RecorderService.AUDIO_BOTH;
-        if (both && gameMode) return 0.85;
-        if (both || gameMode) return 0.92;
-        return 1.0;
+        // v0.2.19: every audio path costs encoder/CPU load, not
+        // only Both/Game. Protect FPS first, quality floor below.
+        double f = audioMode == RecorderService.AUDIO_BOTH ? 0.88
+                : audioMode == RecorderService.AUDIO_INTERNAL ? 0.94
+                : audioMode == RecorderService.AUDIO_MIC ? 0.96 : 1.0;
+        if (gameMode) f *= 0.94;
+        return f;
     }
 
     /**
@@ -630,8 +633,11 @@ public class MainActivity extends Activity {
         // quality: H.264 0.06->0.075, HEVC 0.043->0.052.
         // v0.2.17 research bpp: 720x1600@90 H.264 ~12-16 Mbps,
         // native@60 ~16-20, 720@60 ~8-10. No FPS discount >60.
-        double bpp = fps >= 90 ? (hevc ? 0.09 : 0.12)
-                : (hevc ? 0.07 : 0.10);
+        // v0.2.19 load tune: 720@90 H.264 12.4 -> ~10.4 Mbps,
+        // full1080@60 Balanced 19.4 -> ~15.6 Mbps. Floor keeps
+        // quality (720@90 floor 9 Mbps, native60 floor 13.5).
+        double bpp = fps >= 90 ? (hevc ? 0.075 : 0.10)
+                : (hevc ? 0.06 : 0.085);
         double effFps = fps;
         double pixels = (double) w * h;
         long br = (long) (pixels * effFps * bpp * qualityFactor);
@@ -640,7 +646,7 @@ public class MainActivity extends Activity {
                 * (pixels / (720.0 * 1600.0)) * (effFps / 60.0)
                 * qualityFactor);
         br = Math.max(br, floor);
-        double ceilingBpp = fps >= 90 ? (hevc ? 0.105 : 0.14) : (hevc ? 0.09 : 0.13);
+        double ceilingBpp = fps >= 90 ? (hevc ? 0.09 : 0.115) : (hevc ? 0.075 : 0.11);
         long ceiling = (long) (pixels * effFps * ceilingBpp
                 * Math.min(qualityFactor, 1.35));
         br = Math.min(br, Math.max(ceiling, 800_000L));
@@ -927,7 +933,7 @@ public class MainActivity extends Activity {
         resIndex = resOptionIdx.length > 0 ? resOptionIdx[0] : 1;
         codecIndex = CODEC_H264_MODE;
         fpsValue = fpsOptionAtMost(60);
-        bitrateIndex = 2;  // Balanced quality
+        bitrateIndex = 0;  // Auto load-tuned quality
         return true;
     }
 

@@ -1,3 +1,4 @@
+v0.2.19 MORE SMOOTHNESS/FPS: Smooth 720@90 one-time default, FPS-first fallback (smaller size same FPS before FPS drop), bitrate load tune (720@90 ~10.4Mbps, full1080@60 Auto ~15.6Mbps, quality floor kept), audio load factors, mono mic, MediaRecorder thermal pre-step, setVideoFrameRate correct (setCaptureRate is time-lapse, deliberately not used), Unique FPS result. Earlier:
 v0.2.18 PROFESSIONAL ONLY: Settings UI removed entirely; dark home circle record, Auto/Smooth/Quality chips, one Sound line (System+Mic/System/Mic/None), Recent; app auto-selects size/FPS/codec/quality (Auto stable, Smooth 720@90 guarded, Quality 1080@60 guarded). Earlier:
 # 1MB Recorder
 

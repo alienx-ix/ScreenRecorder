@@ -54,7 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1MB Recorder v0.2.18: hybrid vera algorithm. Mic/None = MediaRecorder
+ * 1MB Recorder v0.2.19: hybrid vera algorithm, Smooth FPS tuned. Mic/None = MediaRecorder
  * Surface engine (full screen smooth); System/Both = Direct MediaCodec.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
@@ -545,7 +545,7 @@ public class RecorderService extends Service {
     }
 
 
-    // ---- v0.2.18 NEW ENGINE: MediaRecorder Surface (HBRecorder style).
+    // ---- v0.2.19 NEW ENGINE: MediaRecorder Surface (HBRecorder style).
     // Android owns frame timing/encode/mux; app load is minimal.
     // Mic/None only: playback capture cannot feed MediaRecorder, so
     // System/Both keep the Direct MediaCodec engine below.
@@ -561,19 +561,24 @@ public class RecorderService extends Service {
         tempFile = new File(dir, displayName);
         int reqW = width, reqH = height, reqFps = fps;
         java.util.List<int[]> attempts = new java.util.ArrayList<>();
-        attempts.add(new int[]{reqW, reqH, reqFps});
-        if (reqFps > 60) attempts.add(new int[]{reqW, reqH, 60});
-        if (reqFps > 30) attempts.add(new int[]{reqW, reqH, 30});
-        int[][] ladder = {{720,1600},{640,1422},{480,1066}};
-        // Aspect-true ladder from requested size.
-        for (int shortSide : new int[]{720, 640, 480}) {
+        // v0.2.19 FPS-first ladder. Old ladder dropped FPS first
+        // (720@90 -> 720@60 -> 720@30) before trying a smaller
+        // size at the same FPS, defeating Smooth. Now:
+        // exact -> smaller size same FPS -> exact lower FPS ->
+        // smaller lower FPS -> 720/30 safe.
+        java.util.List<int[]> sizes = new java.util.ArrayList<>();
+        sizes.add(new int[]{reqW, reqH});
+        for (int shortSide : new int[]{960, 720, 640, 480}) {
             int curShort = Math.min(reqW, reqH);
             if (shortSide >= curShort) continue;
             double scale = (double) shortSide / curShort;
-            int w = (int) Math.round(reqW * scale) & ~1;
-            int h = (int) Math.round(reqH * scale) & ~1;
-            attempts.add(new int[]{w, h, Math.min(reqFps, 60)});
-            attempts.add(new int[]{w, h, 30});
+            sizes.add(new int[]{(int) Math.round(reqW * scale) & ~1,
+                    (int) Math.round(reqH * scale) & ~1});
+        }
+        int[] fpsSteps = reqFps > 60 ? new int[]{reqFps, 60, 30}
+                : reqFps > 30 ? new int[]{reqFps, 30} : new int[]{reqFps};
+        for (int f : fpsSteps) {
+            for (int[] sz : sizes) attempts.add(new int[]{sz[0], sz[1], f});
         }
         Exception last = null;
         for (int[] a : attempts) {
@@ -584,7 +589,12 @@ public class RecorderService extends Service {
                         : MainActivity.guardedBitrate(width, height, fps,
                                 false, bitrateFactor, audioModeEffective,
                                 false, -1));
-                mediaRecorder = new MediaRecorder();
+                // MediaRecorder bitrate cannot change mid-record, so
+                // heat guard must step BEFORE prepare (old code never
+                // registered thermal guard on this engine at all).
+                actualBitrate = (int) (actualBitrate * thermalStartFactor());
+                mediaRecorder = Build.VERSION.SDK_INT >= 31
+                        ? new MediaRecorder(this) : new MediaRecorder();
                 if (audioModeEffective == AUDIO_MIC) {
                     mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
                 }
@@ -592,12 +602,18 @@ public class RecorderService extends Service {
                 mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
                 if (audioModeEffective == AUDIO_MIC) {
                     mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-                    mediaRecorder.setAudioChannels(2);
+                    // Mono voice: less load than stereo mic, same clarity.
+                    mediaRecorder.setAudioChannels(1);
                     mediaRecorder.setAudioSamplingRate(48000);
-                    mediaRecorder.setAudioEncodingBitRate(128000);
+                    mediaRecorder.setAudioEncodingBitRate(96000);
                 }
                 mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
                 mediaRecorder.setVideoSize(width, height);
+                // Correct normal-recording rate: setVideoFrameRate.
+                // setCaptureRate() is NOT called: Android defines it
+                // as time-lapse/slow-motion (audio ignored, playback
+                // timescale changed), so calling it would break
+                // sound and real-time FPS. Audit fix, not omission.
                 mediaRecorder.setVideoFrameRate(fps);
                 mediaRecorder.setVideoEncodingBitRate(actualBitrate);
                 int hint = startRotation == 1 ? 90 : startRotation == 2 ? 180
@@ -625,6 +641,7 @@ public class RecorderService extends Service {
                 accumulatedActiveMs = 0;
                 activeSinceElapsed = SystemClock.elapsedRealtime();
                 recording = true;
+                registerThermalGuard();
                 updateNotification();
                 return;
             } catch (Exception e) {
@@ -674,10 +691,11 @@ public class RecorderService extends Service {
         boolean published = sizeBytes > 0 && publishToMovies();
         if (published) {
             String result = "Saved \u2022 " + outW + "x" + outH
-                    + (fpsOut > 0 ? " \u2022 " + String.format(Locale.US, "%.1f", fpsOut) + " FPS" : "")
+                    + (fpsOut > 0 ? " \u2022 Unique FPS " + String.format(Locale.US, "%.1f", fpsOut) : "")
                     + " \u2022 " + String.format(Locale.US, "%.1f", durationSec) + " s"
                     + " \u2022 " + String.format(Locale.US, "%.1f", sizeBytes / 1_000_000.0) + " MB";
-            String note = !guardNote.isEmpty() ? guardNote : audioWarning;
+            String note = !guardNote.isEmpty() ? guardNote
+                    : !thermalNote.isEmpty() ? thermalNote : audioWarning;
             if (!note.isEmpty()) result += "\n" + note;
             lastResult = result; lastError = "";
         } else {
@@ -694,6 +712,7 @@ public class RecorderService extends Service {
         projection = null;
         if (encoderThread != null) { encoderThread.quitSafely(); encoderThread = null; }
         recording = false; paused = false; config = "";
+        unregisterThermalGuard();
         stopForeground(true); stopSelf();
     }
 
@@ -1524,8 +1543,29 @@ public class RecorderService extends Service {
         thermalListener = null;
     }
 
+    private double thermalStartFactor() {
+        if (Build.VERSION.SDK_INT < 29) return 1.0;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return 1.0;
+            int status = pm.getCurrentThermalStatus();
+            if (status >= 4) { thermalStep = 3; thermalNote = "Phone was hot; quality lowered to protect smoothness."; return 0.60; }
+            if (status >= 3) { thermalStep = 2; thermalNote = "Phone was hot; quality lowered to protect smoothness."; return 0.75; }
+            if (status >= 2) { thermalStep = 1; thermalNote = "Phone was warm; quality balanced to protect smoothness."; return 0.85; }
+        } catch (Exception ignored) { }
+        return 1.0;
+    }
+
     private void onThermalStatus(int status) {
-        if (!recording || stopping.get() || encoder == null) return;
+        if (!recording || stopping.get()) return;
+        if (useMediaRecorder) {
+            // Bitrate is fixed after prepare; record honest note.
+            if (status >= 2 && thermalNote.isEmpty()) {
+                thermalNote = "Phone got hot during recording; next recording will balance quality to protect smoothness.";
+            }
+            return;
+        }
+        if (encoder == null) return;
         // THERMAL_STATUS_MODERATE = 2, SEVERE = 3, CRITICAL = 4.
         // Step bitrate down early to protect FPS; never restore
         // mid-record (wantedStep only ever increases).
