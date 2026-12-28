@@ -18,10 +18,10 @@ ANDROID_JAR = os.path.join(SDK, "platforms", "android-36", "android.jar")
 JAVA_HOME = "/home/hatch/jdk-17"
 JAVAC = os.path.join(JAVA_HOME, "bin", "javac")
 KEYTOOL = os.path.join(JAVA_HOME, "bin", "keytool")
-VERSION_CODE = "19"
-VERSION_NAME = "0.3.0"
+VERSION_CODE = "20"
+VERSION_NAME = "0.2.16"
 FINAL_APK = os.path.expanduser(
-    "~/workspace/your_files/ScreenRecorder-v0.3.0.apk")
+    "~/workspace/your_files/ScreenRecorder-v0.2.16.apk")
 
 
 def run(cmd, **kw):

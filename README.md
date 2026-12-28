@@ -5,7 +5,7 @@ Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
 
 ## Status
 
-v0.3.0 MOCKUP V2 REDESIGN: dark black home, center red circle record, Auto/Smooth/Quality chips only, Recent, Settings bottom; Smooth=720 target 90 FPS guarded plain note, Quality=native 60, Auto probed stable; research bitrate 720@90 ~12Mbps. Earlier:
+v0.2.16 MOCKUP V2 REDESIGN: dark black home, center red circle record, Auto/Smooth/Quality chips only, Recent, Settings bottom; Smooth=720 target 90 FPS guarded plain note, Quality=native 60, Auto probed stable; research bitrate 720@90 ~12Mbps. Earlier:
 v0.2.15 SIMPLE APP: home is title + Auto status + normal Record + Settings toggle + recordings; preset row and big Record button removed; settings hidden; Auto never forced to 480 when 720 exists (720@60 target, both codecs probed, stable 60); hero shows actual plan; result simple size/FPS/duration/MB. Earlier:
 
 v0.2.14 SMOOTHNESS ROOT FIX (audit of v0.2.13 found real defects):

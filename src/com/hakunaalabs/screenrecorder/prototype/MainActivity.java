@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 36; // v0.3.0 mockup v2 redesign, Auto re-apply
+    private static final int AUTO_BEST_VERSION = 36; // v0.2.16 mockup v2 redesign, Auto re-apply
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -563,7 +563,7 @@ public class MainActivity extends Activity {
         fpsButtons = new Button[fpsOptions.length];
         String[] fpsLabels = new String[fpsOptions.length];
         for (int i = 0; i < fpsOptions.length; i++) fpsLabels[i] = fpsOptions[i] + " FPS";
-        // fps buttons in rows of 3 (90 FPS option added v0.3.0)
+        // fps buttons in rows of 3 (90 FPS option added v0.2.16)
         for (int start = 0; start < fpsLabels.length; start += 3) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -640,7 +640,7 @@ public class MainActivity extends Activity {
         infoText.setVisibility(View.GONE);
         card.addView(infoText);
 
-        TextView version = label("v0.3.0  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.16  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -795,7 +795,7 @@ public class MainActivity extends Activity {
         // could produce LESS bitrate than Auto (floor) at 720x1600@60.
         // Now floor scales with quality and bpp is raised for full
         // quality: H.264 0.06->0.075, HEVC 0.043->0.052.
-        // v0.3.0 research bpp: 720x1600@90 H.264 ~12-16 Mbps,
+        // v0.2.16 research bpp: 720x1600@90 H.264 ~12-16 Mbps,
         // native@60 ~16-20, 720@60 ~8-10. No FPS discount >60.
         double bpp = fps >= 90 ? (hevc ? 0.09 : 0.12)
                 : (hevc ? 0.07 : 0.10);
@@ -1267,7 +1267,7 @@ public class MainActivity extends Activity {
           .append(audioIndex == RecorderService.AUDIO_BOTH ? "System + Mic"
                   : audioIndex == RecorderService.AUDIO_INTERNAL ? "System"
                   : audioIndex == RecorderService.AUDIO_MIC ? "Mic" : "None");
-        sb.append("\nv0.3.0 mockup v2: Auto / Smooth 90 / Quality 60.");
+        sb.append("\nv0.2.16 mockup v2: Auto / Smooth 90 / Quality 60.");
         if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
         infoText.setText(sb.toString());
         refreshState();
