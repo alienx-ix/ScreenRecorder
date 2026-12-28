@@ -72,7 +72,7 @@ final class Profiles {
     static final class Choice {
         String name,mime;
         int w,h,rate,bits,level;
-        boolean hardware,vbr;
+        boolean hardware,vbr,quality;
         boolean hevc(){return MIMETYPE_VIDEO_HEVC.equals(mime);}
         String description() {
             return w+" × "+h+"  ·  "+rate+" fps  ·  "+(hevc()?"HEVC":"H.264")+
@@ -83,7 +83,8 @@ final class Profiles {
             f.setInteger(KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
             f.setInteger(KEY_BIT_RATE,bits);
             f.setInteger(KEY_FRAME_RATE,rate);
-            f.setInteger(KEY_I_FRAME_INTERVAL,2);
+            // Keyframe balance: Quality 1s (scene detail), others 2s (FPS/file).
+            f.setInteger(KEY_I_FRAME_INTERVAL,quality?1:2);
             if (Build.VERSION.SDK_INT>=29 && displayHz>rate)
                 f.setFloat(KEY_MAX_FPS_TO_ENCODER,rate);
             if(extra) {
@@ -92,6 +93,10 @@ final class Profiles {
                 f.setFloat(KEY_OPERATING_RATE,rate);
                 if(Build.VERSION.SDK_INT>=29) f.setInteger(KEY_MAX_B_FRAMES,0);
                 f.setLong(KEY_REPEAT_PREVIOUS_FRAME_AFTER,500000L);
+                // BT.709 limited colour; extra-only so minimal fallback stays clean.
+                f.setInteger(KEY_COLOR_STANDARD,COLOR_STANDARD_BT709);
+                f.setInteger(KEY_COLOR_RANGE,COLOR_RANGE_LIMITED);
+                f.setInteger(KEY_COLOR_TRANSFER,COLOR_TRANSFER_SDR_VIDEO);
             }
             return f;
         }
@@ -143,14 +148,21 @@ final class Profiles {
                     for(int side:SIZES) {
                         if (side>maxSide || (side>nativeSide && side>480) || (!hw&&side>480)) continue;
                         double scale=Math.min(1.0,side/(double)nativeSide);
-                        int w=Policy.aligned((int)Math.round(screen.width*scale),v.getWidthAlignment());
-                        int h=Policy.aligned((int)Math.round(screen.height*scale),v.getHeightAlignment());
+                        int rawW=(int)Math.round(screen.width*scale);
+                        int rawH=(int)Math.round(screen.height*scale);
+                        // Exact full size first (1080x2400, not 1072): alignment
+                        // shrink only when encoder rejects the exact size.
+                        int w=rawW, h=rawH;
+                        if(!v.isSizeSupported(w,h)) {
+                            w=Policy.aligned(rawW,v.getWidthAlignment());
+                            h=Policy.aligned(rawH,v.getHeightAlignment());
+                        }
                         if(!v.isSizeSupported(w,h)) continue;
                         for(int rate:Policy.rates(screen.hz,hw?target:30)) {
                             if(!v.areSizeAndRateSupported(w,h,rate))continue;
                             Choice p=new Choice();
                             p.name=info.getName(); p.mime=mime; p.w=w; p.h=h; p.rate=rate;
-                            p.hardware=hw; p.level=confidence(v,w,h,rate);
+                            p.hardware=hw; p.quality=s.mode==QUALITY; p.level=confidence(v,w,h,rate);
                             p.vbr=caps.getEncoderCapabilities().isBitrateModeSupported(
                                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
                             p.bits=v.getBitrateRange().clamp(Policy.bitrate(w,h,rate,hevc,s.mode==QUALITY));
@@ -166,9 +178,17 @@ final class Profiles {
             int cmp=Boolean.compare(a.level<0,b.level<0);
             if(cmp==0)cmp=Integer.compare(b.rate,a.rate);
             if(cmp==0 && s.codec!=0) cmp=Boolean.compare(a.hevc()!=(s.codec==2),b.hevc()!=(s.codec==2));
-            if(cmp==0)cmp=Integer.compare(b.level,a.level);
-            if(cmp==0)cmp=Long.compare((long)b.w*b.h,(long)a.w*a.h);
-            if(cmp==0)cmp=Boolean.compare(a.hevc(),b.hevc());
+            if(cmp==0 && s.mode==QUALITY) {
+                // Quality: largest exact size first, then confidence, then HEVC
+                // (same quality, smaller file) when codec is Auto.
+                cmp=Long.compare((long)b.w*b.h,(long)a.w*a.h);
+                if(cmp==0)cmp=Integer.compare(b.level,a.level);
+                if(cmp==0 && s.codec==0)cmp=Boolean.compare(b.hevc(),a.hevc());
+            } else {
+                if(cmp==0)cmp=Integer.compare(b.level,a.level);
+                if(cmp==0)cmp=Long.compare((long)b.w*b.h,(long)a.w*a.h);
+                if(cmp==0)cmp=Boolean.compare(a.hevc(),b.hevc());
+            }
             return cmp;
         });
         return result;

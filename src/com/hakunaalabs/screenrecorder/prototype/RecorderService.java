@@ -277,7 +277,7 @@ public final class RecorderService extends Service {
         if(level<=lastThermalStep)return;
         lastThermalStep=level;
         Bundle params=new Bundle();
-        params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,(int)(choice.bits*(level==3?.60:level==2?.75:.85)));
+        params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,(int)(choice.bits*(level==3?.65:level==2?.80:.90))); // heat: bitrate steps down, FPS protected
         try{codec.setParameters(params);}catch(RuntimeException ignored){}
         warning=thermal>=2?"Device warm. Lower bitrate requested.":"High load. Lower bitrate requested.";
         main.post(this::update);

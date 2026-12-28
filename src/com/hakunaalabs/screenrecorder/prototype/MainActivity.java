@@ -345,8 +345,8 @@ public final class MainActivity extends Activity {
         });
         option(content,"Sound",SOUNDS[settings.audio],this::soundSheet);
         if(!prefs(this).getString("report","").isEmpty())option(content,"Last session","Details",this::report);
-        option(content,"About","v0.2.22",()->sheet("1MB Recorder",
-                "Version 0.2.22   ·   Hakunaa Labs\n\nRecordings are stored on your device in Movies / 1MB Recorder. The app has no network permission.\n\nUse the notification or reopen the recorder to pause or stop. Keep the same orientation for best framing. Protected content may appear blank.\n\nAuto starts at 720p and 60 fps and can reuse a higher rate after two smooth sessions. Smooth targets the display rate. Quality prioritizes detail at up to 1080p. Custom lets you choose your own targets."));
+        option(content,"About","v0.2.23",()->sheet("1MB Recorder",
+                "Version 0.2.23   ·   Hakunaa Labs\n\nRecordings are stored on your device in Movies / 1MB Recorder. The app has no network permission.\n\nUse the notification or reopen the recorder to pause or stop. Keep the same orientation for best framing. Protected content may appear blank.\n\nAuto starts at 720p and 60 fps and can reuse a higher rate after two smooth sessions. Smooth targets the display rate. Quality prioritizes detail at up to 1080p. Custom lets you choose your own targets."));
     }
     void soundSheet(){
         String[] options=Build.VERSION.SDK_INT>=29?SOUNDS:new String[]{"Off","Microphone"};

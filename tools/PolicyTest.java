@@ -22,6 +22,11 @@ public final class PolicyTest {
         check("HEVC",Policy.bitrate(1600,720,60,true,false)<6566400);
         check("cap",Policy.bitrate(3840,2160,144,false,true)==50000000);
         check("floor",Policy.bitrate(640,320,24,true,false)==1000000);
+        check("quality AVC up",Policy.bitrate(1080,2400,60,false,true)>Policy.bitrate(1080,2400,60,false,false));
+        check("quality AVC value",Policy.bitrate(1080,2400,60,false,true)==22900320);
+        check("quality HEVC value",Policy.bitrate(1080,2400,60,true,true)==16391808);
+        check("smooth bitrate unchanged",Policy.bitrate(720,1600,120,false,false)==13132800);
+        check("quality floor",Policy.bitrate(480,1066,30,false,true)>=1535040);
         check("AAC still waiting",!Policy.startWithoutAudio(999,143,4194303));
         check("AAC timed out",Policy.startWithoutAudio(1000,120,100));
         check("AAC count limit",Policy.startWithoutAudio(700,144,300000));

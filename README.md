@@ -1,6 +1,8 @@
-v0.2.22: ChatGPT all ideas used (Smooth max refresh 720, Auto learning, Quality 1080@60, Custom/settings sheet, writer pool, pacing, report, tests, audio choices); only version 0.2.22 and our package changed.
+v0.2.23 quality fix: Quality bitrate up (AVC 0.147/HEVC 0.105 bpp, floor), exact full size before alignment shrink, HEVC preferred in Quality Auto, BT.709 limited colour, 1s keyframe, gentler heat bitrate steps protecting FPS. FPS/UI/modes/settings unchanged.
 
-# 1MB Recorder • 0.2.22
+v0.2.23: ChatGPT all ideas used (Smooth max refresh 720, Auto learning, Quality 1080@60, Custom/settings sheet, writer pool, pacing, report, tests, audio choices); only version 0.2.23 and our package changed.
+
+# 1MB Recorder • 0.2.23
 
 A self-contained Android screen recorder rebuilt from the behavior of the supplied v0.2.21 APK. This is an independent project. It has its own application ID, `com.hakunaalabs.screenrecorder.prototype`, installing over v0.2.21.
 

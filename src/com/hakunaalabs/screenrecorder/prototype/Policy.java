@@ -21,8 +21,11 @@ final class Policy {
     }
 
     static int bitrate(int w, int h, int hz, boolean hevc, boolean quality) {
-        double bits = (double)w * h * hz * (hevc ? .068 : .095) * (quality ? 1.25 : 1);
-        return (int)Math.max(1000000, Math.min(bits, 50000000));
+        // Quality-only increase: non-quality (Smooth/Auto FPS) bitrate unchanged.
+        // Quality AVC 0.147 bpp, HEVC 0.105 bpp; floor keeps small sizes sharp.
+        double bits = (double)w * h * hz * (hevc ? .068 : .095) * (quality ? 1.55 : 1);
+        double floor = quality ? Math.min(8000000, (double)w * h * 3.0) : 1000000;
+        return (int)Math.max(floor, Math.min(bits, 50000000));
     }
 
     static boolean startWithoutAudio(long waitedMs, int samples, long bytes) {
