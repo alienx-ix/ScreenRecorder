@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 41; // v0.2.21 excellent algorithm, Auto full clean FPS
+    private static final int AUTO_BEST_VERSION = 42; // v0.2.22 ChatGPT merge, Auto full clean FPS
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -178,7 +178,7 @@ public class MainActivity extends Activity {
         }
         if (!contains(fpsOptions, fpsValue)) fpsValue = nearestFpsOption(fpsValue);
         if (autoBestVersion < AUTO_BEST_VERSION) {
-            // v0.2.21 excellent: Auto full native clean FPS.
+            // v0.2.22 merge: Auto full native clean FPS.
             gameMode = false;
             applyModeFields(MODE_AUTO);
             audioIndex = RecorderService.AUDIO_BOTH;
@@ -319,9 +319,14 @@ public class MainActivity extends Activity {
     private void applyModeFields(int mode) {
         modeIndex = mode; gameMode = false;
         codecIndex = CODEC_AUTO; // sound choice kept
+        int learn = 0;
+        try { learn = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getInt("learnLevel", 0); } catch (Exception ignored) { }
         if (mode == MODE_SMOOTH) {
             autoMode = false;
-            resIndex = resIndexForShortSideAtMost(720);
+            // Learned heavy -> 640, learned good -> 960; default 720@60.
+            resIndex = resIndexForShortSideAtMost(
+                    learn < 0 ? 640 : learn > 0 ? 960 : 720);
             fpsValue = fpsOptionAtMost(60); // Smooth clean 60
             bitrateIndex = 0;
         } else if (mode == MODE_QUALITY) {
@@ -332,6 +337,12 @@ public class MainActivity extends Activity {
         } else {
             autoMode = true;
             applyAutoBest();
+            if (learn < 0) { // heavy before: one size lighter, still clean 60
+                int lighter = resIndexForShortSideAtMost(960);
+                if (RES_SHORT_SIDE[lighter] < RES_SHORT_SIDE[resIndex])
+                    resIndex = lighter;
+                fpsValue = fpsOptionAtMost(60);
+            }
             bitrateIndex = 0; // Auto load-tuned full screen
         }
     }
@@ -487,7 +498,7 @@ public class MainActivity extends Activity {
         recordingsContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(recordingsContainer);
 
-        TextView version = label("v0.2.21  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.22  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -694,6 +705,7 @@ public class MainActivity extends Activity {
         Range<Double> achievableRates;
         int alignW = 2, alignH = 2;
         boolean[] rateOk = new boolean[0]; // aligned with fpsOptions
+        int confidence = 0; // PerformancePoint: 2 proven, 1 achievable, 0 unknown, -1 no
     }
 
     private Cap[][] capCache; // [codec][res]
@@ -766,6 +778,7 @@ public class MainActivity extends Activity {
         if (cap.hardware) score += 1000;
         if (cap.sizeSupported) score += 10000;
         score += Math.min(240, Math.max(0, cap.encoderMaxFps));
+        score += cap.confidence * 500; // proven encoder first
         for (boolean ok : cap.rateOk) if (ok) score += 10;
         return score;
     }
@@ -818,6 +831,25 @@ public class MainActivity extends Activity {
                     }
                 }
             } catch (Exception ignored) { }
+            // v0.2.22 PerformancePoint confidence (ChatGPT merge):
+            // proven covers > achievable > unknown. Guarded API 29+.
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    java.util.List<MediaCodecInfo.VideoCapabilities.PerformancePoint> pts =
+                            vc.getSupportedPerformancePoints();
+                    if (pts != null && !pts.isEmpty()) {
+                        MediaCodecInfo.VideoCapabilities.PerformancePoint want =
+                            new MediaCodecInfo.VideoCapabilities.PerformancePoint(
+                                    cap.width, cap.height, 60);
+                        cap.confidence = -1;
+                        for (MediaCodecInfo.VideoCapabilities.PerformancePoint pp : pts) {
+                            if (pp.covers(want)) { cap.confidence = 2; break; }
+                        }
+                    }
+                }
+            } catch (Exception ignored) { }
+            if (cap.confidence == 0 && cap.achievableRates != null
+                    && cap.achievableRates.getUpper() >= 60) cap.confidence = 1;
             for (int fi = 0; fi < fpsOptions.length; fi++) {
                 try {
                     cap.rateOk[fi] = vc.areSizeAndRateSupported(

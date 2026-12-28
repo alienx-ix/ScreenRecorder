@@ -52,9 +52,11 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 1MB Recorder v0.2.19: hybrid vera algorithm, Smooth FPS tuned. Mic/None = MediaRecorder
+ * 1MB Recorder v0.2.22: ChatGPT merge writer/pacing/learning. Direct MediaCodec
  * Surface engine (full screen smooth); System/Both = Direct MediaCodec.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
@@ -111,7 +113,6 @@ public class RecorderService extends Service {
     private static final int AUDIO_CHANNELS = 2;
     private static final int AUDIO_BITRATE = 160_000;
     private static final int AUDIO_CHUNK_FRAMES = 2048; // v0.2.11: half the audio wakeups/mix passes
-    private static final int MAX_QUEUED_SAMPLES = 240;
 
     // State read by MainActivity (same process).
     private static volatile boolean recording = false;
@@ -208,8 +209,23 @@ public class RecorderService extends Service {
     // arriving before both track formats are known are copied into
     // a small pending list, then flushed once at muxer start.
     private final Object muxerLock = new Object();
-    private final ArrayDeque<WriteItem> pendingSamples = new ArrayDeque<>();
+    // v0.2.22 writer thread + packet pool (ChatGPT merge): drain
+    // threads only copy compressed samples into a bounded queue;
+    // one writer thread owns every muxer call, so slow storage
+    // never stalls the encoder. Queue full drops non-key frames,
+    // recording never stops (ChatGPT original stopped: rejected).
+    private static final int WRITER_QUEUE = 192;
+    private static final long WRITER_MAX_BYTES = 8L * 1024 * 1024;
+    private final ArrayBlockingQueue<WriteItem> writerQueue =
+            new ArrayBlockingQueue<>(WRITER_QUEUE);
     private final ArrayDeque<byte[]> sampleBufferPool = new ArrayDeque<>();
+    private Thread writerThread;
+    private volatile boolean writerEnding = false;
+    private volatile boolean writerForceVideoOnly = false;
+    private volatile long writerQueuedBytes = 0;
+    private volatile long writerPeakDelayMs = 0;
+    private Policy.Pacing pacing;
+    private volatile boolean loadStepped = false;
     private MediaFormat videoTrackFormat;
     private MediaFormat audioTrackFormat;
     private int videoTrackIndex = -1;
@@ -222,7 +238,7 @@ public class RecorderService extends Service {
     private volatile long samplesDropped = 0;
 
     private static class WriteItem {
-        boolean audio; byte[] data; int size;
+        boolean audio; byte[] data; int size; long queuedAtMs;
         final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     }
 
@@ -349,7 +365,9 @@ public class RecorderService extends Service {
         rotatedMidRecord = false;
         lastNotificationMs = 0;
         lastNotificationFps = -1;
-        pendingSamples.clear();
+        writerQueue.clear(); writerEnding = false;
+        writerForceVideoOnly = false; writerQueuedBytes = 0;
+        writerPeakDelayMs = 0; pacing = null; loadStepped = false;
 
         width = intent.getIntExtra(EXTRA_WIDTH, 720);
         height = intent.getIntExtra(EXTRA_HEIGHT, 1280);
@@ -496,6 +514,9 @@ public class RecorderService extends Service {
         muxer = new MediaMuxer(tempFile.getAbsolutePath(),
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
+        pacing = new Policy.Pacing(Math.max(1, fps));
+        writerThread = new Thread(this::writerLoop, "recorder-writer");
+        writerThread.start();
         config = ""
                 + codecEffectiveLabel + " " + width + "x" + height
                 + (width > height ? " (landscape)" : " (portrait)")
@@ -1248,7 +1269,7 @@ public class RecorderService extends Service {
 
     // ------------------------------------------------------------- muxer core
 
-    /** Track format arrived: start muxer as soon as tracks known. */
+    /** Track format arrived: writer thread starts muxer when ready. */
     private void onTrackFormat(boolean audio, MediaFormat format) {
         synchronized (muxerLock) {
             if (audio) { audioFormatKnown = true;
@@ -1256,7 +1277,6 @@ public class RecorderService extends Service {
             } else { videoFormatKnown = true;
                 if (videoTrackFormat == null) videoTrackFormat = format;
             }
-            maybeStartMuxerLocked(false);
         }
     }
 
@@ -1265,84 +1285,128 @@ public class RecorderService extends Service {
         if (audioModeEffective == AUDIO_NONE) return;
         if (elapsedActiveMs() < 3000) return;
         if (!videoOnlyStartQueued.compareAndSet(false, true)) return;
-        synchronized (muxerLock) { maybeStartMuxerLocked(true); }
+        writerForceVideoOnly = true;
     }
 
     private byte[] obtainSampleBuffer(int size) {
         synchronized (sampleBufferPool) {
-            byte[] b = sampleBufferPool.poll();
-            if (b != null && b.length >= size) return b;
+            java.util.Iterator<byte[]> it = sampleBufferPool.iterator();
+            while (it.hasNext()) { byte[] b = it.next();
+                if (b.length >= size) { it.remove(); return b; } }
         }
         return new byte[size];
     }
     private void recyclePending(WriteItem item) {
         if (item.data != null && item.data.length <= 512_000) {
             synchronized (sampleBufferPool) {
-                if (sampleBufferPool.size() < 16) sampleBufferPool.add(item.data);
+                if (sampleBufferPool.size() < 32) sampleBufferPool.add(item.data);
             }
         }
         item.data = null;
     }
 
-    /** Direct muxer write, zero copy once muxer started. */
+    /** Copy compressed sample to writer queue; never block drain long. */
     private boolean writeSample(boolean audio, ByteBuffer buffer,
                              MediaCodec.BufferInfo info, long outPtsUs) {
-        synchronized (muxerLock) {
-            if (muxerStarted) {
-                int track = audio ? audioTrackIndex : videoTrackIndex;
-                if (track < 0 || muxer == null) { samplesDropped++; return false; }
-                MediaCodec.BufferInfo out = new MediaCodec.BufferInfo();
-                out.set(info.offset, info.size, outPtsUs, info.flags);
-                try { muxer.writeSampleData(track, buffer, out); samplesWritten++; return true; }
-                catch (Exception e) {
-                    samplesDropped++;
-                    if (lastError.isEmpty() && !stopping.get())
-                        lastError = "Muxer write failed: " + describe(e);
-                    return false;
+        boolean key = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+        if (writerQueuedBytes + info.size > WRITER_MAX_BYTES
+                || writerQueue.remainingCapacity() == 0) {
+            if (Policy.dropOnFull(audio, key)) { samplesDropped++; return false; }
+        }
+        WriteItem item = new WriteItem();
+        item.audio = audio;
+        item.data = obtainSampleBuffer(info.size);
+        item.size = info.size;
+        item.queuedAtMs = SystemClock.elapsedRealtime();
+        buffer.position(info.offset);
+        buffer.limit(info.offset + info.size);
+        buffer.get(item.data, 0, info.size);
+        item.info.set(0, info.size, outPtsUs, info.flags);
+        boolean queued;
+        try {
+            queued = Policy.dropOnFull(audio, key)
+                    ? writerQueue.offer(item)
+                    : writerQueue.offer(item, 100, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt(); queued = false;
+        }
+        if (!queued) { samplesDropped++; recyclePending(item); return false; }
+        writerQueuedBytes += info.size;
+        return true;
+    }
+
+    /** Writer thread: sole owner of muxer start/write calls. */
+    private void writerLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT);
+        java.util.ArrayDeque<WriteItem> pending = new java.util.ArrayDeque<>();
+        try {
+            while (!writerEnding || !writerQueue.isEmpty()) {
+                WriteItem item = writerQueue.poll(20, TimeUnit.MILLISECONDS);
+                if (item != null) {
+                    writerQueuedBytes -= item.size;
+                    writerPeakDelayMs = Math.max(writerPeakDelayMs,
+                            SystemClock.elapsedRealtime() - item.queuedAtMs);
+                    if (muxerStarted) writeItemLocked(item);
+                    else pending.add(item);
                 }
+                if (!muxerStarted) maybeStartMuxerWriter(pending);
             }
-            if (pendingSamples.size() >= MAX_QUEUED_SAMPLES) { samplesDropped++; return false; }
-            WriteItem item = new WriteItem();
-            item.audio = audio;
-            item.data = obtainSampleBuffer(info.size);
-            item.size = info.size;
-            buffer.position(info.offset);
-            buffer.limit(info.offset + info.size);
-            buffer.get(item.data, 0, info.size);
-            item.info.set(0, info.size, outPtsUs, info.flags);
-            pendingSamples.add(item);
-            return true;
+            if (!muxerStarted) maybeStartMuxerWriter(pending);
+            WriteItem it;
+            while ((it = pending.poll()) != null) writeItemLocked(it);
+        } catch (Exception e) {
+            if (lastError.isEmpty() && !stopping.get())
+                lastError = "Muxer write failed: " + describe(e);
         }
     }
 
-    /** Caller holds muxerLock. */
-    private void maybeStartMuxerLocked(boolean forceVideoOnly) {
+    private void writeItemLocked(WriteItem item) {
+        int track = item.audio ? audioTrackIndex : videoTrackIndex;
+        if (track < 0 || muxer == null || !muxerStarted) {
+            samplesDropped++;
+        } else {
+            try {
+                muxer.writeSampleData(track,
+                        ByteBuffer.wrap(item.data, 0, item.size), item.info);
+                samplesWritten++;
+            } catch (Exception e) { samplesDropped++; }
+        }
+        recyclePending(item);
+    }
+
+    private void maybeStartMuxerWriter(java.util.ArrayDeque<WriteItem> pending) {
         if (muxerStarted || muxer == null || videoTrackFormat == null) return;
         boolean audioNeeded = audioModeEffective != AUDIO_NONE;
-        if (audioNeeded && audioTrackFormat == null && !forceVideoOnly) return;
+        if (audioNeeded && audioTrackFormat == null
+                && !writerForceVideoOnly && !writerEnding) return;
         if (audioNeeded && audioTrackFormat == null) {
             audioWarning = "Audio off: audio track never started; video only.";
             audioModeEffective = AUDIO_NONE; audioNeeded = false;
         }
-        videoTrackIndex = muxer.addTrack(videoTrackFormat);
-        if (audioNeeded) audioTrackIndex = muxer.addTrack(audioTrackFormat);
-        muxer.start(); muxerStarted = true;
-        WriteItem it;
-        while ((it = pendingSamples.poll()) != null) {
-            int track = it.audio ? audioTrackIndex : videoTrackIndex;
-            if (track >= 0) {
-                try { muxer.writeSampleData(track,
-                        ByteBuffer.wrap(it.data, 0, it.size), it.info);
-                    samplesWritten++;
-                } catch (Exception e) { samplesDropped++; }
-            } else samplesDropped++;
-            recyclePending(it);
+        try {
+            videoTrackIndex = muxer.addTrack(videoTrackFormat);
+            if (audioNeeded) audioTrackIndex = muxer.addTrack(audioTrackFormat);
+            muxer.start(); muxerStarted = true;
+        } catch (Exception e) {
+            if (lastError.isEmpty())
+                lastError = "Muxer start failed: " + describe(e);
+            return;
         }
+        WriteItem it;
+        while ((it = pending.poll()) != null) writeItemLocked(it);
     }
 
-    /** At finish: force-start video-only if audio format never came. */
+    /** At finish: drain writer queue before muxer stop. */
     private void flushMuxer() {
-        synchronized (muxerLock) { maybeStartMuxerLocked(true); }
+        writerEnding = true;
+        Thread w = writerThread;
+        if (w != null && w != Thread.currentThread()) {
+            try { w.join(5000); } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (w.isAlive()) w.interrupt();
+        }
+        writerThread = null;
     }
 
     // ------------------------------------------------------------ video drain
@@ -1431,6 +1495,22 @@ public class RecorderService extends Service {
                                 prevOutPtsUs = outPts;
                                 lastVideoOutPtsUs = outPts;
                                 frameCount++;
+                                if (pacing != null) {
+                                    pacing.add(outPts,
+                                            elapsedActiveMs() * 1000L);
+                                    if (pacing.overloaded && !loadStepped
+                                            && actualBitrate > 0
+                                            && encoder != null) {
+                                        loadStepped = true;
+                                        try {
+                                            Bundle lp = new Bundle();
+                                            lp.putInt(MediaCodec
+                                                .PARAMETER_KEY_VIDEO_BITRATE,
+                                                (int) (actualBitrate * 0.85));
+                                            encoder.setParameters(lp);
+                                        } catch (Exception ignored) { }
+                                    }
+                                }
                                 // Every frame: old every-4th sampling
                                 // made Live FPS read ~1/4 of real.
                                 noteOutputFrameForLiveFps();
@@ -1613,6 +1693,7 @@ public class RecorderService extends Service {
         }
         // Ask for a sync frame; video drain discards until it arrives.
         waitingForKeyFrame = true;
+        if (pacing != null) pacing.resetSegment();
         try {
             Bundle params = new Bundle();
             params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
@@ -1730,6 +1811,36 @@ public class RecorderService extends Service {
         } else {
             result = "";
             if (tempFile != null && tempFile.exists()) tempFile.delete();
+        }
+        if (published) {
+            long gaps = pacing != null ? pacing.gaps : 0;
+            long worstMs = pacing != null ? pacing.worstUs / 1000 : 0;
+            result += "\nReport: Unique FPS "
+                    + String.format(Locale.US, "%.1f", uniqueFps)
+                    + " \u2022 gaps " + gaps
+                    + " \u2022 worst gap " + worstMs + " ms"
+                    + " \u2022 writer delay " + writerPeakDelayMs + " ms"
+                    + (loadStepped ? " \u2022 load balanced" : "");
+            // Auto learning: heavy -> lighter next, good x2 -> step-up.
+            try {
+                android.content.SharedPreferences lp =
+                        getSharedPreferences("screen_recorder_prefs", MODE_PRIVATE);
+                int level = lp.getInt("learnLevel", 0);
+                int streak = lp.getInt("learnGoodStreak", 0);
+                boolean heavy = durationSec >= 10 && (loadStepped
+                        || thermalStep > 0
+                        || (fps > 0 && uniqueFps < fps * 0.85));
+                boolean good = durationSec >= 10 && !heavy && pacing != null
+                        && pacing.sustained();
+                streak = good ? streak + 1 : 0;
+                int next = Policy.learnLevel(level, heavy, good, streak);
+                if (next != level) streak = 0;
+                lp.edit().putInt("learnLevel", next)
+                        .putInt("learnGoodStreak", streak).apply();
+                if (heavy) result += "\nNext Auto will be lighter for smoothness.";
+                else if (next > level)
+                    result += "\nPhone handled it well; next Smooth can step up.";
+            } catch (Exception ignored) { }
         }
         lastResult = result;
         recording = false;
