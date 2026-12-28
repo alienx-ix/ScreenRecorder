@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 39; // v0.2.19 Smooth 720@90 default emphasis
+    private static final int AUTO_BEST_VERSION = 40; // v0.2.20 crash fix, Smooth default re-apply
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        loadPrefs();
+        try { loadPrefs(); } catch (Exception e) { safeDefaults(); }
         setupColors();
         buildUi();
         if (Build.VERSION.SDK_INT >= 33
@@ -136,6 +136,16 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         uiHandler.removeCallbacks(ticker);
         super.onPause();
+    }
+
+    private void safeDefaults() {
+        resIndex = 3; fpsValue = 90; audioIndex = RecorderService.AUDIO_MIC;
+        bitrateIndex = 0; codecIndex = CODEC_AUTO; gameMode = false;
+        autoMode = false; modeIndex = MODE_SMOOTH; autoBestVersion = AUTO_BEST_VERSION;
+        try { computeDynamicOptions(); } catch (Exception ignored) {
+            resOptionIdx = new int[]{3}; fpsOptions = new int[]{24,30,60,90};
+        }
+        try { savePrefs(); } catch (Exception ignored) { }
     }
 
     private void loadPrefs() {
@@ -169,7 +179,9 @@ public class MainActivity extends Activity {
             // v0.2.19 upgrade: Alien asked more smoothness/FPS, so
             // Smooth 720@90 is the one-time default emphasis.
             gameMode = false;
-            applyMode(MODE_SMOOTH);
+            // v0.2.20 ROOT CRASH FIX: loadPrefs runs before buildUi,
+            // applyMode() called updateSelectionUi() on null views.
+            applyModeFields(MODE_SMOOTH);
             audioIndex = RecorderService.AUDIO_MIC;
             autoBestVersion = AUTO_BEST_VERSION;
             savePrefs();
@@ -301,6 +313,11 @@ public class MainActivity extends Activity {
     }
 
     private void applyMode(int mode) {
+        applyModeFields(mode);
+        savePrefs(); updateSelectionUi();
+    }
+
+    private void applyModeFields(int mode) {
         modeIndex = mode; gameMode = false;
         codecIndex = CODEC_AUTO; // sound choice kept
         if (mode == MODE_SMOOTH) {
@@ -319,7 +336,6 @@ public class MainActivity extends Activity {
             applyAutoBest();
             bitrateIndex = 0; // Auto load-tuned full screen
         }
-        savePrefs(); updateSelectionUi();
     }
 
     private void buildUi() {
@@ -473,7 +489,7 @@ public class MainActivity extends Activity {
         recordingsContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(recordingsContainer);
 
-        TextView version = label("v0.2.19  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.20  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -1061,7 +1077,14 @@ public class MainActivity extends Activity {
     }
 
     private void updateSelectionUi() {
-        Plan p = computePlan();
+        if (audioButtons == null || heroSummary == null || heroNote == null) return;
+        Plan p;
+        try { p = computePlan(); } catch (Exception e) {
+            heroSummary.setText("Auto  \u2022  Ready");
+            heroNote.setText("Phone check failed, safe Auto will be used.");
+            heroNote.setVisibility(View.VISIBLE);
+            return;
+        }
         for (int i = 0; i < audioButtons.length; i++) {
             styleChoice(audioButtons[i], AUDIO_OPTION_IDX[i] == audioIndex);
         }
@@ -1085,6 +1108,7 @@ public class MainActivity extends Activity {
     private boolean minimisedForRecording = false;
 
     private void refreshState() {
+        if (controlRow == null || recordButton == null || statusText == null) return;
         boolean recording = RecorderService.isRecording();
         if (countingDown) {
             if (RecorderService.isCountingDown()) {
@@ -1334,7 +1358,8 @@ public class MainActivity extends Activity {
     private void refreshRecordings() {
         if (recordingsContainer == null) return;
         recordingsContainer.removeAllViews();
-        List<RecordingItem> items = queryRecordings();
+        List<RecordingItem> items;
+        try { items = queryRecordings(); } catch (Exception e) { items = new ArrayList<>(); }
         if (items.isEmpty()) {
             TextView empty = label("No recordings yet. Your saved videos will appear here.",
                     14, false);
