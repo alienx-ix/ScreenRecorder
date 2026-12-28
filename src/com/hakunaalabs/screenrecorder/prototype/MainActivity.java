@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 40; // v0.2.20 crash fix, Smooth default re-apply
+    private static final int AUTO_BEST_VERSION = 41; // v0.2.21 excellent algorithm, Auto full clean FPS
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -139,11 +139,13 @@ public class MainActivity extends Activity {
     }
 
     private void safeDefaults() {
-        resIndex = 3; fpsValue = 90; audioIndex = RecorderService.AUDIO_MIC;
+        resIndex = 1; fpsValue = 60; audioIndex = RecorderService.AUDIO_BOTH;
         bitrateIndex = 0; codecIndex = CODEC_AUTO; gameMode = false;
-        autoMode = false; modeIndex = MODE_SMOOTH; autoBestVersion = AUTO_BEST_VERSION;
-        try { computeDynamicOptions(); } catch (Exception ignored) {
-            resOptionIdx = new int[]{3}; fpsOptions = new int[]{24,30,60,90};
+        autoMode = true; modeIndex = MODE_AUTO; autoBestVersion = AUTO_BEST_VERSION;
+        try { computeDynamicOptions();
+            resIndex = resOptionIdx.length > 0 ? resOptionIdx[0] : 1;
+        } catch (Exception ignored) {
+            resOptionIdx = new int[]{1}; fpsOptions = new int[]{24,30,60};
         }
         try { savePrefs(); } catch (Exception ignored) { }
     }
@@ -176,13 +178,10 @@ public class MainActivity extends Activity {
         }
         if (!contains(fpsOptions, fpsValue)) fpsValue = nearestFpsOption(fpsValue);
         if (autoBestVersion < AUTO_BEST_VERSION) {
-            // v0.2.19 upgrade: Alien asked more smoothness/FPS, so
-            // Smooth 720@90 is the one-time default emphasis.
+            // v0.2.21 excellent: Auto full native clean FPS.
             gameMode = false;
-            // v0.2.20 ROOT CRASH FIX: loadPrefs runs before buildUi,
-            // applyMode() called updateSelectionUi() on null views.
-            applyModeFields(MODE_SMOOTH);
-            audioIndex = RecorderService.AUDIO_MIC;
+            applyModeFields(MODE_AUTO);
+            audioIndex = RecorderService.AUDIO_BOTH;
             autoBestVersion = AUTO_BEST_VERSION;
             savePrefs();
         }
@@ -218,7 +217,7 @@ public class MainActivity extends Activity {
     static int[] fpsOptionsForRefresh(int refresh) {
         if (refresh == 60) return new int[]{24, 30, 60};
         if (refresh == 90) return new int[]{24, 30, 45, 90};
-        if (refresh == 120) return new int[]{24, 30, 40, 60, 90, 120};
+        if (refresh == 120) return new int[]{24, 30, 40, 60, 120}; // never 90 on 120Hz
         if (refresh == 144) return new int[]{24, 36, 48, 72, 144};
         java.util.TreeSet<Integer> out = new java.util.TreeSet<>();
         if (refresh > 0) {
@@ -323,8 +322,7 @@ public class MainActivity extends Activity {
         if (mode == MODE_SMOOTH) {
             autoMode = false;
             resIndex = resIndexForShortSideAtMost(720);
-            int refresh = Math.round(displayRefreshRate());
-            fpsValue = refresh >= 90 ? 90 : fpsOptionAtMost(refresh);
+            fpsValue = fpsOptionAtMost(60); // Smooth clean 60
             bitrateIndex = 0;
         } else if (mode == MODE_QUALITY) {
             autoMode = false;
@@ -489,7 +487,7 @@ public class MainActivity extends Activity {
         recordingsContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(recordingsContainer);
 
-        TextView version = label("v0.2.20  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.21  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -595,7 +593,6 @@ public class MainActivity extends Activity {
         if (encoderMax > 0) cap = Math.min(cap, (int) Math.floor(encoderMax));
         if (refresh <= 0) return Math.max(1, cap);
         int best = 0;
-        if (refresh == 120 && cap >= 90) best = 90;
         for (int n = 1; n <= 8; n++) {
             if (refresh % n != 0) continue;
             int divisor = refresh / n;
@@ -943,13 +940,22 @@ public class MainActivity extends Activity {
     }
 
     private boolean applyAutoBest() {
-        // v0.2.18 vera algorithm: Auto = full native screen @ 60 FPS
-        // on the new MediaRecorder engine (Mic/None). System sound
-        // keeps the Direct engine; guard fallback stays plain.
         resIndex = resOptionIdx.length > 0 ? resOptionIdx[0] : 1;
-        codecIndex = CODEC_H264_MODE;
+        codecIndex = CODEC_AUTO;
         fpsValue = fpsOptionAtMost(60);
-        bitrateIndex = 0;  // Auto load-tuned quality
+        int refresh = Math.round(displayRefreshRate());
+        if (refresh >= 120) {
+            try {
+                Cap[][] caps = analyseDevice();
+                for (int c = 0; c < 2; c++) {
+                    Cap cap = caps[c][resIndex];
+                    if (cap.hardware && cap.sizeSupported
+                            && cap.encoderMaxFps >= 120
+                            && rateSupported(cap, 120)) { fpsValue = 120; break; }
+                }
+            } catch (Exception ignored) { fpsValue = fpsOptionAtMost(60); }
+        }
+        bitrateIndex = 0;
         return true;
     }
 
@@ -978,27 +984,12 @@ public class MainActivity extends Activity {
     private Plan computePlan() {
         Plan p = new Plan();
         p.wantedFps = fpsValue;
-        if (audioIndex == RecorderService.AUDIO_MIC
-                || audioIndex == RecorderService.AUDIO_NONE) {
-            // New MediaRecorder engine plan: target shown honestly,
-            // service fallback auto-adjusts with a plain note.
-            int[] disp = displaySize();
-            int[] sz = sizeForRes(resIndex, disp[0], disp[1], 2, 2);
-            p.width = sz[0]; p.height = sz[1];
-            p.fps = fpsValue; p.resActual = resIndex;
-            p.codecActual = 0; p.codecLabel = "H.264";
-            p.bitrate = Math.min(20_000_000, guardedBitrate(p.width, p.height,
-                    p.fps, false, BITRATE_FACTORS[bitrateIndex], audioIndex,
-                    false, -1));
-            p.warning = "";
-            return p;
-        }
         int refresh = Math.round(displayRefreshRate());
         int firstCodec = effectiveCodec(resIndex, fpsValue);
         int[] codecs = new int[]{firstCodec, 1 - firstCodec};
         int chosenRes = resIndex, chosenCodec = firstCodec, chosenFps = fpsValue;
         boolean found = false;
-        // Fallback: exact -> lower size same FPS (keeps Smooth 90)
+        // Fallback: exact -> lower size same FPS
         // -> lower FPS same size -> lower size+FPS -> other codec
         // -> 720/30 safe. Plain note below, never silent.
         java.util.List<int[]> candidates = new java.util.ArrayList<>();
@@ -1091,10 +1082,7 @@ public class MainActivity extends Activity {
         String modeName = modeIndex == MODE_SMOOTH ? "Smooth"
                 : modeIndex == MODE_QUALITY ? "Quality" : "Auto";
         heroSummary.setText(modeName + "  \u2022  " + p.width + " x " + p.height
-                + "  \u2022  " + p.fps + " FPS  \u2022  "
-                + ((audioIndex == RecorderService.AUDIO_MIC
-                        || audioIndex == RecorderService.AUDIO_NONE)
-                        ? "New engine" : "System sound engine"));
+                + "  \u2022  " + p.fps + " FPS");
         heroNote.setText(p.warning);
         heroNote.setVisibility(p.warning.isEmpty() ? View.GONE : View.VISIBLE);
         if (modeButtons != null) {
@@ -1143,8 +1131,7 @@ public class MainActivity extends Activity {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
                     + String.format(Locale.US, "%02d:%02d", elapsed / 60, elapsed % 60)
-                    + (RecorderService.isPaused()
-                            || RecorderService.currentConfig().contains("New engine") ? ""
+                    + (RecorderService.isPaused() ? ""
                             : "   Live FPS: " + String.format(Locale.US, "%.0f",
                                     RecorderService.liveFps()))
                     + "\n" + RecorderService.currentConfig());

@@ -109,7 +109,7 @@ public class RecorderService extends Service {
     private static final int NOTIFICATION_ID = 4711;
     private static final int AUDIO_SAMPLE_RATE = 48000;
     private static final int AUDIO_CHANNELS = 2;
-    private static final int AUDIO_BITRATE = 128_000;
+    private static final int AUDIO_BITRATE = 160_000;
     private static final int AUDIO_CHUNK_FRAMES = 2048; // v0.2.11: half the audio wakeups/mix passes
     private static final int MAX_QUEUED_SAMPLES = 240;
 
@@ -463,11 +463,7 @@ public class RecorderService extends Service {
         Handler handler = new Handler(encoderThread.getLooper());
         stage = "register projection callback";
         projection.registerCallback(projectionCallback, handler);
-        if (audioModeEffective == AUDIO_MIC
-                || audioModeEffective == AUDIO_NONE) {
-            beginMediaRecorder(handler);
-            return;
-        }
+        // v0.2.21: Direct MediaCodec Surface zero-copy main engine.
 
         // 3) Hardware video encoder with a Surface input, with fallback
         //    chain if the encoder rejects the requested size/keys.
@@ -637,7 +633,7 @@ public class RecorderService extends Service {
                             + " @ " + fps + " FPS for smooth recording.";
                 }
                 config = width + "x" + height + " \u2022 " + fps + " FPS \u2022 "
-                        + audioModeLabel(audioModeEffective) + " \u2022 New engine";
+                        + audioModeLabel(audioModeEffective) + " \u2022 Direct engine";
                 accumulatedActiveMs = 0;
                 activeSinceElapsed = SystemClock.elapsedRealtime();
                 recording = true;
@@ -966,8 +962,15 @@ public class RecorderService extends Service {
                                 ? MediaCodecInfo.CodecProfileLevel.HEVCProfileMain
                                 : MediaCodecInfo.CodecProfileLevel.AVCProfileHigh);
             } catch (Exception ignored) { }
+            try { format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L); }
+            catch (Exception ignored) { }
+            try {
+                format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709);
+                format.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED);
+                format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            } catch (Exception ignored) { }
         }
-        // No KEY_LOW_LATENCY, no REPEAT_PREVIOUS_FRAME, no
+        // No KEY_LOW_LATENCY, no
         // Surface.setFrameRate (no effect on codec surface).
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = encoder.createInputSurface();
