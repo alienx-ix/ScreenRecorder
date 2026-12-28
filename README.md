@@ -1,173 +1,57 @@
-v0.2.22 CHATGPT MERGE: writer thread packet pool (queue full drops non-key, never stops), pacing/load measurement + bitrate step, auto learning heavy->lighter good x2->step-up, PerformancePoint encoder confidence, honest session report, Policy tests in tools/. Kept: full native Auto clean60 (120 proven only, never 90 on 120Hz), Smooth720@60, Quality full60, no Settings/Custom, simple dark circle, System+Mic default, crash safe. Earlier:
-v0.2.21 EXCELLENT ALGORITHM: Direct MediaCodec Surface zero-copy main all sound, full native Auto clean FPS (120 only if hardware achievable proves native, else 60, never 90 on 120Hz), Smooth 720@60, Quality full@60 High, probe AVC/HEVC, float cap I2s no B repeat500 BT709 VBR thermal internal+mic AAC160 fallback plain Unique FPS, simple dark no Settings. Earlier:
-v0.2.20 CRASH FIX: v0.2.19 loadPrefs upgrade called applyMode->updateSelectionUi before buildUi (null views, auto-close). Fields-only applyModeFields during load, UI guards, corrupt-prefs safe defaults, probe fallback note. Smoothness/design unchanged. Earlier:
-v0.2.19 MORE SMOOTHNESS/FPS: Smooth 720@90 one-time default, FPS-first fallback (smaller size same FPS before FPS drop), bitrate load tune (720@90 ~10.4Mbps, full1080@60 Auto ~15.6Mbps, quality floor kept), audio load factors, mono mic, MediaRecorder thermal pre-step, setVideoFrameRate correct (setCaptureRate is time-lapse, deliberately not used), Unique FPS result. Earlier:
-v0.2.18 PROFESSIONAL ONLY: Settings UI removed entirely; dark home circle record, Auto/Smooth/Quality chips, one Sound line (System+Mic/System/Mic/None), Recent; app auto-selects size/FPS/codec/quality (Auto stable, Smooth 720@90 guarded, Quality 1080@60 guarded). Earlier:
-# 1MB Recorder
+v0.2.22: ChatGPT all ideas used (Smooth max refresh 720, Auto learning, Quality 1080@60, Custom/settings sheet, writer pool, pacing, report, tests, audio choices); only version 0.2.22 and our package changed.
 
-Hardware-direct Android screen recorder — real FPS, no fake frames.
-Target: final Play Store app under 1 MB (currently under 50 KB, no libraries).
+# 1MB Recorder • 0.2.22
 
-## Status
+A self-contained Android screen recorder rebuilt from the behavior of the supplied v0.2.21 APK. This is an independent project. It has its own application ID, `com.hakunaalabs.screenrecorder.prototype`, installing over v0.2.21.
 
-v0.2.16 MOCKUP V2 REDESIGN: dark black home, center red circle record, Auto/Smooth/Quality chips only, Recent, Settings bottom; Smooth=720 target 90 FPS guarded plain note, Quality=native 60, Auto probed stable; research bitrate 720@90 ~12Mbps. Earlier:
-v0.2.15 SIMPLE APP: home is title + Auto status + normal Record + Settings toggle + recordings; preset row and big Record button removed; settings hidden; Auto never forced to 480 when 720 exists (720@60 target, both codecs probed, stable 60); hero shows actual plan; result simple size/FPS/duration/MB. Earlier:
+## Try it
 
-v0.2.14 SMOOTHNESS ROOT FIX (audit of v0.2.13 found real defects):
-Auto capped at stable 60 FPS (old Auto selected 90/120 when encoder
-claimed it), KEY_MAX_FPS_TO_ENCODER set as float (old integer could be
-ignored -> 60 selected produced 79.7), ALL hardware encoders probed
-per size/codec (old broke on first), strict fallback candidate check
-(old accepted 120 with encoder max 47), monotonic quality bitrate
-(old Balanced < Auto; bpp H.264 0.075 / HEVC 0.052, floor scales),
-bitrate clamped before format set, full-keys -> minimal+cap configure
-levels with realtime priority/no B-frames/profile, I-frame 2s, exact
-native Max size, Auto pixel-rate cap 125 Mpx/s, Live FPS every frame
-(old read ~1/4 real), honest Stable/Worst-gap (all intervals), unique
-FPS from distinct PTS, late-frame (>1s behind) drop to keyframe
-counted, dynamic-refresh fallback FPS steps, thermal initial status.
-Earlier v0.2.13 PROFESSIONAL ALGORITHM (after deep research of AZ/XRecorder/
-Mobizen/ADV/Misty/Samsung/Xiaomi + scrcpy/HBRecorder/yrom + Android
-docs): visible presets Auto/Game/Tutorial/Small/Max (Max = full
-native screen, up to refresh, experimental plain note), device probing
-(isSizeSupported, areSizeAndRateSupported, achievable/supported frame
-rates, bitrate range, alignment), dynamic sizes with real WxH labels,
-dynamic FPS per refresh, Quality Auto/Low/Balanced/High with MB/min,
-Format Auto/H.264/HEVC, Audio System+Mic/System/Mic/None, fallback
-chain size+fps+codec -> lower fps -> lower resolution -> other codec
--> 720/30 safe with plain auto-correct note, pixel-formula bitrate
-clamped to encoder range, unique FPS from frame PTS in result.
-Surface.setFrameRate REMOVED from encoder surface (research: display
-vote, no effect on codec-consumed surface); FPS cap is
-KEY_MAX_FPS_TO_ENCODER + KEY_FRAME_RATE hint + KEY_OPERATING_RATE.
-Earlier v0.2.12 ALGORITHM REWORK (full rework, algorithm first): fresh
-low-load Direct core — writer thread/queue and per-frame sample
-copy removed, drain threads write straight to MediaMuxer under
-one lock (copy only for pre-format pending samples), minimal
-encoder config only (essential keys + VBR/max-FPS/operating-rate;
-no profile/level/priority/colour/B-frame forcing), meter 1/sec,
-notification 5 s, dynamic sizes/FPS, Format Auto, Auto Best
-margin, any-choice-best guard, Game Mode, heat guard kept.
-Earlier v0.2.11, smoothness root-cause fixes after v0.2.10 still felt
-the same: per-frame WindowManager rotation IPC throttled to 2 s,
-writer thread raised from BACKGROUND (queue starvation), video drain
-off DISPLAY priority, notification updates 500 ms -> 5 s, KEY_LOW_LATENCY
-removed (streaming mode), max profile LEVEL no longer forced,
-KEY_OPERATING_RATE set, FPS cap kept at every fallback level,
-keyframe interval 2 s -> 4 s, scaled VirtualDisplay density,
-WriteItem pooling, larger audio chunks, Auto Best margin passes
-(thin-margin 720@60 no longer beats comfortable 640@60).
-Earlier v0.2.10, dynamic global options after Alien's v0.2.9 phone screenshot
-(H.264 forced 480, selected 60 produced 79.7 real FPS, worst gap
-373 ms): sizes 2K/1080/960/720/640/480 shown only when the screen can
-give them, FPS options per refresh (60Hz 24/30/60, 90Hz 24/30/45/90,
-120Hz 24/30/40/60/120, 144Hz 24/36/48/72/144), Format Auto default
-picking H.264 where supported and HEVC for large portrait sizes,
-Auto Best across both codecs, Surface.setFrameRate fixed-source cap
-plus encoder FPS cap, static/start gaps excluded from Worst gap,
-leaner guarded bitrate. Earlier v0.2.9, algorithm-only strict guard after Alien rejected v0.2.8
-(0% satisfy, smoothness still not coming) and ruled algorithm first,
-"user edhu choose panalu Best a irukanum": every selectable
-combination is guarded (clean divisor FPS within refresh/encoder
-max, thin-margin and Both/Game load reduce bitrate ceiling, plain
-auto-correct note, never silent lag), strict Auto Best prefers a
-clean-60 size with 15% encoder margin, long blocking encoder dequeue
-(no 50 ms polling), smaller bounded writer queue dropping late
-non-key frames, earlier thermal bitrate step-down. Design unchanged
-from v0.2.8 Direct-only. Home is simple and professional — plain-words Auto Best
-summary, big Record button, grouped Settings (Video / Sound /
-Quality), technical phone details hidden behind a toggle, recordings
-list. Auto Best device analysis re-applies on upgrade to v0.2.9 and
-by button; manual changes are respected afterwards. Direct recording
-keeps clean display-refresh divisor FPS within the encoder's real
-max, quality bitrate (bpp 0.06 H.264 / 0.043 HEVC, Auto floor ~5 Mbps
-at 720x1600@60, VBR), explicit High profile + BT.709 limited colour,
-hardware encoder verified (never silently software), graduated
-encoder fallback, countdown inside the foreground service,
-stop-while-paused and audio-pause discard fixes, audio started after
-the VirtualDisplay for A/V alignment, 48 kHz audio, non-blocking
-writer enqueue, O(1) live FPS, thermal guard, landscape capture when
-started in landscape. No floating button, facecam, draw, trim, ads
-or libraries; final size target stays under 1 MB.
+Use **Smooth** to target the display's active refresh rate at up to a 720-pixel short edge. Keep **Audio** off for the first comparison. Tap the red button, accept Android's capture prompt, then switch to the desired app during the countdown. The notification and the recorder both have pause, resume and stop controls. If notifications are disabled, return to the app for controls.
 
-Earlier: v0.2.8 Direct-only redesign; v0.2.7 Auto Best device analysis; v0.2.6 GL cap after the
-v0.2.5 scroll/120 FPS/GL phone test failed; v0.2.5 hybrid; v0.2.4
-smoothness-first; v0.2.3 optimization; v0.2.2 GL frame-pacing +
-Direct A/B; v0.2.1 H.264 global default / HEVC option; v0.2.0
-Phase 1 proper app.
+| Mode | Behavior |
+| --- | --- |
+| Smooth | Requests the active display rate and tries smaller aligned frames before reducing FPS on comparable encoders. |
+| Auto | Starts at up to 720p and 60 FPS. Can reuse a higher target after two qualifying Smooth sessions in the same configuration. Tries a smaller picture after sustained pressure. |
+| Quality | Requests up to 1080p at 60 FPS with a higher bitrate target. |
+| Custom | Offers resolution, frame rate and AVC or HEVC preferences. Actual dimensions and rate depend on support. |
 
-## Features
+Tap the sliders for settings. Change audio on the home screen. Android 10 or later allows device audio capture for eligible apps. Some apps disable it and protected content can be blank. Device audio and microphone require Android audio permission. Android 7–9 also require storage access. Videos are saved in Movies / 1MB Recorder. Only Studio recordings are listed. Tap a recording to open it, or use the menu for sharing and deletion.
 
-- **Auto Best** device analysis (cached): per-size/codec encoder
-  max -> clean FPS; plain-words summary on the home screen, full
-  phone-max table under Phone details and in the result; default set
-  by the app on first launch/upgrade, re-appliable by button.
-- **Resolution** 2K / 1080 / 960 / 720 / 640 / 480, shown dynamically
-  per screen (default = Auto Best), and **frame rate** options per
-  refresh rate, snapped to a clean divisor the encoder supports.
-- **Presets** Auto / Game / Tutorial (720/30 Balanced) / Small
-  (480/30 Low) / Max (full native size, up to refresh, High,
-  experimental). Game = Auto Best smooth size, 60 FPS, System+Mic.
-  Any manual setting change exits the preset to Custom.
-- **Direct recording only**: VirtualDisplay straight into the
-  encoder Surface with an encoder-side FPS cap. No extra GPU pass,
-  no engine choice.
-- **Audio** System+Mic (mixed at 0.7x gain), System (playback
-  capture, Android 10+), Mic, or None.
-  AAC-LC 128 kbps, 48 kHz stereo, muxed into the same MP4. Permission
-  denied / setup failure degrades to video-only with a clear note.
-- **Codec** H.264 (Global) by default — plays everywhere, High
-  profile where supported. HEVC (Small size) optional; falls back to
-  H.264 with a note. Hardware encoder is verified and named in the
-  result; software encode is never silently used.
-- **Video quality** Auto / Low (small file) / Balanced / High,
-  VBR, always computed from the actual encoded size. Auto floors at
-  ~6 Mbps at 720x1600@60; above 60 FPS bitrate counts at 0.6x.
-  Phone details show selected/effective FPS, encoder name/max,
-  estimated Mbps and MB/min max, and any limit in plain words.
-- **Countdown** 3-2-1 inside the foreground service with Cancel
-  (app overlay + notification); switching apps during countdown is
-  safe.
-- **Pause / Resume** from notification and in-app. Samples discarded
-  while paused, timestamps rebased on resume (sync frame), stop
-  while paused discards until EOS — output has no gap/jump.
-- **Live FPS meter** rolling real FPS in notification and app.
-- **Thermal guard** (Android 10+) steps encoder bitrate to 85%/75%/60%
-  on moderate/severe/critical heat, never restored mid-record, with a note in the result.
-- **Recordings list** from `Movies/ScreenRecorder`: play, share,
-  delete (with system delete consent where Android requires it).
-- Dark/light aware UI, settings saved between launches.
+The session report shows encoded timing, gap counts, audio and video samples, write delay and resume skips. A stationary screen can produce few samples. A high encoded FPS alone cannot prove that every frame has a new image or that the game maintained its frame rate.
 
-## How it works
+## Build from source
 
-`MediaProjection -> VirtualDisplay -> MediaCodec input Surface -> MediaMuxer`
+Open this directory in Android Studio. Use JDK 17, Android SDK Platform 36 and Build Tools 36.0.0. Gradle 8.13 is pinned by the included wrapper. Its first run downloads the build dependencies. The APK has no internet permission, analytics SDK or third-party runtime libraries.
 
-- Frames go straight from the compositor into the hardware encoder.
-  No CPU frame copies, no software encode, no compression during
-  recording, no libraries.
-- No repeat-previous-frame: encoded FPS is the real FPS; results
-  report codec, encoder, frames, duration, real FPS, stable %,
-  worst gap, dropped samples and MB/min.
-- Encoder fallback is graduated (all keys -> mid keys -> minimal ->
-  aspect-fit size) instead of failing.
-- The muxer starts only after every enabled track's format is known;
-  earlier samples are buffered, never written before `muxer.start()`.
-- Errors are stage-tagged and never empty.
-- Recordings are saved to `Movies/ScreenRecorder`.
+On Windows run `gradlew.bat :app:assembleDebug`. On Linux or macOS run `./gradlew :app:assembleDebug`. The result is in `app/build/outputs/apk/debug/`. For release packaging, run `:app:assembleRelease` and sign the output with your own release key. Keep that key outside source control. No signing credentials are included here.
 
-## Build
+The supplied APK uses a separate test certificate. Builds made with a different key cannot upgrade it in place. Use another application ID for side-by-side testing of your own build, or back up recordings and remove only the test build before switching certificates.
 
-Manual pipeline, no Gradle: `aapt2 link -> javac -> d8 -> zipalign -P16
--> apksigner (v2+v3)`. See `build.py`. Every build starts from a full
-clean of `out/` so stale artifacts can never ship.
+## Engine
 
-Requires JDK 17 and Android SDK build-tools 35.0.0 / platform android-36.
-The debug keystore is generated locally by `build.py` and is never
-committed.
+- `Profiles.java` checks hardware, surface input, dimensions, frame rate, alignment and bitrate before opening a component by name. Software AVC is limited to a 480-pixel short side and 30 FPS when the device exposes no eligible hardware profile.
+- `RecorderService.java` runs a foreground session with one MediaProjection virtual display and a MediaCodec input surface. It drains video on a worker thread. Resume requests a sync frame. Relative backlog informs thermal and load control. It does not discard a GOP simply because a timestamp has a large constant offset.
+- `Writer.java` serializes MP4 writes on a separate worker using pooled compressed packets. The limits are 192 active packets and 8 MiB of managed packet capacity. The startup audio wait ends after one second, 144 packets or 4 MiB, whichever comes first, once video format is available. This memory budget is separate from APK size.
+- `AudioWorker.java` captures PCM and encodes stereo AAC at 48 kHz. When both inputs are enabled it mixes device and microphone audio. If sound is unavailable, the app can continue video-only.
+- `ClipStore.java` writes directly to a pending MediaStore entry on Android 10+. Older versions use the public Movies directory. Avoid rotating during a session. The encoded frame dimensions remain fixed until stop.
 
-- Package: `com.hakunaalabs.screenrecorder.prototype` (final Play
-  package still to be decided)
-- minSdk 24, targetSdk 36
+## Verification
 
+Run the policy checks with a JDK from this directory.
 
-v0.2.18: hybrid vera algorithm — Mic/None MediaRecorder Surface engine full screen 60 FPS, Smooth 720@90 target, Quality 1080@60 high bitrate; System/Both Direct engine. Simple dark home, no Settings UI.
+```sh
+mkdir -p checks
+P=com/hakunaalabs/screenrecorder/studio
+javac -d checks app/src/main/java/$P/Policy.java app/src/test/java/$P/PolicyTest.java
+java -cp checks com.hakunaalabs.screenrecorder.prototype.PolicyTest
+```
+
+To inspect an MP4 on a computer with Python and FFprobe, run `python tools/check_mp4.py recording.mp4 --fps 60`. Use the actual target. Check a continuous-motion interval separately from pauses, launchers and static screens.
+
+Before a public release, compare a repeatable game scene with and without recording on physical phones at 60, 90 and 120 Hz. Check game frame times, visible motion, microphone sync after multiple pauses, device audio policy, gallery playback, thermal behavior over 10 minutes, storage exhaustion and stopping through Android's system screen-sharing control. The target rate is a request. No phone performance or zero-lag guarantee is implied.
+
+To run both the 42 policy checks and the six MP4 writer simulations, put JDK 17 on your PATH and run `python tools/run_checks.py`. The writer simulations use stand-ins for Android classes under `tools/writer-tests`. These files are excluded from the Android application. They cover video alone, mixed audio and video, delayed audio, empty output, startup timeout and the memory limit.
+
+### Test coverage for this build
+
+The recording engine produced a playable 85.376-second H.264 MP4 at 480 × 986 on an Android 7.1 x86 emulator. The test exercised start, pause, resume and stop with audio off. The MP4 contained 141 encoded frames and decoded through the end. The mostly stationary screen and software-only encoder yielded about 1.65 frames per second. These measurements do not establish performance for games. The gallery and permission handling were refined after the capture test. Android 15 emulator system restarts prevented a complete second recording test. Physical-device frame pacing, audio and extended recording tests are outstanding.

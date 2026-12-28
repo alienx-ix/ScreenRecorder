@@ -1,43 +1,63 @@
 package com.hakunaalabs.screenrecorder.prototype;
 
-/** Pure policy merged from ChatGPT Studio analysis, adapted to Alien rules. */
+import java.util.*;
+
 final class Policy {
-    static boolean cleanFps(int fps, int refresh) {
-        return fps > 0 && refresh > 0 && refresh % fps == 0;
-    }
-    static int snapClean(int wanted, int refresh, double encoderMax) {
-        int cap = Math.min(wanted, refresh);
-        if (encoderMax > 0) cap = Math.min(cap, (int) Math.floor(encoderMax));
-        for (int f = cap; f >= 15; f--) if (cleanFps(f, refresh)) return f;
-        return Math.max(15, cap);
-    }
-    /** Queue full: drop non-key/audio, never stop recording. Key waits briefly. */
-    static boolean dropOnFull(boolean audio, boolean keyFrame) {
-        return audio || !keyFrame;
-    }
-    static int learnLevel(int level, boolean heavy, boolean good, int goodStreak) {
-        if (heavy) return Math.max(-2, level - 1);
-        if (good && goodStreak >= 2) return Math.min(1, level + 1);
-        return level;
-    }
-    static final class Pacing {
-        final int fps; long frames, intervals, gaps, worstUs, totalUs, prev=-1;
-        long base=Long.MAX_VALUE, highSince, peakDelayUs; boolean overloaded;
-        Pacing(int fps){this.fps=Math.max(1,fps);}
-        void resetSegment(){prev=-1;base=Long.MAX_VALUE;highSince=0;}
-        void add(long ptsUs, long nowUs){
-            frames++;
-            if(prev>=0 && ptsUs>prev){long gap=ptsUs-prev;totalUs+=gap;intervals++;
-                worstUs=Math.max(worstUs,gap); if(gap*fps>1500000L)gaps++;}
-            prev=ptsUs;
-            long offset=nowUs-ptsUs; base=Math.min(base,offset);
-            long delay=offset-base; peakDelayUs=Math.max(peakDelayUs,delay);
-            if(delay<160000)highSince=0;
-            else if(highSince==0)highSince=nowUs;
-            else if(nowUs-highSince>=2000000)overloaded=true;
+    static int[] rates(int hz, int target) {
+        int cap = Math.min(hz, target == 0 ? hz : target);
+        TreeSet<Integer> choices = new TreeSet<>(Collections.reverseOrder());
+        choices.add(cap);
+        for (int f : new int[]{120,90,60,48,45,40,30,24}) {
+            if (f <= cap && (f == 60 || f == 30 || hz % f == 0)) choices.add(f);
         }
-        double fps(){return totalUs<=0?0:intervals*1000000.0/totalUs;}
-        boolean sustained(){return totalUs>=10000000L && !overloaded
-            && fps()>=fps*0.92 && fps()<=fps*1.05 && gaps*20<=intervals;}
+        int[] rates = new int[choices.size()];
+        int i = 0;
+        for (int rate : choices) rates[i++] = rate;
+        return rates;
+    }
+
+    static int aligned(int raw, int alignment) {
+        return raw / Math.max(2, alignment) * Math.max(2, alignment);
+    }
+
+    static int bitrate(int w, int h, int hz, boolean hevc, boolean quality) {
+        double bits = (double)w * h * hz * (hevc ? .068 : .095) * (quality ? 1.25 : 1);
+        return (int)Math.max(1000000, Math.min(bits, 50000000));
+    }
+
+    static boolean startWithoutAudio(long waitedMs, int samples, long bytes) {
+        return waitedMs >= 1000 || samples >= 144 || bytes >= 4194304;
+    }
+
+    static final class Pacing {
+        long frames, totalUs, intervals, gaps, worstUs, prev = -1;
+        long base = Long.MAX_VALUE, highSince, peakDelay;
+        boolean overloaded;
+        final int fps;
+        Pacing(int target) { fps = target; }
+        void resetSegment() { prev = -1; base = Long.MAX_VALUE; highSince = 0; }
+        void add(long pts, long nowUs) {
+            frames++;
+            if (prev >= 0 && pts > prev) {
+                long gap = pts - prev;
+                totalUs += gap;
+                intervals++;
+                worstUs = Math.max(gap, worstUs);
+                if (gap * fps > 1500000L) gaps++;
+            }
+            prev = pts;
+            long offset = nowUs - pts;
+            base = Math.min(offset, base);
+            long delay = offset - base;
+            peakDelay = Math.max(peakDelay, delay);
+            if (delay < 160000) highSince = 0;
+            else if (highSince == 0) highSince = nowUs;
+            else if (nowUs - highSince >= 2000000) overloaded = true;
+        }
+        boolean sustained(){
+            return totalUs>=30000000L && !overloaded && fps()>=(fps*.98) && fps()<=(fps*1.02)
+                    && gaps*100<=intervals && worstUs*fps<=3000000L+fps;
+        }
+        double fps() { return totalUs <= 0 ? 0 : intervals * 1000000.0 / totalUs; }
     }
 }

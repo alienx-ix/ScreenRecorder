@@ -1,0 +1,95 @@
+package com.hakunaalabs.screenrecorder.prototype;
+
+import android.content.Context;
+import android.view.View;
+import android.graphics.*;
+
+final class Art extends View {
+    static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
+            BACK=9, CHECK=10, TIMER=11, RECORD=12, MUTE=13, CLOSE=14, INFO=15;
+    final int kind,color;
+    final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Path path=new Path();
+    String number="";
+    int state;
+    Shader glow,button;
+    public Art(Context c) {this(c,LOGO,Color.WHITE);}
+    Art(Context c,int kind,int color) {
+        super(c);this.kind=kind;this.color=color;
+        p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+        if(kind==RECORD){
+            glow=new RadialGradient(100,100,99,new int[]{0x70ff463a,0x30fa5349,0x00ff5745},new float[]{0,.58f,1},Shader.TileMode.CLAMP);
+            button=new LinearGradient(80,38,115,161,0xffff7967,0xffee3f3d,Shader.TileMode.CLAMP);
+        }
+    }
+    void line(Canvas c,float x,float y,float a,float b){c.drawLine(x,y,a,b,p);}
+    void fill(int col){p.setStyle(Paint.Style.FILL);p.setColor(col);}
+    void stroke(int col,float w){p.setStyle(Paint.Style.STROKE);p.setColor(col);p.setStrokeWidth(w);}
+    void triangle(Canvas c){
+        path.reset();path.moveTo(7,4);path.lineTo(19,12);path.lineTo(7,20);path.close();c.drawPath(path,p);
+    }
+    @Override public void draw(Canvas canvas){
+        super.draw(canvas);
+        int n=canvas.save();
+        float size=Math.min(getWidth(),getHeight())-getPaddingLeft()-getPaddingRight();
+        canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);
+        float scale=size/(kind==RECORD?200f:24f);canvas.scale(scale,scale);
+        stroke(color,1.75f);
+        switch(kind){
+            case LOGO:
+                stroke(color,2.1f);
+                for(int i=0;i<4;i++) {
+                    path.reset();path.moveTo(2,9);path.lineTo(2,6);path.quadTo(2,3,5,3);path.lineTo(8,3);
+                    canvas.drawPath(path,p);canvas.rotate(90,12,12);
+                }
+                fill(0xffff6659);canvas.drawCircle(12,12,5.6f,p);break;
+            case TUNE:
+                line(canvas,3,7,7,7);line(canvas,13,7,21,7);canvas.drawCircle(10,7,3,p);
+                line(canvas,3,17,12,17);line(canvas,18,17,21,17);canvas.drawCircle(15,17,3,p);break;
+            case VIDEO:
+                canvas.drawRoundRect(2,5,22,18,3,3,p);line(canvas,9,21,15,21);
+                fill(color);canvas.drawCircle(12,11.5f,3,p);break;
+            case SOUND:
+                for(int i=0;i<5;i++) {
+                    int h=i==1?8:i==3?6:i==2?4:2;
+                    line(canvas,4+4*i,12-h,4+4*i,12+h);
+                } break;
+            case MUTE:
+                path.reset();path.moveTo(3,9);path.lineTo(7,9);path.lineTo(12,5);path.lineTo(12,19);
+                path.lineTo(7,15);path.lineTo(3,15);path.close();canvas.drawPath(path,p);
+                line(canvas,16,10,21,15);line(canvas,16,15,21,10);break;
+            case ARROW: line(canvas,10,7,15,12);line(canvas,15,12,10,17);break;
+            case FILES:
+                canvas.drawRoundRect(2,6,22,21,3,3,p);line(canvas,6,3,18,3);
+                fill(color);canvas.save();canvas.translate(6,7.5f);canvas.scale(.5f,.5f);triangle(canvas);canvas.restore();break;
+            case PLAY: fill(color);triangle(canvas);break;
+            case MORE: fill(color);for(int i=0;i<3;i++)canvas.drawCircle(12,5+7*i,1.7f,p);break;
+            case BACK: line(canvas,5,12,20,12);line(canvas,5,12,12,5);line(canvas,5,12,12,19);break;
+            case CLOSE: line(canvas,6,6,18,18);line(canvas,6,18,18,6);break;
+            case CHECK: stroke(color,2.3f);line(canvas,4,12,10,18);line(canvas,10,18,20,6);break;
+            case INFO: canvas.drawCircle(12,12,9,p);line(canvas,12,11,12,16);line(canvas,12,7,12,7.4f);break;
+            case TIMER: canvas.drawCircle(12,13.5f,8,p);line(canvas,10,2,14,2);line(canvas,12,10,12,14);line(canvas,18,7,20,5);break;
+            case RECORD:
+                fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
+                for(int i=0;i<72;i++) {
+                    boolean major=i%6==0;
+                    stroke(major?0xff945452:0xff553639,major?1.9f:1.35f);
+                    line(canvas,100,11,100,major?19:15);canvas.rotate(5,100,100);
+                }
+                stroke(0xffb04842,1.3f);canvas.drawCircle(100,100,70,p);
+                fill(Color.WHITE);p.setShader(button);canvas.drawCircle(100,100,isPressed()?55:61,p);p.setShader(null);
+                if(state==0) {
+                    stroke(0xffffffff,4.5f);
+                    canvas.drawRoundRect(76,84,124,116,6,6,p);fill(Color.WHITE);canvas.drawCircle(100,100,8,p);
+                }else if(state==1) {
+                    fill(Color.WHITE);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(46);p.setFakeBoldText(true);
+                    canvas.drawText(number,100,116,p);
+                }else {
+                    fill(Color.WHITE);canvas.drawRoundRect(82,82,118,118,6,6,p);
+                }
+                break;
+        }
+        canvas.restoreToCount(n);
+    }
+    @Override protected void drawableStateChanged(){super.drawableStateChanged();invalidate();}
+}

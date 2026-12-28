@@ -1,21 +1,51 @@
 package com.hakunaalabs.screenrecorder.prototype;
-public class PolicyTest {
- static void ck(boolean c,String m){if(!c)throw new AssertionError(m);}
- public static void main(String[] a){
-  ck(Policy.snapClean(90,120,120)==60,"90 on 120Hz -> 60");
-  ck(Policy.snapClean(120,120,120)==120,"120 proven");
-  ck(Policy.snapClean(120,120,47)==40,"encoder47 ->40");
-  ck(Policy.snapClean(90,90,90)==90,"90Hz 90");
-  ck(Policy.dropOnFull(false,false),"drop non-key");
-  ck(!Policy.dropOnFull(false,true),"key waits");
-  ck(Policy.learnLevel(0,true,false,0)==-1,"heavy lighter");
-  ck(Policy.learnLevel(0,false,true,2)==1,"good step-up");
-  Policy.Pacing p=new Policy.Pacing(60);
-  for(int i=0;i<700;i++)p.add(i*16667L,i*16667L+5000);
-  ck(p.sustained(),"pacing sustained "+p.fps());
-  Policy.Pacing q=new Policy.Pacing(60);
-  for(int i=0;i<700;i++)q.add(i*33333L,i*33333L+5000);
-  ck(!q.sustained(),"pacing gaps");
-  System.out.println("PolicyTest PASS");
- }
+
+import java.util.Arrays;
+
+/** Runs on a desktop JDK without an Android runtime or external dependencies. */
+public final class PolicyTest {
+    static int count;
+    static void check(String label,boolean ok) {
+        if(!ok)throw new AssertionError(label);
+        count++;
+    }
+    public static void main(String[] args) {
+        check("90 Hz auto",Policy.rates(90,60)[0]==60);
+        check("90 Hz smooth",Arrays.equals(Policy.rates(90,0),new int[]{90,60,45,30}));
+        check("120 Hz smooth",Policy.rates(120,0)[0]==120);
+        check("144 Hz smooth",Policy.rates(144,0)[0]==144);
+        check("60 Hz cap",Policy.rates(60,120)[0]==60);
+        check("explicit 45",Policy.rates(90,45)[0]==45);
+        check("16 pixel alignment",Policy.aligned(1080,16)==1072);
+        check("even alignment",Policy.aligned(721,1)==720);
+        check("AVC",Policy.bitrate(1600,720,60,false,false)==6566400);
+        check("HEVC",Policy.bitrate(1600,720,60,true,false)<6566400);
+        check("cap",Policy.bitrate(3840,2160,144,false,true)==50000000);
+        check("floor",Policy.bitrate(640,320,24,true,false)==1000000);
+        check("AAC still waiting",!Policy.startWithoutAudio(999,143,4194303));
+        check("AAC timed out",Policy.startWithoutAudio(1000,120,100));
+        check("AAC count limit",Policy.startWithoutAudio(700,144,300000));
+        check("AAC byte limit",Policy.startWithoutAudio(500,75,4194304));
+        for(int fps:new int[]{30,60,90,120,144}){
+            Policy.Pacing m=new Policy.Pacing(fps);
+            for(int i=0;i<=fps*31;i++){
+                long pts=Math.round(1000000.0*i/fps);
+                m.add(pts,5000000000L+pts);
+            }
+            check("sustained "+fps,m.sustained() && m.gaps==0);
+            check("clock offset "+fps,!m.overloaded && m.peakDelay==0);
+            m.resetSegment();
+            m.add(90000000,5500000000L);
+            check("pause excluded "+fps,m.gaps==0);
+            m.add(90100000,5500100000L);
+            check("100ms gap "+fps,m.gaps==1 && m.worstUs==100000);
+            if(fps>30)check("skip calibration "+fps,!m.sustained());
+        }
+        Policy.Pacing m=new Policy.Pacing(60);
+        m.add(0,1000000);m.add(16667,1200000);m.add(33333,1050000);
+        check("transient latency",!m.overloaded && m.peakDelay>160000);
+        m.add(50000,1300000);m.add(2050000,3400000);
+        check("sustained pressure",m.overloaded);
+        System.out.println("PASS " + count + " policy checks");
+    }
 }

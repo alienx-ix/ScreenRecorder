@@ -43,20 +43,28 @@ def main():
                 "PATH": os.path.join(JAVA_HOME, "bin") + ":"
                         + os.environ.get("PATH", "")}
 
-    # aapt2 link (manifest only, no resources)
+    # aapt2 compile resources + link (ChatGPT res: theme/icon/strings)
+    flat = os.path.join(OUT, "flat.zip")
+    run([os.path.join(BT, "aapt2"), "compile", "--dir",
+         os.path.join(BASE, "res"), "-o", flat])
+    gen = os.path.join(OUT, "gen")
+    os.makedirs(gen, exist_ok=True)
     linked = os.path.join(OUT, "app-linked.apk")
     run([os.path.join(BT, "aapt2"), "link",
          "-o", linked,
          "--manifest", os.path.join(BASE, "AndroidManifest.xml"),
+         "--java", gen,
          "-I", ANDROID_JAR,
          "--min-sdk-version", "24",
          "--target-sdk-version", "36",
          "--version-code", VERSION_CODE,
-         "--version-name", VERSION_NAME])
+         "--version-name", VERSION_NAME, flat])
 
     # javac
     sources = []
     for root, _dirs, files in os.walk(os.path.join(BASE, "src")):
+        sources += [os.path.join(root, f) for f in files if f.endswith(".java")]
+    for root, _dirs, files in os.walk(gen):
         sources += [os.path.join(root, f) for f in files if f.endswith(".java")]
     print("sources:", sources)
     run([JAVAC, "-encoding", "UTF-8", "-source", "11", "-target", "11",
