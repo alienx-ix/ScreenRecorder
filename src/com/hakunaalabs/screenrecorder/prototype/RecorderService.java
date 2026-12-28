@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1MB Recorder v0.2.14: Direct recording, professional device-probed algorithm.
+ * 1MB Recorder v0.2.15: Direct recording, professional device-probed algorithm.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
@@ -563,7 +563,7 @@ public class RecorderService extends Service {
         return createPreferredEncoder(mime, width, height, fps);
     }
 
-    /** v0.2.14: score EVERY encoder for exact size+rate. Old code
+    /** v0.2.15: score EVERY encoder for exact size+rate. Old code
      *  broke on first hardware encoder even if it rejected the size. */
     private MediaCodec createPreferredEncoder(String mime, int w, int h, int f)
             throws IOException {
@@ -1485,51 +1485,15 @@ public class RecorderService extends Service {
 
         String result;
         if (published) {
-            result = "Saved: Movies/ScreenRecorder/" + displayName
-                    + "\nCodec: " + codecEffectiveLabel
-                    + "  Size: " + width + "x" + height
-                    + "\nFPS selected/effective: " + wantedFps + "/" + fps
-                    + "  Game Mode: " + (gameMode ? "ON" : "off")
-                    + "\n" + config
-                    + "\nFrames: " + frameCount
-                    + "  Duration: " + String.format(Locale.US, "%.1f", durationSec) + " s"
-                    + "\nUnique FPS (from frame times): "
-                    + String.format(Locale.US, "%.1f", uniqueFps)
-                    + "  Real FPS: " + String.format(Locale.US, "%.1f", realFps)
-                    + "  Stable: " + (intervalCount > 0
-                            ? String.format(Locale.US, "%.0f%%",
-                                    stableIntervalCount * 100.0 / intervalCount)
-                            : "n/a")
-                    + "  Worst gap: " + String.format(Locale.US, "%.0f ms",
-                            worstGapUs / 1000.0)
-                    + "\nSize: " + String.format(Locale.US, "%.1f", sizeBytes / 1_000_000.0) + " MB"
-                    + (durationSec > 0
-                            ? " (" + String.format(Locale.US, "%.1f",
-                                    sizeBytes / 1_000_000.0 / durationSec * 60)
-                                    + " MB/min)"
-                            : "");
-            if (!codecNote.isEmpty()) result += "\nNote: " + codecNote;
-            if (width != requestedWidth || height != requestedHeight) {
-                result += "\nNote: recorded at actual size " + width + "x" + height
-                        + " (best for this phone), bitrate matched to that size.";
-            }
-            if (wantedFps > fps) {
-                result += "\nNote: " + wantedFps + " FPS selected, recorded at "
-                        + fps + " FPS (your phone's real limit at this size).";
-            }
-            result += "\nEncoder: " + encoderNameEffective;
-            if (!deviceMaxNote.isEmpty()) {
-                result += "\n" + deviceMaxNote;
-            }
-            if (rotatedMidRecord) {
-                result += "\nNote: phone rotated during recording; "
-                        + "capture size stayed " + width + "x" + height
-                        + " as started. Start in landscape for landscape games.";
-            }
-            if (!guardNote.isEmpty()) result += "\nNote: " + guardNote;
-            result += "\nDropped samples: " + samplesDropped;
-            if (!thermalNote.isEmpty()) result += "\nNote: " + thermalNote;
-            if (!audioWarning.isEmpty()) result += "\nNote: " + audioWarning;
+            result = "Saved \u2022 " + width + "x" + height
+                    + " \u2022 " + String.format(Locale.US, "%.1f", uniqueFps) + " FPS"
+                    + " \u2022 " + String.format(Locale.US, "%.1f", durationSec) + " s"
+                    + " \u2022 " + String.format(Locale.US, "%.1f", sizeBytes / 1_000_000.0) + " MB";
+            if (samplesDropped > 0) result += "\nDropped frames: " + samplesDropped;
+            String note = !guardNote.isEmpty() ? guardNote
+                    : !thermalNote.isEmpty() ? "Phone got hot; quality was lowered to protect smoothness."
+                    : !audioWarning.isEmpty() ? audioWarning : "";
+            if (!note.isEmpty()) result += "\n" + note;
             lastError = "";
         } else if (lastError.isEmpty()) {
             result = "";
