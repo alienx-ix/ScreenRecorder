@@ -1,3 +1,4 @@
+v0.2.17 PROFESSIONAL ONLY: Settings UI removed entirely; dark home circle record, Auto/Smooth/Quality chips, one Sound line (System+Mic/System/Mic/None), Recent; app auto-selects size/FPS/codec/quality (Auto stable, Smooth 720@90 guarded, Quality 1080@60 guarded). Earlier:
 # 1MB Recorder
 
 Hardware-direct Android screen recorder — real FPS, no fake frames.

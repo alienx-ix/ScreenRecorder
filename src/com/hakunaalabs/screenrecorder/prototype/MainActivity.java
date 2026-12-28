@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIFICATION = 1002;
     private static final int REQ_MIC = 1003;
     private static final int REQ_DELETE = 1004;
-    private static final String PREFS = "screen_recorder_settings";
+    private static final String PREFS = "screen_recorder_prefs";
 
     // Resolution modes: short-side target, largest -> smallest.
     // v0.2.10: shown dynamically per phone (only options the screen
@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 36; // v0.2.16 mockup v2 redesign, Auto re-apply
+    private static final int AUTO_BEST_VERSION = 37; // v0.2.17 professional only, Auto re-apply
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -66,8 +66,6 @@ public class MainActivity extends Activity {
     private static final double[] BITRATE_FACTORS = {1.0, 0.55, 1.25, 1.7};
     // Codec: 0 = H.264 (global support, default), 1 = HEVC (small size).
     // v0.2.8: Direct recording only. No engine choice is shown or used.
-    private static final String[] CODEC_LABELS =
-            {"Auto\nBest for size", "H.264\nPlays everywhere", "HEVC\nSmaller file"};
 
     private int resIndex = 3;     // 720 (index into RES_SHORT_SIDE)
     private int fpsValue = 60;    // selected FPS value (dynamic options)
@@ -83,27 +81,16 @@ public class MainActivity extends Activity {
     private int colorBg, colorCard, colorText, colorSub, colorAccent,
             colorUnselected, colorRecord;
 
-    private Button[] resButtons;
     private int[] resOptionIdx = new int[0]; // dynamic, per screen
     private int[] fpsOptions = new int[0];   // dynamic, per refresh
-    private Button[] fpsButtons;
     private Button[] audioButtons;
-    private Button[] bitrateButtons;
-    private Button[] codecButtons;
-    private Button settingsButton;
-    private LinearLayout settingsCard;
-    private Button autoButton;
     private Button[] modeButtons;
-    private Button gameButton;
     private TextView heroNote;
-    private Button detailsButton;
     private TextView heroSummary;
     private LinearLayout controlRow;
-    private boolean detailsShown = false;
     private Button recordButton;
     private Button pauseButton;
     private Button stopButton;
-    private TextView infoText;
     private TextView statusText;
     private LinearLayout recordingsContainer;
     private FrameLayout countdownOverlay;
@@ -126,7 +113,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        loadSettings();
+        loadPrefs();
         setupColors();
         buildUi();
         if (Build.VERSION.SDK_INT >= 33
@@ -151,7 +138,7 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    private void loadSettings() {
+    private void loadPrefs() {
         SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
         resIndex = clamp(p.getInt("resIndexV10", 3), RES_LABELS.length);
         fpsValue = p.getInt("fpsValue", 60);
@@ -165,7 +152,7 @@ public class MainActivity extends Activity {
         }
         autoMode = p.getBoolean("autoMode", true);
         modeIndex = clamp(p.getInt("modeV30", MODE_AUTO), 3);
-        codecIndex = clamp(p.getInt("codecMode", CODEC_AUTO), CODEC_LABELS.length);
+        codecIndex = clamp(p.getInt("codecMode", CODEC_AUTO), 3);
         gameMode = p.getBoolean("gameMode", false);
         autoBestVersion = p.getInt("autoBestVersion", 0);
         // v0.2.9: first launch / upgrade — the app analyses this
@@ -184,7 +171,7 @@ public class MainActivity extends Activity {
             if (applyAutoBest()) {
                 audioIndex = RecorderService.AUDIO_BOTH; bitrateIndex = 0;
                 autoBestVersion = AUTO_BEST_VERSION;
-                saveSettings();
+                savePrefs();
             }
         }
     }
@@ -244,7 +231,7 @@ public class MainActivity extends Activity {
         return best;
     }
 
-    private void saveSettings() {
+    private void savePrefs() {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putInt("resIndexV10", resIndex)
                 .putInt("fpsValue", fpsValue)
@@ -313,41 +300,9 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private LinearLayout choiceRow(String[] labels, Button[] buttons,
-                                   java.util.function.IntConsumer onPick) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < labels.length; i++) {
-            final int idx = i;
-            buttons[i] = choiceButton(labels[i]);
-            buttons[i].setOnClickListener(v -> {
-                gameMode = false; autoMode = false;
-                onPick.accept(idx);
-                saveSettings();
-                updateSelectionUi();
-            });
-            row.addView(buttons[i]);
-        }
-        return row;
-    }
-
-    private TextView sectionLabel(String text) {
-        TextView t = label(text, 15, true);
-        t.setPadding(dp(2), dp(16), 0, dp(5));
-        return t;
-    }
-
-    private TextView groupLabel(String text) {
-        TextView t = label(text.toUpperCase(Locale.US), 12, true);
-        t.setTextColor(colorAccent);
-        t.setLetterSpacing(0.08f);
-        t.setPadding(dp(2), dp(18), 0, 0);
-        return t;
-    }
-
     private void applyMode(int mode) {
         modeIndex = mode; gameMode = false;
-        audioIndex = RecorderService.AUDIO_BOTH; codecIndex = CODEC_AUTO;
+        codecIndex = CODEC_AUTO; // sound choice kept
         if (mode == MODE_SMOOTH) {
             autoMode = false;
             resIndex = resIndexForShortSideAtMost(720);
@@ -364,7 +319,7 @@ public class MainActivity extends Activity {
             applyAutoBest();
             bitrateIndex = 0;
         }
-        saveSettings(); updateSelectionUi();
+        savePrefs(); updateSelectionUi();
     }
 
     private void buildUi() {
@@ -448,6 +403,26 @@ public class MainActivity extends Activity {
         }
         root.addView(chipRow);
 
+        // Professional only: ONE sound line. No other settings UI;
+        // the app auto-selects size/FPS/codec/quality per mode.
+        TextView soundLabel = label("Sound", 15, true);
+        soundLabel.setPadding(dp(2), dp(20), 0, dp(4));
+        root.addView(soundLabel);
+        LinearLayout soundRow = new LinearLayout(this);
+        soundRow.setOrientation(LinearLayout.HORIZONTAL);
+        audioButtons = new Button[AUDIO_LABELS.length];
+        for (int i = 0; i < AUDIO_LABELS.length; i++) {
+            final int idx = AUDIO_OPTION_IDX[i];
+            audioButtons[i] = choiceButton(AUDIO_LABELS[i]);
+            audioButtons[i].setTextSize(12);
+            audioButtons[i].setOnClickListener(v -> {
+                audioIndex = idx;
+                savePrefs(); updateSelectionUi();
+            });
+            soundRow.addView(audioButtons[i]);
+        }
+        root.addView(soundRow);
+
         controlRow = new LinearLayout(this);
         controlRow.setOrientation(LinearLayout.HORIZONTAL);
         controlRow.setVisibility(View.GONE);
@@ -498,149 +473,7 @@ public class MainActivity extends Activity {
         recordingsContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(recordingsContainer);
 
-        settingsButton = new Button(this);
-        settingsButton.setText("Settings");
-        settingsButton.setAllCaps(false); settingsButton.setTextSize(16);
-        settingsButton.setTypeface(settingsButton.getTypeface(), Typeface.BOLD);
-        settingsButton.setMinHeight(dp(56));
-        settingsButton.setBackground(rounded(colorCard, 28));
-        settingsButton.setTextColor(Color.rgb(203,213,225));
-        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        setLp.setMargins(0, dp(18), 0, 0); settingsButton.setLayoutParams(setLp);
-        settingsButton.setOnClickListener(v -> {
-            boolean show = settingsCard.getVisibility() != View.VISIBLE;
-            settingsCard.setVisibility(show ? View.VISIBLE : View.GONE);
-            settingsButton.setText(show ? "Hide settings" : "Settings");
-        });
-        root.addView(settingsButton);
-
-        LinearLayout card = new LinearLayout(this);
-        settingsCard = card; card.setVisibility(View.GONE);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(cardBackground());
-        card.setPadding(dp(14), dp(2), dp(14), dp(16));
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.setMargins(0, dp(14), 0, 0);
-        card.setLayoutParams(cardLp);
-        root.addView(card);
-        TextView settingsTitle = label("Settings", 20, true);
-        settingsTitle.setPadding(dp(2), dp(14), 0, 0);
-        card.addView(settingsTitle);
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        autoButton = choiceButton("Use Auto");
-        autoButton.setOnClickListener(v -> applyMode(MODE_AUTO));
-        modeRow.addView(autoButton);
-        gameButton = choiceButton("Game Mode");
-        gameButton.setOnClickListener(v -> { boolean on=!gameMode; gameMode=on; autoMode=false;
-            if (on) { int[] a=autoBestChoice(); if(a!=null) resIndex=a[0];
-                fpsValue=fpsOptionAtMost(60); audioIndex=RecorderService.AUDIO_BOTH; bitrateIndex=0; codecIndex=CODEC_AUTO; }
-            saveSettings(); updateSelectionUi(); });
-        modeRow.addView(gameButton);
-        card.addView(modeRow);
-        card.addView(groupLabel("Video"));
-        card.addView(sectionLabel("Size"));
-        resButtons = new Button[resOptionIdx.length];
-        LinearLayout resRow1 = new LinearLayout(this);
-        resRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout resRow2 = new LinearLayout(this);
-        resRow2.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < resOptionIdx.length; i++) {
-            final int idx = resOptionIdx[i];
-            resButtons[i] = choiceButton(RES_LABELS[idx]);
-            resButtons[i].setOnClickListener(v -> {
-                gameMode = false; autoMode = false; resIndex = idx;
-                saveSettings(); updateSelectionUi();
-            });
-            (i < 3 ? resRow1 : resRow2).addView(resButtons[i]);
-        }
-        card.addView(resRow1); card.addView(resRow2);
-        card.addView(sectionLabel("Frame rate"));
-        fpsButtons = new Button[fpsOptions.length];
-        String[] fpsLabels = new String[fpsOptions.length];
-        for (int i = 0; i < fpsOptions.length; i++) fpsLabels[i] = fpsOptions[i] + " FPS";
-        // fps buttons in rows of 3 (90 FPS option added v0.2.16)
-        for (int start = 0; start < fpsLabels.length; start += 3) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            for (int i = start; i < Math.min(start + 3, fpsLabels.length); i++) {
-                final int idx = i;
-                fpsButtons[i] = choiceButton(fpsLabels[i]);
-                fpsButtons[i].setOnClickListener(v -> {
-                    gameMode = false; autoMode = false; fpsValue = fpsOptions[idx];
-                    saveSettings(); updateSelectionUi();
-                });
-                row.addView(fpsButtons[i]);
-            }
-            card.addView(row);
-        }
-        card.addView(groupLabel("Sound"));
-        card.addView(sectionLabel("Audio"));
-        audioButtons = new Button[AUDIO_LABELS.length];
-        LinearLayout audioRow1 = new LinearLayout(this);
-        audioRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout audioRow2 = new LinearLayout(this);
-        audioRow2.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < AUDIO_LABELS.length; i++) {
-            final int idx = AUDIO_OPTION_IDX[i];
-            audioButtons[i] = choiceButton(AUDIO_LABELS[i]);
-            audioButtons[i].setOnClickListener(v -> {
-                gameMode = false; autoMode = false; audioIndex = idx;
-                saveSettings(); updateSelectionUi();
-            });
-            (i < 2 ? audioRow1 : audioRow2).addView(audioButtons[i]);
-        }
-        card.addView(audioRow1); card.addView(audioRow2);
-        card.addView(groupLabel("Quality"));
-        card.addView(sectionLabel("Format"));
-        codecButtons = new Button[CODEC_LABELS.length];
-        card.addView(choiceRow(CODEC_LABELS, codecButtons, i -> codecIndex = i));
-        card.addView(sectionLabel("Video quality"));
-        String[] qualityLabels = {"Auto", "Low\nSmall file", "Balanced", "High\nBest quality"};
-        bitrateButtons = new Button[BITRATE_LABELS.length];
-        LinearLayout qualityRow1 = new LinearLayout(this);
-        qualityRow1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout qualityRow2 = new LinearLayout(this);
-        qualityRow2.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < qualityLabels.length; i++) {
-            final int idx = i;
-            bitrateButtons[i] = choiceButton(qualityLabels[i]);
-            bitrateButtons[i].setOnClickListener(v -> {
-                gameMode = false; autoMode = false; bitrateIndex = idx;
-                saveSettings(); updateSelectionUi();
-            });
-            (i < 2 ? qualityRow1 : qualityRow2).addView(bitrateButtons[i]);
-        }
-        card.addView(qualityRow1); card.addView(qualityRow2);
-        detailsButton = new Button(this);
-        detailsButton.setAllCaps(false); detailsButton.setTextSize(15);
-        detailsButton.setMinHeight(dp(52));
-        detailsButton.setBackground(rounded(colorUnselected, 28));
-        detailsButton.setTextColor(colorText);
-        LinearLayout.LayoutParams detLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        detLp.setMargins(dp(3), dp(20), dp(3), 0);
-        detailsButton.setLayoutParams(detLp);
-        detailsButton.setOnClickListener(v -> {
-            detailsShown = !detailsShown;
-            infoText.setVisibility(detailsShown ? View.VISIBLE : View.GONE);
-            detailsButton.setText(detailsShown ? "Hide phone details" : "Phone details");
-        });
-        detailsButton.setText("Phone details");
-        card.addView(detailsButton);
-        infoText = label("", 13, false);
-        infoText.setTextColor(colorSub);
-        infoText.setLineSpacing(0, 1.25f);
-        infoText.setPadding(dp(4), dp(12), dp(4), 0);
-        infoText.setVisibility(View.GONE);
-        card.addView(infoText);
-
-        TextView version = label("v0.2.16  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.17  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -795,7 +628,7 @@ public class MainActivity extends Activity {
         // could produce LESS bitrate than Auto (floor) at 720x1600@60.
         // Now floor scales with quality and bpp is raised for full
         // quality: H.264 0.06->0.075, HEVC 0.043->0.052.
-        // v0.2.16 research bpp: 720x1600@90 H.264 ~12-16 Mbps,
+        // v0.2.17 research bpp: 720x1600@90 H.264 ~12-16 Mbps,
         // native@60 ~16-20, 720@60 ~8-10. No FPS discount >60.
         double bpp = fps >= 90 ? (hevc ? 0.09 : 0.12)
                 : (hevc ? 0.07 : 0.10);
@@ -1184,7 +1017,7 @@ public class MainActivity extends Activity {
                 .append(") ").append(p.codecLabel).append(" @ ")
                 .append(p.fps).append(" FPS for smooth recording. ");
         } else if (codecIndex == CODEC_AUTO && p.codecActual == 1) {
-            warn.append("Format auto: HEVC for this size, smooth quality. ");
+            warn.append("Auto: HEVC for smooth quality. ");
         }
         if (p.fps < chosenFps) {
             warn.append("Recording auto-set to ").append(p.fps)
@@ -1208,68 +1041,21 @@ public class MainActivity extends Activity {
     }
 
     private void updateSelectionUi() {
-        int refresh = Math.round(displayRefreshRate());
         Plan p = computePlan();
-        Cap cap = analyseDevice()[p.codecActual][resIndex];
-        for (int i = 0; i < resButtons.length; i++) {
-            styleChoice(resButtons[i], resOptionIdx[i] == resIndex);
-            resButtons[i].setTextSize(13);
-            Cap rc = analyseDevice()[p.codecActual][resOptionIdx[i]];
-            resButtons[i].setText(RES_LABELS[resOptionIdx[i]] + "\n"
-                    + rc.width + "x" + rc.height);
-        }
-        int prevEffective = -1;
-        for (int i = 0; i < fpsButtons.length; i++) {
-            int option = fpsOptions[i];
-            styleChoice(fpsButtons[i], option == fpsValue);
-            int effective = snapFpsToDivisor(option, refresh, cap.encoderMaxFps);
-            boolean enabled = effective > prevEffective;
-            fpsButtons[i].setEnabled(enabled);
-            fpsButtons[i].setAlpha(enabled ? 1f : 0.4f);
-            fpsButtons[i].setTextSize(14);
-            fpsButtons[i].setText(option + " FPS");
-            prevEffective = Math.max(prevEffective, effective);
-        }
         for (int i = 0; i < audioButtons.length; i++) {
             styleChoice(audioButtons[i], AUDIO_OPTION_IDX[i] == audioIndex);
         }
-        if (autoButton != null) styleChoice(autoButton, autoMode);
-        if (gameButton != null) styleChoice(gameButton, gameMode);
-        for (int i = 0; i < bitrateButtons.length; i++) {
-            styleChoice(bitrateButtons[i], i == bitrateIndex);
-        }
-        for (int i = 0; i < codecButtons.length; i++) {
-            styleChoice(codecButtons[i], i == codecIndex);
-        }
-        String modeName = gameMode ? "Game" : modeIndex == MODE_SMOOTH ? "Smooth"
-                : modeIndex == MODE_QUALITY ? "Quality" : autoMode ? "Auto" : "Custom";
+        String modeName = modeIndex == MODE_SMOOTH ? "Smooth"
+                : modeIndex == MODE_QUALITY ? "Quality" : "Auto";
         heroSummary.setText(modeName + "  \u2022  " + p.width + " x " + p.height
                 + "  \u2022  " + p.fps + " FPS");
         heroNote.setText(p.warning);
         heroNote.setVisibility(p.warning.isEmpty() ? View.GONE : View.VISIBLE);
         if (modeButtons != null) {
             for (int i = 0; i < modeButtons.length; i++) {
-                styleChoice(modeButtons[i], i == modeIndex && !gameMode);
+                styleChoice(modeButtons[i], i == modeIndex);
             }
         }
-        int[] disp = displaySize();
-        StringBuilder sb = new StringBuilder();
-        sb.append("Screen: ").append(disp[0]).append("x").append(disp[1])
-          .append(" @ ").append(refresh).append(" Hz\n");
-        sb.append(autoMode ? "Auto\n" : gameMode ? "Game Mode\n" : "Custom\n");
-        if (gameMode) sb.append("Game Mode: ON\n");
-        sb.append("Record: ").append(RES_LABELS[p.resActual]).append(" (")
-          .append(p.width).append("x").append(p.height).append(") ")
-          .append(p.codecLabel).append(" @ ").append(p.fps).append(" FPS, ~")
-          .append(String.format(Locale.US, "%.0f",
-                  p.bitrate / 8.0 * 60 / 1_000_000.0))
-          .append(" MB/min max, ")
-          .append(audioIndex == RecorderService.AUDIO_BOTH ? "System + Mic"
-                  : audioIndex == RecorderService.AUDIO_INTERNAL ? "System"
-                  : audioIndex == RecorderService.AUDIO_MIC ? "Mic" : "None");
-        sb.append("\nv0.2.16 mockup v2: Auto / Smooth 90 / Quality 60.");
-        if (!p.warning.isEmpty()) sb.append("\n").append(p.warning);
-        infoText.setText(sb.toString());
         refreshState();
     }
 
@@ -1298,28 +1084,13 @@ public class MainActivity extends Activity {
         }
         if (!recording && !countingDown) minimisedForRecording = false;
         boolean busy = recording || countingDown;
-        if (!busy && fpsButtons != null && fpsButtons.length > 0
-                && !fpsButtons[0].isEnabled()) {
-            // Recording just ended: restore sustainable FPS buttons.
-            updateSelectionUi();
-            return;
-        }
         controlRow.setVisibility(recording ? View.VISIBLE : View.GONE);
         recordButton.setEnabled(!busy);
         recordButton.setAlpha(busy ? 0.45f : 1f);
         pauseButton.setEnabled(recording);
         stopButton.setEnabled(recording);
         pauseButton.setText(RecorderService.isPaused() ? "Resume" : "Pause");
-        for (Button b : resButtons) b.setEnabled(!busy);
-        if (busy) {
-            for (Button b : fpsButtons) b.setEnabled(false);
-        }
         for (Button b : audioButtons) b.setEnabled(!busy);
-        for (Button b : bitrateButtons) b.setEnabled(!busy);
-        for (Button b : codecButtons) b.setEnabled(!busy);
-        if (settingsButton != null) settingsButton.setEnabled(!busy);
-        if (autoButton != null) autoButton.setEnabled(!busy);
-        if (gameButton != null) gameButton.setEnabled(!busy);
         if (modeButtons != null) for (Button b : modeButtons) b.setEnabled(!busy);
         if (recording) {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
@@ -1361,7 +1132,7 @@ public class MainActivity extends Activity {
                         "Internal audio needs Android 10+ — recording without audio",
                         Toast.LENGTH_LONG).show();
             }
-            saveSettings();
+            savePrefs();
             updateSelectionUi();
         }
         if (audioIndex != RecorderService.AUDIO_NONE
@@ -1383,7 +1154,7 @@ public class MainActivity extends Activity {
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         if (!granted) {
             audioIndex = RecorderService.AUDIO_NONE;
-            saveSettings();
+            savePrefs();
             updateSelectionUi();
             Toast.makeText(this,
                     "Microphone permission denied — recording without audio",

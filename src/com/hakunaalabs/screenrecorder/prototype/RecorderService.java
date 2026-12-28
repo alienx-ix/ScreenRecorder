@@ -53,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1MB Recorder v0.2.16: Direct recording, professional device-probed algorithm.
+ * 1MB Recorder v0.2.17: Direct recording, professional device-probed algorithm.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
@@ -488,7 +488,7 @@ public class RecorderService extends Service {
         muxer = new MediaMuxer(tempFile.getAbsolutePath(),
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
 
-        config = (gameMode ? "Game Mode, " : "")
+        config = ""
                 + codecEffectiveLabel + " " + width + "x" + height
                 + (width > height ? " (landscape)" : " (portrait)")
                 + ", encoder " + encoderNameEffective
@@ -563,7 +563,7 @@ public class RecorderService extends Service {
         return createPreferredEncoder(mime, width, height, fps);
     }
 
-    /** v0.2.16: score EVERY encoder for exact size+rate. Old code
+    /** v0.2.17: score EVERY encoder for exact size+rate. Old code
      *  broke on first hardware encoder even if it rejected the size. */
     private MediaCodec createPreferredEncoder(String mime, int w, int h, int f)
             throws IOException {
