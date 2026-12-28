@@ -1,4 +1,4 @@
-v0.2.17 PROFESSIONAL ONLY: Settings UI removed entirely; dark home circle record, Auto/Smooth/Quality chips, one Sound line (System+Mic/System/Mic/None), Recent; app auto-selects size/FPS/codec/quality (Auto stable, Smooth 720@90 guarded, Quality 1080@60 guarded). Earlier:
+v0.2.18 PROFESSIONAL ONLY: Settings UI removed entirely; dark home circle record, Auto/Smooth/Quality chips, one Sound line (System+Mic/System/Mic/None), Recent; app auto-selects size/FPS/codec/quality (Auto stable, Smooth 720@90 guarded, Quality 1080@60 guarded). Earlier:
 # 1MB Recorder
 
 Hardware-direct Android screen recorder — real FPS, no fake frames.
@@ -164,3 +164,6 @@ committed.
 - Package: `com.hakunaalabs.screenrecorder.prototype` (final Play
   package still to be decided)
 - minSdk 24, targetSdk 36
+
+
+v0.2.18: hybrid vera algorithm — Mic/None MediaRecorder Surface engine full screen 60 FPS, Smooth 720@90 target, Quality 1080@60 high bitrate; System/Both Direct engine. Simple dark home, no Settings UI.

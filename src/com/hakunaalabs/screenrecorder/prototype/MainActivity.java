@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     private static final int[] RES_SHORT_SIDE = {1440, 1080, 960, 720, 640, 480};
     private static final String[] RES_LABELS =
             {"2K", "1080", "960", "720", "640", "480"};
-    private static final int AUTO_BEST_VERSION = 37; // v0.2.17 professional only, Auto re-apply
+    private static final int AUTO_BEST_VERSION = 38; // v0.2.18 new MediaRecorder engine, Auto full screen
     private static final int MODE_AUTO=0, MODE_SMOOTH=1, MODE_QUALITY=2;
     // Codec mode: 0 = Auto (app picks best per size), 1 = H.264, 2 = HEVC.
     private static final int CODEC_AUTO = 0, CODEC_H264_MODE = 1, CODEC_HEVC_MODE = 2;
@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
             // Upgrade: simple Auto is the safe default.
             gameMode = false; autoMode = true; modeIndex = MODE_AUTO;
             if (applyAutoBest()) {
-                audioIndex = RecorderService.AUDIO_BOTH; bitrateIndex = 0;
+                audioIndex = RecorderService.AUDIO_MIC; bitrateIndex = 2;
                 autoBestVersion = AUTO_BEST_VERSION;
                 savePrefs();
             }
@@ -313,11 +313,11 @@ public class MainActivity extends Activity {
             autoMode = false;
             resIndex = resOptionIdx.length > 0 ? resOptionIdx[0] : 1;
             fpsValue = fpsOptionAtMost(60);
-            bitrateIndex = 2; // Balanced
+            bitrateIndex = 3; // High quality
         } else {
             autoMode = true;
             applyAutoBest();
-            bitrateIndex = 0;
+            bitrateIndex = 2; // Balanced full screen
         }
         savePrefs(); updateSelectionUi();
     }
@@ -473,7 +473,7 @@ public class MainActivity extends Activity {
         recordingsContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(recordingsContainer);
 
-        TextView version = label("v0.2.17  \u2022  under 1 MB", 13, false);
+        TextView version = label("v0.2.18  \u2022  under 1 MB", 13, false);
         version.setTextColor(Color.rgb(71,85,105));
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, dp(22), 0, 0);
@@ -921,14 +921,13 @@ public class MainActivity extends Activity {
     }
 
     private boolean applyAutoBest() {
-        int[] auto = autoBestChoice();
-        if (auto == null) return false;
-        resIndex = auto[0];
-        codecIndex = CODEC_AUTO;
-        // v0.2.14: Auto is stable 60 max. Old code set 90/120 when
-        // cleanFps was 90/120, so Auto itself caused lag.
-        fpsValue = fpsOptionAtMost(Math.min(60, auto[2]));
-        bitrateIndex = 0;  // Auto quality
+        // v0.2.18 vera algorithm: Auto = full native screen @ 60 FPS
+        // on the new MediaRecorder engine (Mic/None). System sound
+        // keeps the Direct engine; guard fallback stays plain.
+        resIndex = resOptionIdx.length > 0 ? resOptionIdx[0] : 1;
+        codecIndex = CODEC_H264_MODE;
+        fpsValue = fpsOptionAtMost(60);
+        bitrateIndex = 2;  // Balanced quality
         return true;
     }
 
@@ -957,6 +956,21 @@ public class MainActivity extends Activity {
     private Plan computePlan() {
         Plan p = new Plan();
         p.wantedFps = fpsValue;
+        if (audioIndex == RecorderService.AUDIO_MIC
+                || audioIndex == RecorderService.AUDIO_NONE) {
+            // New MediaRecorder engine plan: target shown honestly,
+            // service fallback auto-adjusts with a plain note.
+            int[] disp = displaySize();
+            int[] sz = sizeForRes(resIndex, disp[0], disp[1], 2, 2);
+            p.width = sz[0]; p.height = sz[1];
+            p.fps = fpsValue; p.resActual = resIndex;
+            p.codecActual = 0; p.codecLabel = "H.264";
+            p.bitrate = Math.min(20_000_000, guardedBitrate(p.width, p.height,
+                    p.fps, false, BITRATE_FACTORS[bitrateIndex], audioIndex,
+                    false, -1));
+            p.warning = "";
+            return p;
+        }
         int refresh = Math.round(displayRefreshRate());
         int firstCodec = effectiveCodec(resIndex, fpsValue);
         int[] codecs = new int[]{firstCodec, 1 - firstCodec};
@@ -1048,7 +1062,10 @@ public class MainActivity extends Activity {
         String modeName = modeIndex == MODE_SMOOTH ? "Smooth"
                 : modeIndex == MODE_QUALITY ? "Quality" : "Auto";
         heroSummary.setText(modeName + "  \u2022  " + p.width + " x " + p.height
-                + "  \u2022  " + p.fps + " FPS");
+                + "  \u2022  " + p.fps + " FPS  \u2022  "
+                + ((audioIndex == RecorderService.AUDIO_MIC
+                        || audioIndex == RecorderService.AUDIO_NONE)
+                        ? "New engine" : "System sound engine"));
         heroNote.setText(p.warning);
         heroNote.setVisibility(p.warning.isEmpty() ? View.GONE : View.VISIBLE);
         if (modeButtons != null) {
@@ -1096,7 +1113,8 @@ public class MainActivity extends Activity {
             long elapsed = RecorderService.elapsedActiveMs() / 1000;
             statusText.setText((RecorderService.isPaused() ? "Paused  " : "Recording  ")
                     + String.format(Locale.US, "%02d:%02d", elapsed / 60, elapsed % 60)
-                    + (RecorderService.isPaused() ? ""
+                    + (RecorderService.isPaused()
+                            || RecorderService.currentConfig().contains("New engine") ? ""
                             : "   Live FPS: " + String.format(Locale.US, "%.0f",
                                     RecorderService.liveFps()))
                     + "\n" + RecorderService.currentConfig());

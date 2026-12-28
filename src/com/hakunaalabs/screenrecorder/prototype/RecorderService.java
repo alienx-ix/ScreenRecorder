@@ -21,6 +21,7 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.media.MediaFormat;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
@@ -53,7 +54,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 1MB Recorder v0.2.17: Direct recording, professional device-probed algorithm.
+ * 1MB Recorder v0.2.18: hybrid vera algorithm. Mic/None = MediaRecorder
+ * Surface engine (full screen smooth); System/Both = Direct MediaCodec.
  * MediaProjection -> VirtualDisplay -> MediaCodec input Surface ->
  * MediaMuxer, with optional AAC audio (internal playback capture,
  * microphone, or both mixed) muxed into the same MP4.
@@ -150,6 +152,9 @@ public class RecorderService extends Service {
     private AudioRecord micRecord;
     private AudioRecord internalRecord;
     private MediaMuxer muxer;
+    private MediaRecorder mediaRecorder;
+    private boolean useMediaRecorder = false;
+    private int requestedBitrate = 0;
     private Surface inputSurface;
     private HandlerThread encoderThread;
     private Thread videoDrainThread;
@@ -351,6 +356,8 @@ public class RecorderService extends Service {
         requestedWidth = width;
         requestedHeight = height;
         fps = intent.getIntExtra(EXTRA_FPS, 60);
+        requestedBitrate = intent.getIntExtra(EXTRA_BITRATE, 0);
+        useMediaRecorder = false; mediaRecorder = null;
         wantedFps = intent.getIntExtra(EXTRA_WANTED_FPS, fps);
         codecRequested = intent.getIntExtra(EXTRA_CODEC, CODEC_H264);
         gameMode = intent.getBooleanExtra(EXTRA_GAME_MODE, false);
@@ -456,6 +463,11 @@ public class RecorderService extends Service {
         Handler handler = new Handler(encoderThread.getLooper());
         stage = "register projection callback";
         projection.registerCallback(projectionCallback, handler);
+        if (audioModeEffective == AUDIO_MIC
+                || audioModeEffective == AUDIO_NONE) {
+            beginMediaRecorder(handler);
+            return;
+        }
 
         // 3) Hardware video encoder with a Surface input, with fallback
         //    chain if the encoder rejects the requested size/keys.
@@ -530,6 +542,159 @@ public class RecorderService extends Service {
 
         // Refresh the notification with the final config (fallback size).
         updateNotification();
+    }
+
+
+    // ---- v0.2.18 NEW ENGINE: MediaRecorder Surface (HBRecorder style).
+    // Android owns frame timing/encode/mux; app load is minimal.
+    // Mic/None only: playback capture cannot feed MediaRecorder, so
+    // System/Both keep the Direct MediaCodec engine below.
+    private void beginMediaRecorder(Handler handler) throws IOException {
+        useMediaRecorder = true;
+        stage = "MediaRecorder prepare";
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+                .format(new Date());
+        displayName = "ScreenRecord_" + stamp + ".mp4";
+        File dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
+        if (dir == null) dir = getFilesDir();
+        if (!dir.exists()) dir.mkdirs();
+        tempFile = new File(dir, displayName);
+        int reqW = width, reqH = height, reqFps = fps;
+        java.util.List<int[]> attempts = new java.util.ArrayList<>();
+        attempts.add(new int[]{reqW, reqH, reqFps});
+        if (reqFps > 60) attempts.add(new int[]{reqW, reqH, 60});
+        if (reqFps > 30) attempts.add(new int[]{reqW, reqH, 30});
+        int[][] ladder = {{720,1600},{640,1422},{480,1066}};
+        // Aspect-true ladder from requested size.
+        for (int shortSide : new int[]{720, 640, 480}) {
+            int curShort = Math.min(reqW, reqH);
+            if (shortSide >= curShort) continue;
+            double scale = (double) shortSide / curShort;
+            int w = (int) Math.round(reqW * scale) & ~1;
+            int h = (int) Math.round(reqH * scale) & ~1;
+            attempts.add(new int[]{w, h, Math.min(reqFps, 60)});
+            attempts.add(new int[]{w, h, 30});
+        }
+        Exception last = null;
+        for (int[] a : attempts) {
+            try {
+                width = a[0]; height = a[1]; fps = a[2];
+                actualBitrate = Math.min(20_000_000, (a == attempts.get(0) && requestedBitrate > 0)
+                        ? requestedBitrate
+                        : MainActivity.guardedBitrate(width, height, fps,
+                                false, bitrateFactor, audioModeEffective,
+                                false, -1));
+                mediaRecorder = new MediaRecorder();
+                if (audioModeEffective == AUDIO_MIC) {
+                    mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+                }
+                mediaRecorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
+                mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+                if (audioModeEffective == AUDIO_MIC) {
+                    mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                    mediaRecorder.setAudioChannels(2);
+                    mediaRecorder.setAudioSamplingRate(48000);
+                    mediaRecorder.setAudioEncodingBitRate(128000);
+                }
+                mediaRecorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+                mediaRecorder.setVideoSize(width, height);
+                mediaRecorder.setVideoFrameRate(fps);
+                mediaRecorder.setVideoEncodingBitRate(actualBitrate);
+                int hint = startRotation == 1 ? 90 : startRotation == 2 ? 180
+                        : startRotation == 3 ? 270 : 0;
+                mediaRecorder.setOrientationHint(hint);
+                mediaRecorder.setOutputFile(tempFile.getAbsolutePath());
+                mediaRecorder.prepare();
+                inputSurface = mediaRecorder.getSurface();
+                int dens = reqW > 0 ? Math.max(120, baseDensityDpi * width / reqW)
+                        : baseDensityDpi;
+                stage = "create virtual display";
+                virtualDisplay = projection.createVirtualDisplay(
+                        "ScreenRecorder", width, height, dens,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        inputSurface, null, handler);
+                if (virtualDisplay == null) throw new IOException("VirtualDisplay is null");
+                stage = "MediaRecorder start";
+                mediaRecorder.start();
+                if (width != reqW || height != reqH || fps != reqFps) {
+                    guardNote = "Auto-adjusted to " + width + "x" + height
+                            + " @ " + fps + " FPS for smooth recording.";
+                }
+                config = width + "x" + height + " \u2022 " + fps + " FPS \u2022 "
+                        + audioModeLabel(audioModeEffective) + " \u2022 New engine";
+                accumulatedActiveMs = 0;
+                activeSinceElapsed = SystemClock.elapsedRealtime();
+                recording = true;
+                updateNotification();
+                return;
+            } catch (Exception e) {
+                last = e;
+                try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) { }
+                virtualDisplay = null;
+                try { if (mediaRecorder != null) { mediaRecorder.reset(); mediaRecorder.release(); } } catch (Exception ignored) { }
+                mediaRecorder = null;
+            }
+        }
+        throw new IOException("MediaRecorder failed: " + describe(last));
+    }
+
+    private void finishMediaRecorder() {
+        if (!finished.compareAndSet(false, true)) return;
+        long sizeBytes = (tempFile != null && tempFile.exists()) ? tempFile.length() : 0;
+        double durationSec = accumulatedActiveMs / 1000.0;
+        double fpsOut = 0; int outW = width, outH = height;
+        if (sizeBytes > 0) {
+            MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+            try {
+                mmr.setDataSource(tempFile.getAbsolutePath());
+                String d = mmr.extractMetadata(
+                        MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (d != null) durationSec = Long.parseLong(d) / 1000.0;
+                String w = mmr.extractMetadata(
+                        MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+                String h = mmr.extractMetadata(
+                        MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+                if (w != null) outW = Integer.parseInt(w);
+                if (h != null) outH = Integer.parseInt(h);
+                if (Build.VERSION.SDK_INT >= 28) {
+                    String fc = mmr.extractMetadata(
+                            MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT);
+                    if (fc != null && durationSec > 0) {
+                        fpsOut = Long.parseLong(fc) / durationSec;
+                    }
+                }
+                if (fpsOut <= 0) {
+                    String cf = mmr.extractMetadata(
+                            MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE);
+                    if (cf != null) fpsOut = Double.parseDouble(cf);
+                }
+            } catch (Exception ignored) { }
+            try { mmr.release(); } catch (Exception ignored) { }
+        }
+        boolean published = sizeBytes > 0 && publishToMovies();
+        if (published) {
+            String result = "Saved \u2022 " + outW + "x" + outH
+                    + (fpsOut > 0 ? " \u2022 " + String.format(Locale.US, "%.1f", fpsOut) + " FPS" : "")
+                    + " \u2022 " + String.format(Locale.US, "%.1f", durationSec) + " s"
+                    + " \u2022 " + String.format(Locale.US, "%.1f", sizeBytes / 1_000_000.0) + " MB";
+            String note = !guardNote.isEmpty() ? guardNote : audioWarning;
+            if (!note.isEmpty()) result += "\n" + note;
+            lastResult = result; lastError = "";
+        } else {
+            lastResult = "";
+            lastError = "Recording produced no usable video. Try again and record moving content.";
+            if (tempFile != null && tempFile.exists()) tempFile.delete();
+        }
+        try {
+            if (projection != null) {
+                projection.unregisterCallback(projectionCallback);
+                projection.stop();
+            }
+        } catch (Exception ignored) { }
+        projection = null;
+        if (encoderThread != null) { encoderThread.quitSafely(); encoderThread = null; }
+        recording = false; paused = false; config = "";
+        stopForeground(true); stopSelf();
     }
 
     /**
@@ -1387,12 +1552,22 @@ public class RecorderService extends Service {
     private synchronized void pauseRecording() {
         if (!recording || paused || stopping.get()) return;
         accumulatedActiveMs += SystemClock.elapsedRealtime() - activeSinceElapsed;
+        if (useMediaRecorder && mediaRecorder != null
+                && Build.VERSION.SDK_INT >= 24) {
+            try { mediaRecorder.pause(); } catch (Exception ignored) { }
+        }
         paused = true;
         updateNotification();
     }
 
     private synchronized void resumeRecording() {
         if (!recording || !paused || stopping.get()) return;
+        if (useMediaRecorder && mediaRecorder != null
+                && Build.VERSION.SDK_INT >= 24) {
+            try { mediaRecorder.resume(); } catch (Exception ignored) { }
+            activeSinceElapsed = SystemClock.elapsedRealtime();
+            paused = false; updateNotification(); return;
+        }
         // Ask for a sync frame; video drain discards until it arrives.
         waitingForKeyFrame = true;
         try {
@@ -1419,6 +1594,15 @@ public class RecorderService extends Service {
             discardUntilEos = true;
         }
         paused = false;
+        if (useMediaRecorder) {
+            try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) { }
+            virtualDisplay = null;
+            try { if (mediaRecorder != null) mediaRecorder.stop(); } catch (Exception ignored) { }
+            try { if (mediaRecorder != null) { mediaRecorder.reset(); mediaRecorder.release(); } } catch (Exception ignored) { }
+            mediaRecorder = null;
+            finishMediaRecorder();
+            return;
+        }
         // Stop new frames first, then tell the encoders to flush.
         try { if (virtualDisplay != null) virtualDisplay.release(); }
         catch (Exception ignored) { }
@@ -1554,6 +1738,8 @@ public class RecorderService extends Service {
         unregisterThermalGuard();
         // Best-effort cleanup so a failed start never leaves a zombie.
         try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Exception ignored) { }
+        try { if (mediaRecorder != null) { mediaRecorder.reset(); mediaRecorder.release(); } } catch (Exception ignored) { }
+        mediaRecorder = null;
         flushMuxer();
         try { if (encoder != null) { encoder.stop(); encoder.release(); } } catch (Exception ignored) { }
         releaseAudioQuietly();
@@ -1641,8 +1827,8 @@ public class RecorderService extends Service {
                         ? width + "x" + height + " @ " + fps + " FPS" : config)
                         + (paused ? "  \u2022  Paused " + String.format(Locale.US, "%02d:%02d",
                                 elapsedSec / 60, elapsedSec % 60)
-                                : "  \u2022  Live FPS " + String.format(Locale.US, "%.0f",
-                                        liveFps())))
+                                : (useMediaRecorder ? "" : "  \u2022  Live FPS "
+                                        + String.format(Locale.US, "%.0f", liveFps()))))
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
