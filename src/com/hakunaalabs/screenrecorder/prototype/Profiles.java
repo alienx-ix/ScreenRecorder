@@ -305,7 +305,8 @@ final class Profiles {
                         pref.getInt("learn10."+old+".ok",-1)>=0||pref.getInt(oldSmooth,-1)>=0||
                         pref.getInt("learn10."+oldSmooth+".ok",-1)>=0;
             }
-            if(Policy.recent(System.currentTimeMillis(),pref.getLong(realKey(screen,s,this)+".factorAt",0)))liveFactor=Math.max(.45,Math.min(1.08,pref.getFloat(realKey(screen,s,this)+".factor",1f)));
+            long factorAge=System.currentTimeMillis()-pref.getLong(realKey(screen,s,this)+".factorAt",0);
+            if(factorAge>=0&&factorAge<=1800000L)liveFactor=Math.max(.45,Math.min(1.08,Policy.decayedFactor(factorAge,pref.getFloat(realKey(screen,s,this)+".factor",1f))));
             String benchKey=realKey(screen,s,this)+".bench."+screen.maxHz+"."+s.audio;
             long benchmarkAge=System.currentTimeMillis()-pref.getLong(benchKey+".benchAt",0);
             if(s.mode!=CUSTOM&&benchmarkAge>=0&&benchmarkAge<=1800000L){
@@ -317,7 +318,7 @@ final class Profiles {
             String real=realKey(screen,s,this);
             long realAge=System.currentTimeMillis()-pref.getLong(real+".at",0);
             if(s.mode!=CUSTOM&&realAge>=0&&realAge<=1800000L){
-                liveMeasured=pref.getFloat(real+".fps",0);
+                liveMeasured=Policy.decayedLive(realAge,pref.getFloat(real+".fps",0),rate);
                 if(s.mode==SMOOTH)liveStability=Math.max(.60,Math.min(1.,pref.getFloat(real+".stability",1f)));
             }
             long measuredAge=System.currentTimeMillis()-pref.getLong(memoryKey(screen)+".measuredAt",0);

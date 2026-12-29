@@ -540,9 +540,9 @@ public final class PolicyTest {
         check("startup attempts direct before GPU",!compact912.get(0).rotated);
         check("strict candidates remain direct only",Policy.smoothAttempts(Arrays.asList(prior912,d912),true).stream().noneMatch(q->q.rotated||!q.hardware));
         // v0.2.24 ultra-smooth ranked ideas
-        check("lean smooth AVC 640p120",Policy.bitrate(640,1422,120,false,false,true)==9282816);
-        check("lean smooth HEVC 640p120",Policy.bitrate(640,1422,120,true,false,true)==6497971);
-        check("lean only above 60",Policy.bitrate(720,1600,60,false,false,true)==Policy.bitrate(720,1600,60,false,false));
+        check("balanced smooth AVC 640p120",Policy.bitrate(640,1422,120,false,false,true)==10675238);
+        check("balanced smooth HEVC 640p120",Policy.bitrate(640,1422,120,true,false,true)==7426253);
+        check("balanced only above 60",Policy.bitrate(720,1600,60,false,false,true)==Policy.bitrate(720,1600,60,false,false));
         check("quality bitrate unchanged",Policy.bitrate(1080,2400,60,false,true,true)==Policy.bitrate(1080,2400,60,false,true));
         check("steady divisor 120 jitter 84",Policy.steadyDivisorRate(120,84.2,120)==60);
         check("steady divisor 90 panel",Policy.steadyDivisorRate(90,50,90)==45);
@@ -557,6 +557,22 @@ public final class PolicyTest {
         check("640 HEVC beats larger AVC same band",Policy.compareSmooth(hevc640,avc720,0,1080,120)<0);
         hevc640.configured=-1;hevc640.probe=true;
         check("speculative 640 HEVC not proven",!Policy.provenDirect640Hevc(hevc640));
+        // v0.2.25 Smooth excellent fix: Alien 480p62.4 case
+        Policy.Candidate alien480=profile("c2.qti.hevc.encoder",480,120,1,true);alien480.configured=0;
+        Policy.Candidate alien720=profile("c2.qti.hevc.encoder",720,120,0,true);alien720.configured=0;
+        Policy.Candidate alien640=profile("c2.qti.hevc.encoder",640,120,0,true);alien640.configured=0;
+        check("Alien case 720 beats 480 small band diff",Policy.compareSmooth(alien720,alien480,0,1080,120)<0);
+        check("Alien case 640 beats 480 small band diff",Policy.compareSmooth(alien640,alien480,0,1080,120)<0);
+        alien480.liveMeasured=95;alien480.liveStability=.95;
+        check("480 strong live proof waives floor",Policy.smoothBand(alien480)==Policy.fpsBand(Policy.sustainableRate(alien480)));
+        Policy.Candidate steady720=profile("c2.qti.hevc.encoder",720,60,2,true);steady720.configured=0;
+        Policy.Candidate jitter480=profile("c2.qti.hevc.encoder",480,120,1,true);jitter480.configured=0;
+        check("steady capped 720p60 beats 480 leftover",Policy.compareSmooth(steady720,jitter480,0,1080,60)<0);
+        check("decayed live fresh unchanged",Policy.decayedLive(300000,50,120)==50);
+        check("decayed live stale recovers toward advertised",Policy.decayedLive(1800000,50,120)>90);
+        check("decayed live expired zero",Policy.decayedLive(1800001,50,120)==0);
+        check("decayed factor stale toward 1",Policy.decayedFactor(1800000,.6)==1.);
+        check("balanced bitrate between lean and original",Policy.bitrate(640,1422,120,false,false,true)>9282816&&Policy.bitrate(640,1422,120,false,false,true)<Policy.bitrate(640,1422,120,false,false));
         System.out.println("PASS " + count + " policy checks");
     }
 }

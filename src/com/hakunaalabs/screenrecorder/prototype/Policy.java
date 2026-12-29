@@ -30,7 +30,7 @@ final class Policy {
     static int bitrate(int w, int h, int fps, boolean hevc, boolean quality, boolean smooth) {
         double effective = Math.min(fps, 60) + .70 * Math.max(0, fps - 60);
         double bpp = quality ? (hevc ? .13 : .18)
-                : smooth && fps>60 ? (hevc ? .07 : .10)
+                : smooth && fps>60 ? (hevc ? .08 : .115)
                 : (hevc ? .09 : .13);
         return (int)Math.round(Math.max(2000000, Math.min(w * (double)h * effective * bpp, 160000000)));
     }
@@ -39,6 +39,33 @@ final class Policy {
     static boolean provenDirect640Hevc(Candidate c){
         return c.hardware&&!c.unverifiedHardware&&!c.rotated&&!c.benchImpact&&c.hevc()
                 &&c.edge()==640&&c.rate>60&&trusted(c)&&sustainableRate(c)>=60;
+    }
+    // Size floor: sub-640 Smooth candidates carry an FPS-band penalty so a
+    // small estimated-rate edge cannot beat a usable 640/720 picture.
+    // Only strong live proof (>=85fps, stable) waives it; 480 remains a
+    // configure-failure / strong-proof fallback, never the easy winner.
+    static int smoothBand(Candidate c){
+        int band=fpsBand(sustainableRate(c));
+        boolean strong=c.liveMeasured>=85&&c.liveStability>=.90;
+        if(strong||c.rate<=60)return band;
+        if(c.edge()<540)return band-4;
+        if(c.edge()<640)return band-2;
+        return band;
+    }
+    // Stale live evidence decays toward the advertised-evidence estimate
+    // instead of hard-expiring / permanently blocking a larger size.
+    static double decayedLive(long ageMs,double measured,int rate){
+        if(measured<=0||ageMs<0||ageMs>1800000L)return 0;
+        if(ageMs<=600000L)return measured;
+        double w=(ageMs-600000L)/1200000L; // 10..30 min
+        double advertised=rate*.85;
+        return measured*(1-w)+Math.max(measured,advertised)*w;
+    }
+    static double decayedFactor(long ageMs,double factor){
+        if(ageMs<0||ageMs>1800000L)return 1.;
+        if(ageMs<=600000L)return factor;
+        double w=(ageMs-600000L)/1200000L;
+        return factor*(1-w)+1.*w;
     }
     // Steady divisor fallback: largest clean divisor of panel Hz that the
     // observed cadence can sustain, below the jittery target. 0 = none.
@@ -213,8 +240,15 @@ final class Policy {
         // A synthetic test pin must not override real capture evidence.
         // Smooth: prioritize estimated/measured sustainable motion FIRST.
         // Round into small FPS bands so comparable rates favor sharpness.
-        if(cmp==0)cmp=Integer.compare(fpsBand(sustainableRate(b)),fpsBand(sustainableRate(a)));
-        if(cmp==0)cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
+        // Direct route wins only at comparable motion; a proven much
+        // faster path is not sacrificed merely for route.
+        if(cmp==0&&Math.abs(smoothBand(a)-smoothBand(b))<=2)
+            cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
+        // Steady capped target (<=60): larger picture first when both can
+        // sustain it -- steady 720p60 beats jittery 480p120 leftovers.
+        if(cmp==0&&targetRate<=60&&sustainableRate(a)>=48&&sustainableRate(b)>=48)
+            cmp=Integer.compare(b.edge(),a.edge());
+        if(cmp==0)cmp=Integer.compare(smoothBand(b),smoothBand(a));
         if(cmp==0)cmp=Boolean.compare(provenDirect640Hevc(b),provenDirect640Hevc(a));
         if(cmp==0)cmp=Integer.compare(b.edge(),a.edge());
         if(cmp==0)cmp=Boolean.compare(b.benchKnown,a.benchKnown);
@@ -396,7 +430,10 @@ final class Policy {
     static int compareAuto(Candidate a,Candidate b,int codec,int targetEdge,int targetRate) {
         int cmp=Boolean.compare(b.hardware,a.hardware);
         if(cmp==0)cmp=Boolean.compare(a.benchImpact,b.benchImpact);
-        if(cmp==0)cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
+        // Direct route wins only at comparable motion; a proven much
+        // faster path is not sacrificed merely for route.
+        if(cmp==0&&Math.abs(smoothBand(a)-smoothBand(b))<=2)
+            cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
         // Don't sacrifice HD for nominal FPS while an HD hardware candidate exists.
         int floor=Math.min(targetEdge,Math.max(480,(int)Math.ceil(targetEdge*2./3)));
         if(cmp==0)cmp=Boolean.compare(b.edge()>=floor,a.edge()>=floor);

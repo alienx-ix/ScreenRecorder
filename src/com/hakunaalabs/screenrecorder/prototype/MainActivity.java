@@ -114,7 +114,7 @@ public final class MainActivity extends Activity {
         
         LinearLayout brand=put(header,box(true),0,-2,0,1);
         TextView title=add(brand,text("1MB Recorder",21,WHITE,true),-1,-2);
-        put(brand,text("STUDIO   /   0.2.24",10,DIM,true),-1,-2,3,0);
+        put(brand,text("STUDIO   /   0.2.25",10,DIM,true),-1,-2,3,0);
         title.setLetterSpacing(-.025f);
         settingsButton=icon(header,TUNE,WHITE,48);
         settingsButton.setBackground(shape(PANEL,23));settingsButton.setPadding(d(12),0,d(12),0);
@@ -615,8 +615,8 @@ public final class MainActivity extends Activity {
             for(String key:p.getAll().keySet())if(key.startsWith("adaptive5.") || key.startsWith("adaptive52.") || key.startsWith("adaptive8.") || key.startsWith("adaptive81.") || key.startsWith("tested8.") || key.startsWith("smart9.") || key.startsWith("learn9.") || key.startsWith("adaptive9.") || key.startsWith("real96.")||key.startsWith("impact94.")||key.startsWith("custom93.")||key.startsWith("capture92.")||key.startsWith("adaptive10.") || key.startsWith("smart10.") || key.startsWith("learn10.") || key.startsWith("tested10.")||key.startsWith("pressure910.")||key.startsWith("real910.")||key.startsWith("impact910."))edit.remove(key);
             edit.apply();changed();settingsSheet();notice("Performance tuning reset");
         });
-        option(content,"About","v0.2.24",()->sheet("1MB Recorder",
-                "Version 0.2.24   ·   Hakunaa Labs\n\nRecordings are stored on your device in Movies / 1MB Recorder. The app has no network permission.\n\nUse the notification or reopen the recorder to pause or stop. Keep the same orientation for best framing. Protected content may appear blank.\n\nAuto balances motion and detail on this device. Smooth prioritizes maximum sustainable real FPS, then quality. Quality prioritizes maximum supported detail, then FPS. Custom shows device-compatible choices and checks the exact combination before applying. Smooth starts with the low-overhead direct hardware path when suitable. Automatic calibration is optional in Auto and Quality; actual game frames can arrive slower than the target. Video is high-fidelity lossy compression, not lossless. Encoded FPS does not measure unique game frames."));
+        option(content,"About","v0.2.25",()->sheet("1MB Recorder",
+                "Version 0.2.25   ·   Hakunaa Labs\n\nRecordings are stored on your device in Movies / 1MB Recorder. The app has no network permission.\n\nUse the notification or reopen the recorder to pause or stop. Keep the same orientation for best framing. Protected content may appear blank.\n\nAuto balances motion and detail on this device. Smooth prioritizes maximum sustainable real FPS, then quality. Quality prioritizes maximum supported detail, then FPS. Custom shows device-compatible choices and checks the exact combination before applying. Smooth starts with the low-overhead direct hardware path when suitable. Automatic calibration is optional in Auto and Quality; actual game frames can arrive slower than the target. Video is high-fidelity lossy compression, not lossless. Encoded FPS does not measure unique game frames."));
     }
     void soundSheet(){
         String[] options=Build.VERSION.SDK_INT>=29?SOUNDS:new String[]{"Off","Microphone"};

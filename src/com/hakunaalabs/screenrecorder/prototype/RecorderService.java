@@ -458,6 +458,7 @@ public final class RecorderService extends Service {
                 summary=(clean&&error.isEmpty()?"Saved  ·  ":"Saved partial clip  ·  ")+time(clipUs()/1000000)+"  ·  "+Math.min(actualWidth,actualHeight)+"p  ·  "+fps+" encoded fps"+"\n"+(choice.rotated?"GPU rotation":choice.hardware?"Direct surface":"Software")+"  ·  "+(choice.hevc()?"HEVC":"H.264")+"  ·  "+choice.rate+" fps target";
                 if(!note.isEmpty())summary+="\n"+note;
                 if(!captureAssessment.isEmpty())summary+="\n"+captureAssessment;
+                if(writer.droppedNonKey>0)summary+="\n"+writer.droppedNonKey+" non-key frame(s) dropped under writer pressure (counted, not hidden).";
                 if(settings.audio!=0 && writer.audioCount==0 && !note.contains("Video only"))
                     summary+="\nAudio unavailable. Video only.";
                 String report=buildReport(screen,summary);
@@ -513,8 +514,8 @@ public final class RecorderService extends Service {
             "Bitrate cadence budget "+bitrateRate+" fps · "+bitrateChanges+" bitrate changes · overshoot trim "+budget.discount+"%\n"+
             (measured<1 ? String.format(Locale.US,"%.0f kbps measured video",measured*1000) :
                     String.format(Locale.US,"%.1f Mbps measured video",measured))+
-            bridgeReport+String.format(Locale.US,"\nSustained peak (3-second windows): source %s · encoded %.1f fps",choice.rotated?String.format(Locale.US,"%.1f fps",sourceCadence.peak):"not independently measured",encodedCadence.peak)+"\n"+writer.store.inspectSaved()+"\n\nENCODER CAPABILITIES\n"+capabilityReport+(setupTrace.length()==0?"":"\nFailed attempts:"+setupTrace)+
-            "\n\nFRAME TIMING\n"+writer.videoCount+" video samples  ·  "+pacing.gaps+" long gaps"+
+            bridgeReport+String.format(Locale.US,"\nBest 3-second window: source %s · encoded %.1f fps · full-clip average %.1f encoded fps",choice.rotated?String.format(Locale.US,"%.1f fps",sourceCadence.peak):"not independently measured",encodedCadence.peak,writer.videoCount*1000000.0/Math.max(1,clipUs()))+"\n"+writer.store.inspectSaved()+"\n\nENCODER CAPABILITIES\n"+capabilityReport+(setupTrace.length()==0?"":"\nFailed attempts:"+setupTrace)+
+            "\n\nFRAME TIMING\n"+writer.videoCount+" video samples  ·  "+pacing.gaps+" long gaps  ·  "+writer.droppedNonKey+" dropped non-key frames"+
             String.format(Locale.US,"\nSample interval FPS %.1f (excludes idle tails)",pacing.fps())+
             String.format(Locale.US,"\nGap p95 / p99   %.1f / %.1f ms",pacing.distribution.percentile(95),
                     pacing.distribution.percentile(99))+
@@ -548,8 +549,9 @@ public final class RecorderService extends Service {
         Policy.CaptureCadence evidence=choice.rotated?sourceCadence:encodedCadence;
         double cap=evidence.constrained(choice.rate);
         if(choice.rotated&&encodedCadence.peak<sourceCadence.peak*.90)cap=0;
-        if(cap>0)captureAssessment="Observed "+(choice.rotated?"GPU source":"direct output")+
-            " sustained ≈ "+Math.round(cap)+" fps in this clip; this is not a device-wide FPS ceiling.";
+        if(cap>0){double fullAvg=writer.videoCount*1000000.0/Math.max(1,clipUs());
+            captureAssessment="Best 3-second window approx "+Math.round(cap)+" fps; full-clip average "+
+            String.format(Locale.US,"%.1f",fullAvg)+" encoded fps. Best window is not full-clip sustained FPS or a device-wide ceiling.";}
     }
     private void heatAndPressure(long now) {
         boolean delayed=pacing.highSince!=0 && System.nanoTime()/1000-pacing.highSince>=2000000;
