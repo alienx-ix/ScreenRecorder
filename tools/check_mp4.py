@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--fps", type=float, required=True, help="target frame rate")
     parser.add_argument("--start", type=float, default=0, help="first second to include")
     parser.add_argument("--end", type=float, help="last second to include")
+    parser.add_argument("--counter", action="store_true", help="read a recording of tools/motion.html only")
     args = parser.parse_args()
     if not args.mp4.is_file():
         parser.error("Supply a local recording.")
@@ -46,7 +47,10 @@ def main():
     zero = pts[0]
     start = round(args.start * 1e6)
     end = round(args.end * 1e6) if args.end is not None else pts[-1] - zero
-    pts = [p-zero for p in pts if start <= p-zero <= end]
+    all_pts = pts
+    selected = range(next((i for i,p in enumerate(all_pts) if p-zero >= start), len(all_pts)),
+                     next((i for i,p in enumerate(all_pts) if p-zero > end), len(all_pts)))
+    pts = [all_pts[i]-zero for i in selected]
     if len(pts) < 2 or pts[-1] == pts[0]:
         parser.error("Choose a longer interval with different video timestamps.")
     gaps = [b-a for a, b in zip(pts, pts[1:])]
@@ -71,6 +75,14 @@ def main():
                               for i in worst if gaps[i]*args.fps > 1_500_000],
         "scope": "Packet timing only. Repeated images may have new timestamps. Static content can have large gaps."
     }
+    if args.counter:
+        from counter import count_motion
+        if missing:
+            parser.error("Cannot map packets with missing timestamps to the visual counter.")
+        try:
+            report["visual_motion"] = count_motion(args.mp4, selected, all_pts)
+        except ValueError as error:
+            parser.error(str(error))
     print(json.dumps(report, indent=2))
 
 

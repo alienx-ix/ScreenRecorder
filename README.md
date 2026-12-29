@@ -1,3 +1,5 @@
+v0.2.24 ultra smooth: ChatGPT v0.9.12 exact base UI/algorithm, only version/package ours. Ranked ideas: proven direct 640 HEVC preference in Smooth, lean Smooth >60fps bitrate (AVC 0.10/HEVC 0.07 bpp), steady-divisor fallback learning after uneven cadence, writer drop-nonkey in Smooth instead of blocking, Smooth AAC 128kbps, thermal early gentle step (moderate=90% bitrate), Smooth I-frame 4s. Other modes/UI unchanged. Phone test owed; not claimed smooth.
+
 v0.2.23 quality fix: Quality bitrate up (AVC 0.147/HEVC 0.105 bpp, floor), exact full size before alignment shrink, HEVC preferred in Quality Auto, BT.709 limited colour, 1s keyframe, gentler heat bitrate steps protecting FPS. FPS/UI/modes/settings unchanged.
 
 v0.2.23: ChatGPT all ideas used (Smooth max refresh 720, Auto learning, Quality 1080@60, Custom/settings sheet, writer pool, pacing, report, tests, audio choices); only version 0.2.23 and our package changed.

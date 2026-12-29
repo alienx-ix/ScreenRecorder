@@ -12,19 +12,25 @@ final class AudioWorker extends Thread {
     final MediaProjection projection;
     final Writer writer;
     final int mode;
+    final int aacBitrate;
     volatile boolean done;
     volatile String warning="";
     int missed;
+    volatile boolean signal;
+    final Policy.AudioClock clock=new Policy.AudioClock();
+    final byte[] mixed=new byte[N*4];
     AudioRecord mic,system;
     MediaCodec aac;
     long outputPts=-1;
     final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-    AudioWorker(RecorderService s,MediaProjection p,Writer w,int m){
+    AudioWorker(RecorderService s,MediaProjection p,Writer w,int m){this(s,p,w,m,false);}
+    AudioWorker(RecorderService s,MediaProjection p,Writer w,int m,boolean smooth){
         super("AAC input");service=s;projection=p;writer=w;mode=m;
+        aacBitrate=smooth?128000:192000; // Smooth: less AAC/storage load
     }
 
     static int bytes(int mask) {
-        return Math.max(32768,AudioRecord.getMinBufferSize(HZ,mask,AudioFormat.ENCODING_PCM_16BIT)*2);
+        return Math.max(16384,AudioRecord.getMinBufferSize(HZ,mask,AudioFormat.ENCODING_PCM_16BIT)*2);
     }
     private AudioRecord create(boolean playback){
         if(service.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
@@ -68,13 +74,39 @@ final class AudioWorker extends Thread {
             if(i<0)return false;
             try{
                 if(info.size>0 && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0) {
-                    outputPts=Math.max(outputPts+1,info.presentationTimeUs);
+                    outputPts=Policy.audioPts(outputPts,info.presentationTimeUs);
                     writer.put(true,aac.getOutputBuffer(i),info,outputPts);
                 }
                 if((info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)return true;
             }finally{aac.releaseOutputBuffer(i,false);}
         }
         return false;
+    }
+    private void encode(short[] mono,int m,short[] stereo,int d,int frames) throws IOException {
+        long pts=clock.next(service.activeUs(),frames);
+        int index=aac.dequeueInputBuffer(6000);
+        // A full output queue can keep the next input buffer from becoming free.
+        // Drain and retry within one PCM block instead of losing the whole block.
+        if(index<0){
+            drain(4000);
+            index=aac.dequeueInputBuffer(10000);
+            if(index<0){missed++;return;}
+        }
+        ByteBuffer b=aac.getInputBuffer(index);
+        b.clear();
+        int peaks=0;
+        for(int i=0;i<2*frames;i++){
+            int voice=i/2<m?mono[i/2]:0;
+            int sound=i<d?stereo[i]:0;
+            // 5/9 + 4/9 provides headroom without clipping two loud inputs.
+            int sample=(m>0 && d>0)?(voice*5+sound*4)/9:voice+sound;
+            mixed[2*i]=(byte)sample;
+            mixed[2*i+1]=(byte)(sample>>8);
+            peaks|=sample;
+        }
+        if(peaks!=0)signal=true;
+        b.put(mixed,0,4*frames);
+        aac.queueInputBuffer(index,0,frames*4,pts,0);
     }
     @Override public void run() {
         try {
@@ -87,64 +119,68 @@ final class AudioWorker extends Thread {
             if(done||writer.videoOnly)return;
             MediaFormat f=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,HZ,2);
             f.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-            f.setInteger(MediaFormat.KEY_BIT_RATE,160000);
+            f.setInteger(MediaFormat.KEY_BIT_RATE,aacBitrate);
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4*N);
             aac=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
             aac.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);aac.start();
             short[] mono=new short[N],stereo=new short[N*2];
-            long base=-1,frames=0,lastRead=SystemClock.elapsedRealtime();
+            long lastRead=SystemClock.elapsedRealtime();
             int seen=service.segment;
             int gotMic=0,gotDevice=0;
             while(!done && !writer.videoOnly && writer.error.isEmpty()){
                 drain(0);
+                // Some sources release several blocks at once. Keep PCM on the same
+                // active clock as video instead of encoding a future pause boundary.
+                if(!service.paused && seen==service.segment && clock.last>service.activeUs()) {
+                    SystemClock.sleep(4);continue;
+                }
                 if(mic!=null && gotMic<N) {
                     int n=mic.read(mono,gotMic,N-gotMic,AudioRecord.READ_NON_BLOCKING);
-                    if(n<0)throw new IOException("Mic read");
+                    if(n<0){
+                        if(system==null)throw new IOException("Mic read");
+                        release(mic);mic=null;warning="Microphone lost. Device audio only.";n=0;
+                    }
                     gotMic+=n;
                 }
                 if(system!=null && gotDevice<2*N) {
                     int n=system.read(stereo,gotDevice,2*N-gotDevice,AudioRecord.READ_NON_BLOCKING);
-                    if(n<0)throw new IOException("Playback read");
+                    if(n<0){
+                        if(mic==null)throw new IOException("Playback read");
+                        release(system);system=null;warning="Device audio lost. Microphone only.";n=0;
+                    }
                     gotDevice+=n;
                 }
                 long now=SystemClock.elapsedRealtime();
                 if((mic!=null && gotMic<N)||(system!=null && gotDevice<2*N)) {
                     if(now-lastRead<45 || (gotMic<N && gotDevice<2*N)){
                         if(now-lastRead>1200)throw new IOException("Audio timeout");
-                        SystemClock.sleep(3);continue;
+                        SystemClock.sleep(7);continue;
                     }
                 }
                 lastRead=now;
                 int m=gotMic,d=gotDevice;gotMic=0;gotDevice=0;
                 if(service.paused || seen!=service.segment) {
-                    base=-1;seen=service.segment;frames=0;continue;
+                    clock.reset();seen=service.segment;continue;
                 }
-                long clock=Math.max(0,service.activeUs()-N*1000000L/HZ);
-                if(base<0){base=clock; frames=0;}
-                long pts=base+frames*1000000L/HZ;
-                if(clock-pts>100000){base+=clock-pts;pts=clock;}
-                frames+=N;
-                int index=aac.dequeueInputBuffer(10000);
-                if(index<0){missed++;continue;}
-                ByteBuffer b=aac.getInputBuffer(index);
-                b.clear();b.order(ByteOrder.LITTLE_ENDIAN);
-                for(int i=0;i<2*N;i++){
-                    int voice=i/2<m?mono[i/2]:0;
-                    int sound=i<d?stereo[i]:0;
-                    int sample=(mic!=null && system!=null)?(voice*5+sound*4)/8:voice+sound;
-                    b.putShort((short)Math.max(-32768,Math.min(32767,sample)));
-                }
-                aac.queueInputBuffer(index,0,N*4,pts,0);
+                if((m>0 && m<N) || (d>0 && d<2*N))missed++;
+                encode(mono,m,stereo,d,N);
             }
             if(!writer.videoOnly && writer.error.isEmpty()){
-                drain(0);
-                int index=aac.dequeueInputBuffer(50000);
-                if(index>=0){
-                    aac.queueInputBuffer(index,0,0,Math.max(0,base)+frames*1000000L/HZ,
-                            MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                    long deadline=SystemClock.elapsedRealtime()+700;
-                    while(SystemClock.elapsedRealtime()<deadline && !drain(15000)) {}
+                int remaining=Math.max(gotMic,gotDevice/2);
+                if(remaining>0 && !service.paused && seen==service.segment)
+                    encode(mono,gotMic,stereo,gotDevice,remaining);
+                long deadline=SystemClock.elapsedRealtime()+800;
+                int index=-1;
+                while(index<0 && SystemClock.elapsedRealtime()<deadline){
+                    drain(0);
+                    index=aac.dequeueInputBuffer(10000);
                 }
+                if(index>=0){
+                    aac.queueInputBuffer(index,0,0,Policy.audioPts(clock.last,service.activeUs()),
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    while(SystemClock.elapsedRealtime()<deadline)if(drain(15000))return;
+                }
+                warning="Audio drain timed out. Check the end of the clip.";
             }
         } catch(Exception ex) {
             warning=outputPts>=0?"Audio ended early.":"Audio unavailable. Video only.";

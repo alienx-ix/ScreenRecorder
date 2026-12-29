@@ -8,129 +8,226 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** One thread owns the muxer. Each packet owns only compressed data. */
+/** Only this thread touches MediaMuxer. Producers return codec buffers immediately. */
 final class Writer extends Thread {
-    static final int COUNT=192, MAX_BYTES=8*1024*1024;
+    static final int COUNT=192, MAX_BYTES=16*1024*1024;
     static final class Packet {
         final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
         ByteBuffer buffer;
+        Packet next;
         boolean audio;
         long queuedAt;
     }
     final ClipStore store;
     final ArrayBlockingQueue<Packet> queue=new ArrayBlockingQueue<>(COUNT);
-    final ArrayDeque<Packet> pool=new ArrayDeque<>();
     final ArrayDeque<Packet> pending=new ArrayDeque<>();
+    // Fixed buckets prevent a small audio sample from tying up a multi-MB keyframe buffer.
+    // 4 KiB, 8 KiB, 12 KiB, 16 KiB, then four classes per octave.
+    // Intrusive free lists avoid TreeMap nodes, boxed keys and bin arrays
+    // being allocated and discarded for a single packet on every frame.
+    final Packet[] pool=new Packet[49];
+    static int bucket(int n){
+        if(n<=16384)return (n-1)/4096;
+        int shift=29-Integer.numberOfLeadingZeros(n-1);
+        return 4*(shift-12)+((n-1)>>shift);
+    }
+    Packet pop(int index){
+        Packet p=pool[index];pool[index]=p.next;p.next=null;return p;
+    }
+    final Policy.Times writes=new Policy.Times();
     volatile MediaFormat videoFormat,audioFormat;
     volatile boolean wantAudio,videoOnly,ending,saved,started,overloaded;
     volatile String error="";
-    volatile long lastVideo=-1,lastAudio=-1,videoCount,audioCount,endUs,peakWriteUs;
-    int allocated,pooled,active,videoTrack=-1,audioTrack=-1;
-    long waitStart,slowStart;
+    volatile long lastVideo=-1,lastAudio=-1,videoCount,audioCount,endUs,droppedNonKey;
+    volatile boolean dropNonKey; // Smooth only: never block encoder drain on storage
+    volatile int active,highWater,bytesInUse,peakBytes;
+    volatile long writingSince;
+    long oldestMs(){
+        long now=SystemClock.elapsedRealtime();
+        Packet head=queue.peek();
+        long queued=head==null?0:Math.max(0,now-head.queuedAt);
+        long start=writingSince;
+        return Math.max(queued,start==0?0:Math.max(0,now-start));
+    }
+    int allocated,videoTrack=-1,audioTrack=-1;
+    long waitStart,slowStart,spaceCheck;
+    volatile long videoBytes;
+    boolean hasVideo,hasAudio;
+    int frameRate=30,orientation;
     MediaMuxer mux;
-    Writer(Context c,boolean audio){super("MP4 writer");store=new ClipStore(c);wantAudio=audio;}
+    Writer(Context c,boolean audio){this(c,audio,false);}
+    Writer(Context c,boolean audio,boolean temporary){super("MP4 writer");store=new ClipStore(c,temporary);wantAudio=audio;}
 
     private synchronized Packet borrow(int n) {
         if(active>=COUNT || n>MAX_BYTES || n<=0)return null;
-        Packet chosen=null;
-        for(Packet q:pool)if(q.buffer.capacity()>=n &&
-                (chosen==null || q.buffer.capacity()<chosen.buffer.capacity()))chosen=q;
-        if(chosen!=null) {
-            pool.remove(chosen); pooled-=chosen.buffer.capacity();
-        } else {
-            int bytes=Math.min(MAX_BYTES,(n+4095)&~4095);
-            while(allocated+bytes>MAX_BYTES && !pool.isEmpty()) {
-                int size=pool.removeFirst().buffer.capacity(); allocated-=size; pooled-=size;
+        int step=Math.max(4096,Integer.highestOneBit(n)/4);
+        int bytes=(n+step-1)&-step;
+        int index=bucket(bytes);
+        while(index<pool.length&&pool[index]==null)index++;
+        Packet p;
+        if(index<pool.length&&pool[index].buffer.capacity()<=bytes+(bytes>>1)){
+            p=pop(index);bytes=p.buffer.capacity();
+        }else{
+            for(int i=pool.length-1;allocated+bytes>MAX_BYTES&&i>=0;i--){
+                while(pool[i]!=null&&allocated+bytes>MAX_BYTES)allocated-=pop(i).buffer.capacity();
             }
             if(allocated+bytes>MAX_BYTES)return null;
-            chosen=new Packet(); chosen.buffer=ByteBuffer.allocateDirect(bytes); allocated+=bytes;
+            try{p=new Packet();p.buffer=ByteBuffer.allocateDirect(bytes);allocated+=bytes;}catch(OutOfMemoryError exhausted){overloaded=true;return null;}
         }
-        active++;
-        return chosen;
+        bytesInUse+=bytes;
+        peakBytes=Math.max(peakBytes,bytesInUse);
+        highWater=Math.max(highWater,++active);
+        return p;
     }
     private synchronized void recycle(Packet p) {
-        active--; pooled+=p.buffer.capacity(); pool.addLast(p);
+        active--;
+        int bytes=p.buffer.capacity();
+        bytesInUse-=bytes;
+        int i=bucket(bytes);p.next=pool[i];pool[i]=p;
+        notifyAll();
     }
-    private synchronized int inUse(){ return allocated-pooled; }
-    private synchronized int count(){return active;}
     void put(boolean audio,ByteBuffer src,MediaCodec.BufferInfo info,long pts) throws IOException {
-        if(audio&&videoOnly)return;
+        if(audio && videoOnly)return;
         if(!error.isEmpty() || ending)throw new IOException("Video writer closed.");
         Packet p=borrow(info.size);
+        if(p==null && dropNonKey && !audio
+                && (info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0
+                && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
+            overloaded=true;droppedNonKey++;return;
+        }
         if(p==null) {
             overloaded=true;
-            throw new IOException("Storage could not keep up. Use a lower resolution.");
+            // A transient full pool is not a terminal storage failure. Wait
+            // briefly for the muxer to return a buffer, only on congestion.
+            // Keep the same byte/count bounds; never silently drop a frame.
+            long deadline=SystemClock.elapsedRealtime()+1200;
+            synchronized(this){
+                while(p==null && isAlive() && !ending && error.isEmpty() && info.size<=MAX_BYTES){
+                    long remaining=deadline-SystemClock.elapsedRealtime();
+                    if(remaining<=0)break;
+                    try{wait(Math.min(remaining,100));}catch(InterruptedException e){Thread.currentThread().interrupt();break;}
+                    p=borrow(info.size);
+                }
+            }
+            if(p==null)throw new IOException("Storage queue remained full. Saved footage may be partial.");
         }
-        p.audio=audio; p.queuedAt=SystemClock.elapsedRealtime();
-        p.buffer.clear();
-        src.limit(info.offset+info.size); src.position(info.offset);
-        p.buffer.put(src); p.buffer.flip();
-        p.info.set(0,info.size,pts,info.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-        if(!queue.offer(p))throw new IOException("Video queue full.");
+        boolean queued=false;
+        try{
+            p.audio=audio; p.queuedAt=SystemClock.elapsedRealtime();
+            p.buffer.clear();
+            src.limit(info.offset+info.size);src.position(info.offset);
+            p.buffer.put(src);p.buffer.flip();
+            p.info.set(0,info.size,pts,info.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+            boolean offered=!ending && error.isEmpty() && queue.offer(p);
+            if(!offered && dropNonKey && !audio && !ending && error.isEmpty()
+                    && (info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0){
+                overloaded=true;droppedNonKey++;return;
+            }
+            if(!offered)throw new IOException("Video queue closed or full.");
+            queued=true;
+        }finally{if(!queued)recycle(p);}
     }
     private void maybeStart() throws IOException {
         if(started)return;
         if(waitStart==0 && !pending.isEmpty())waitStart=SystemClock.elapsedRealtime();
         long waited=waitStart==0?0:SystemClock.elapsedRealtime()-waitStart;
-        if(videoFormat==null){
-            if(waited>3000 || count()>165)throw new IOException("Video encoder did not start.");
+        if(videoFormat==null || !hasVideo){
+            // Audio may start before the first displayed frame. Do not
+            // turn a delayed initial video keyframe into a premature stop.
+            // Bound pre-keyframe audio retention so the video can start.
+            while(pending.size()>48 && pending.peekFirst().audio)recycle(pending.removeFirst());
+            if(waited>15000 || pending.size()>175)throw new IOException("Video encoder did not start.");
             return;
         }
-        boolean audio=wantAudio && audioFormat!=null;
-        if(wantAudio && !audio && !ending && !Policy.startWithoutAudio(waited,count(),inUse()))return;
+        boolean audio=wantAudio && audioFormat!=null && hasAudio;
+        // At shutdown let already queued audio reach pending before choosing tracks.
+        if(wantAudio && !audio && (!ending || !queue.isEmpty()) &&
+                !Policy.startWithoutAudio(waited,active,bytesInUse))return;
         videoOnly=!audio;
         videoTrack=mux.addTrack(videoFormat);
         if(audio)audioTrack=mux.addTrack(audioFormat);
+        if(orientation!=0)mux.setOrientationHint(orientation);
         mux.start(); started=true;
         while(!pending.isEmpty())write(pending.removeFirst());
     }
     private void write(Packet p) {
-        if((p.audio && audioTrack<0) || (!p.audio && videoCount==0 &&
-                (p.info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0)) {
-            recycle(p); return;
-        }
-        long t=System.nanoTime();
-        mux.writeSampleData(p.audio?audioTrack:videoTrack,p.buffer,p.info);
-        peakWriteUs=Math.max(peakWriteUs,(System.nanoTime()-t)/1000);
-        if(p.audio){lastAudio=p.info.presentationTimeUs; audioCount++;}
-        else {lastVideo=p.info.presentationTimeUs;videoCount++;}
+        try {
+            if((p.audio && audioTrack<0) || (!p.audio && videoCount==0 &&
+                    (p.info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0))return;
+            long t=System.nanoTime();
+            writingSince=SystemClock.elapsedRealtime();
+            mux.writeSampleData(p.audio?audioTrack:videoTrack,p.buffer,p.info);
+            writes.add((System.nanoTime()-t)/1000);
+            if(p.audio){lastAudio=p.info.presentationTimeUs;audioCount++;}
+            else {lastVideo=Math.max(lastVideo,p.info.presentationTimeUs);videoCount++;videoBytes+=p.info.size;}
+            long now=SystemClock.elapsedRealtime();
+            if(now-p.queuedAt<200)slowStart=0;
+            else if(slowStart==0)slowStart=now;
+            else if(now-slowStart>1200)overloaded=true;
+        }finally{writingSince=0;recycle(p);}
+    }
+    private void checkStorage() throws IOException {
         long now=SystemClock.elapsedRealtime();
-        if(now-p.queuedAt<200)slowStart=0;
-        else if(slowStart==0)slowStart=now;
-        else if(now-slowStart>1200)overloaded=true;
-        recycle(p);
+        if(now<spaceCheck)return;
+        spaceCheck=now+1500;
+        if(store.lowSpace())throw new IOException("Storage nearly full. Free some space before recording again.");
+    }
+    // The service can stop waiting without closing a descriptor still in use by a slow muxer.
+    boolean finishWithin(long durationUs,long timeoutMs){
+        endUs=durationUs;ending=true;
+        try{join(timeoutMs);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+        return !isAlive();
     }
     @Override public void run(){
         boolean valid=false;
         try {
             mux=store.open();
+            checkStorage();
             while(!ending || !queue.isEmpty()){
-                Packet p=queue.poll(20,TimeUnit.MILLISECONDS);
+                Packet p=queue.poll(started?250:20,TimeUnit.MILLISECONDS);
                 if(p!=null) {
-                    if(started)write(p); else pending.add(p);
+                    if(started)write(p);
+                    else {
+                        pending.add(p);
+                        if(p.audio)hasAudio=true;
+                        else if((p.info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0)hasVideo=true;
+                    }
                 }
                 if(!started)maybeStart();
+                if(!ending)checkStorage();
             }
             if(!started)maybeStart();
             if(started && videoCount>0) {
-                if(endUs>lastVideo) {
+                // Only a clean encoder EOS justifies holding a static last frame
+                // to the requested stop time. On interruption use a frame interval.
+                if(endUs>lastVideo || endUs==0) {
                     MediaCodec.BufferInfo end=new MediaCodec.BufferInfo();
-                    end.set(0,0,endUs,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    long endPts=endUs>0?endUs:lastVideo+1000000L/Math.max(1,frameRate);
+                    end.set(0,0,endPts,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                     mux.writeSampleData(videoTrack,ByteBuffer.allocateDirect(1),end);
                 }
-                mux.stop(); valid=true;
             } else error="No video frames received. Try a longer recording.";
         } catch(Exception ex) {
-            error="Could not save recording. Check free space and try again.";
+            error=ex instanceof IOException && ex.getMessage()!=null ? ex.getMessage() :
+                    "Write failed. Check free space and try again.";
             android.util.Log.w("Studio","Muxer",ex);
         } finally {
+            ending=true;
+            if(started && videoCount>0)try {
+                mux.stop();valid=true;
+            } catch(RuntimeException e) {
+                error="Could not finalize the video. Check available storage.";
+            }
             if(mux!=null)try{mux.release();}catch(RuntimeException ignored){}
-            if(valid)try{store.publish(); saved=true;}catch(Exception ex){
+            if(valid)try{
+                store.publish();saved=true;
+            }catch(Exception ex){
                 store.close();
-                error="Video could not be published to Movies.";
+                error=store.recoverLater();
             }
             else store.discard();
-            pool.clear(); pending.clear(); queue.clear();
+            synchronized(this){Arrays.fill(pool,null);}
+            pending.clear(); queue.clear();
         }
     }
 }

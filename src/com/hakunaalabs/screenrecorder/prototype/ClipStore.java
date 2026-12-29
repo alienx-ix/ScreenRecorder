@@ -4,6 +4,10 @@ import android.content.*;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
+import android.media.MediaScannerConnection;
+import android.system.Os;
+import android.system.StructStatVfs;
+import java.util.regex.Pattern;
 import android.net.Uri;
 import android.os.*;
 import android.provider.MediaStore;
@@ -15,18 +19,32 @@ import static android.provider.MediaStore.MediaColumns.*;
 final class ClipStore {
     static final Uri COLLECTION = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
     static final String FOLDER = Environment.DIRECTORY_MOVIES+"/1MB Recorder/";
+    private static final Pattern NAME=Pattern.compile("Studio_[0-9]{8}_[0-9]{6}_[0-9]{3}\\.mp4");
+    private static final String RECOVERY="publish.";
     final Context context;
+    final boolean temporary;
+    long testBytes;String testMetadata="";
     final String name="Studio_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".mp4";
     Uri uri;
     File old;
     ParcelFileDescriptor fd;
-    ClipStore(Context c) { context=c.getApplicationContext(); }
+    ClipStore(Context c){this(c,false);}
+    ClipStore(Context c,boolean temporary) {context=c.getApplicationContext();this.temporary=temporary;}
+    static boolean mounted() {
+        return Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState());
+    }
     MediaMuxer open() throws IOException {
+        if(temporary){old=File.createTempFile("recorder-benchmark-", ".mp4",context.getCacheDir());return new MediaMuxer(old.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);}
+        if(!mounted())throw new IOException("Movies storage is unavailable. Wait for storage to mount and try again.");
         if(Build.VERSION.SDK_INT>=29) {
             ContentValues v=values();
             v.put(RELATIVE_PATH,FOLDER);
             v.put(IS_PENDING,1);
-            uri=context.getContentResolver().insert(COLLECTION,v);
+            try {
+                uri=context.getContentResolver().insert(COLLECTION,v);
+            }catch(IllegalArgumentException unavailable){
+                throw new IOException("Android media storage is unavailable. Try again after it restarts.",unavailable);
+            }
             if(uri==null)throw new IOException("Could not create a video in Movies.");
             fd=context.getContentResolver().openFileDescriptor(uri,"rw");
             if(fd==null)throw new IOException("Storage unavailable.");
@@ -35,7 +53,21 @@ final class ClipStore {
         File dir=new File(Environment.getExternalStorageDirectory(),FOLDER);
         if(!dir.isDirectory() && !dir.mkdirs())throw new IOException("Could not open Movies.");
         old=new File(dir,name);
-        return new MediaMuxer(old.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+        try{return new MediaMuxer(old.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);}
+        catch(FileNotFoundException|SecurityException e){
+            throw new IOException("Cannot write to Movies. Check storage permission and free space, then retry.",e);
+        }
+    }
+    // Check on the writer only. Reserve room for buffered samples and MP4 metadata.
+    boolean lowSpace() {
+        try {
+            if(fd!=null) {
+                StructStatVfs stat=Os.fstatvfs(fd.getFileDescriptor());
+                return stat.f_bavail*stat.f_frsize < 96L*1024*1024;
+            }
+            if(old==null)return false;
+            return new StatFs(old.getParent()).getAvailableBytes()<96L*1024*1024;
+        }catch(Exception unavailable){return false;}
     }
     ContentValues values() {
         ContentValues v=new ContentValues();
@@ -61,13 +93,34 @@ final class ClipStore {
             try { info.release(); } catch (Exception ignored) {}
         }
     }
+    // Inspect final MP4 on the service worker after capture has ended.
+    // Metadata is an independent output-shape check, not distinct-motion FPS.
+    String inspectSaved(){
+        MediaMetadataRetriever r=new MediaMetadataRetriever();
+        try{
+            if(uri!=null)r.setDataSource(context,uri);else if(old!=null)r.setDataSource(old.getAbsolutePath());else return "MP4 metadata unavailable";
+            String w=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String h=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String rotation=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            String b=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
+            String duration=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            return "Final MP4 "+w+" × "+h+" · rotation "+(rotation==null?"0":rotation)+"°"+
+                    (b==null?"":String.format(Locale.US," · %.1f Mbps total",Long.parseLong(b)/1000000.))+
+                    (duration==null?"":" · "+duration+" ms");
+        }catch(RuntimeException ex){return "MP4 metadata unavailable";}
+        finally{try{r.release();}catch(Exception ignored){}}
+    }
+    // Before publishing, persist the retry journal synchronously on the writer thread.
+    @android.annotation.SuppressLint("ApplySharedPref")
     void publish() throws IOException {
         close();
+        if(temporary){testBytes=old==null?0:old.length();testMetadata=inspectSaved();discard();return;}
         if(Build.VERSION.SDK_INT>=29) {
-            ContentValues v=new ContentValues();
-            v.put(IS_PENDING,0);
-            if(context.getContentResolver().update(uri,v,null,null)<1)
-                throw new IOException("Could not publish the video.");
+            // Only journal fully finalized files, never unfinished MP4s.
+            SharedPreferences pref=Profiles.prefs(context);
+            pref.edit().putString(RECOVERY+name,uri.toString()).commit();
+            if(!complete(context,uri))throw new IOException("Could not publish the video.");
+            pref.edit().remove(RECOVERY+name).apply();
         } else {
             ContentValues v=values();
             v.put(DATA,old.getAbsolutePath()); v.put(SIZE,old.length());
@@ -75,6 +128,33 @@ final class ClipStore {
             if(duration>0) v.put(MediaStore.Video.Media.DURATION,duration);
             uri=context.getContentResolver().insert(COLLECTION,v);
             if(uri==null)throw new IOException("Video saved in Movies. Gallery indexing failed.");
+        }
+    }
+    private static boolean complete(Context c,Uri target) {
+        ContentValues v=new ContentValues();
+        v.put(IS_PENDING,0);
+        return c.getContentResolver().update(target,v,null,null)>0;
+    }
+    String recoverLater() {
+        if(temporary){discard();return "Benchmark file could not be finalized.";}
+        if(Build.VERSION.SDK_INT>=29)
+            return "Video finalized. Reopen the recorder to retry saving to Movies.";
+        try {
+            MediaScannerConnection.scanFile(context,new String[]{old.getAbsolutePath()},
+                    new String[]{"video/mp4"},null);
+        }catch(RuntimeException ignored){}
+        return "Video saved in Movies / 1MB Recorder. Gallery indexing failed.";
+    }
+    static void retryPublish(Context c) {
+        if(Build.VERSION.SDK_INT<29 || RecorderService.current!=null)return;
+        SharedPreferences pref=Profiles.prefs(c);
+        for(Map.Entry<String,?> e:pref.getAll().entrySet()) {
+            if(!e.getKey().startsWith(RECOVERY))continue;
+            try{
+                Uri target=Uri.parse((String)e.getValue());
+                if(target.toString().startsWith(COLLECTION.toString()+"/") && complete(c,target))
+                    pref.edit().remove(e.getKey()).apply();
+            }catch(RuntimeException ignored){}
         }
     }
     void discard() {
@@ -89,7 +169,9 @@ final class ClipStore {
         String name;
         long bytes,seconds,date;
     }
-    static List<Clip> recent(Context c) {
+    static List<Clip> recent(Context c,boolean all) {
+        if(!mounted())return new ArrayList<>();
+        retryPublish(c);
         boolean q=Build.VERSION.SDK_INT>=29;
         String selection=q?RELATIVE_PATH+"=? AND "+IS_PENDING+"=0 AND "+DISPLAY_NAME+" LIKE ?":
                 DATA+" LIKE ? AND "+DISPLAY_NAME+" LIKE ?";
@@ -103,9 +185,9 @@ final class ClipStore {
                 clip.uri=ContentUris.withAppendedId(COLLECTION,cur.getLong(0));
                 clip.name=cur.getString(1); clip.bytes=cur.getLong(2);
                 clip.date=cur.getLong(4)*1000;
-                if(clip.name!=null && clip.name.matches("Studio_[0-9]{8}_[0-9]{6}_[0-9]{3}\\.mp4")) {
+                if(clip.name!=null && NAME.matcher(clip.name).matches()) {
                     long duration=cur.getLong(3);
-                    if(duration<=0) duration=durationMs(c,clip.uri);
+                    if(duration<=0 && (all || clips.size()<3))duration=durationMs(c,clip.uri);
                     clip.seconds=duration/1000;
                     clips.add(clip);
                 }

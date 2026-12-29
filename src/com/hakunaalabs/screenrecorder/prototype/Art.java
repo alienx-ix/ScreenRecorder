@@ -6,14 +6,15 @@ import android.graphics.*;
 
 final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
-            BACK=9, CHECK=10, TIMER=11, RECORD=12, MUTE=13, CLOSE=14, INFO=15;
-    final int kind,color;
+            CHECK=10, RECORD=12, MUTE=13, CLOSE=14;
+    int kind;
+    final int color;
+    long progress;
     final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     final Path path=new Path();
     String number="";
     int state;
     Shader glow,button;
-    public Art(Context c) {this(c,LOGO,Color.WHITE);}
     Art(Context c,int kind,int color) {
         super(c);this.kind=kind;this.color=color;
         p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
@@ -31,7 +32,8 @@ final class Art extends View {
     @Override public void draw(Canvas canvas){
         super.draw(canvas);
         int n=canvas.save();
-        float size=Math.min(getWidth(),getHeight())-getPaddingLeft()-getPaddingRight();
+        float size=Math.min(getWidth()-getPaddingLeft()-getPaddingRight(),getHeight()-getPaddingTop()-getPaddingBottom());
+        if(size<=0){canvas.restoreToCount(n);return;}
         canvas.translate((getWidth()-size)/2f,(getHeight()-size)/2f);
         float scale=size/(kind==RECORD?200f:24f);canvas.scale(scale,scale);
         stroke(color,1.75f);
@@ -64,11 +66,8 @@ final class Art extends View {
                 fill(color);canvas.save();canvas.translate(6,7.5f);canvas.scale(.5f,.5f);triangle(canvas);canvas.restore();break;
             case PLAY: fill(color);triangle(canvas);break;
             case MORE: fill(color);for(int i=0;i<3;i++)canvas.drawCircle(12,5+7*i,1.7f,p);break;
-            case BACK: line(canvas,5,12,20,12);line(canvas,5,12,12,5);line(canvas,5,12,12,19);break;
             case CLOSE: line(canvas,6,6,18,18);line(canvas,6,18,18,6);break;
             case CHECK: stroke(color,2.3f);line(canvas,4,12,10,18);line(canvas,10,18,20,6);break;
-            case INFO: canvas.drawCircle(12,12,9,p);line(canvas,12,11,12,16);line(canvas,12,7,12,7.4f);break;
-            case TIMER: canvas.drawCircle(12,13.5f,8,p);line(canvas,10,2,14,2);line(canvas,12,10,12,14);line(canvas,18,7,20,5);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 for(int i=0;i<72;i++) {
@@ -77,10 +76,19 @@ final class Art extends View {
                     line(canvas,100,11,100,major?19:15);canvas.rotate(5,100,100);
                 }
                 stroke(0xffb04842,1.3f);canvas.drawCircle(100,100,70,p);
+                if(state==2 && progress>0) {
+                    stroke(0xffffad9d,4);
+                    canvas.drawArc(30,30,170,170,-90,6*progress,false,p);
+                }
                 fill(Color.WHITE);p.setShader(button);canvas.drawCircle(100,100,isPressed()?55:61,p);p.setShader(null);
                 if(state==0) {
-                    stroke(0xffffffff,4.5f);
-                    canvas.drawRoundRect(76,84,124,116,6,6,p);fill(Color.WHITE);canvas.drawCircle(100,100,8,p);
+                    stroke(Color.WHITE,5);
+                    for(int i=0;i<4;i++){
+                        path.rewind();path.moveTo(76,93);path.lineTo(76,85);
+                        path.quadTo(76,79,82,79);path.lineTo(91,79);canvas.drawPath(path,p);
+                        canvas.rotate(90,100,100);
+                    }
+                    fill(Color.WHITE);canvas.drawCircle(100,100,11,p);
                 }else if(state==1) {
                     fill(Color.WHITE);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(46);p.setFakeBoldText(true);
                     canvas.drawText(number,100,116,p);

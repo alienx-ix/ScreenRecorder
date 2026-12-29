@@ -1,5 +1,4 @@
 <resources>
     <string name="ready">●   Ready</string>
-    <string name="summary">%1$dp  ·  %2$d fps</string>
     <string name="countdown_summary">%1$s   ·   %2$d Hz display</string>
 </resources>
