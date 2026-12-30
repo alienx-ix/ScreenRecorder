@@ -4,6 +4,336 @@ import java.util.*;
 import java.util.regex.*;
 
 final class Policy {
+    static final int MIN_CAPTURE=60;
+    // Missing metadata is common. Treat 59.94 as the normal 60 Hz family.
+    static boolean belowFloor943(double fps){return fps>0&&fps<MIN_CAPTURE-.5;}
+    static int migrateRate943(int value){return value>0&&value<MIN_CAPTURE?MIN_CAPTURE:value;}
+    // Severe heat blocks a new session. Battery saver remains explicit. Moderate
+    // pressure limits discovery and Auto pixels, not every mode's frame rate.
+    static int resource943(int heat,boolean saver,boolean memory){
+        return heat>=3?2:saver?1:heat==2||memory?3:0;
+    }
+    static int ceiling943(int wanted,int load,boolean quality,int learned){
+        if(wanted<MIN_CAPTURE||load==2)return 0;
+        int cap=quality||load==1?MIN_CAPTURE:wanted;
+        return learned>=MIN_CAPTURE?Math.min(cap,learned):cap;
+    }
+    static int[] captureRates943(int hz,int target){
+        if(hz<MIN_CAPTURE||target<MIN_CAPTURE)return new int[0];
+        int[] ladder=rates(hz,target);int n=0;
+        while(n<ladder.length&&ladder[n]>=MIN_CAPTURE)n++;
+        return Arrays.copyOf(ladder,n);
+    }
+    // Compare delivery before the old HD early return. Keep HD whenever
+    // similar motion is available. A faster 640p route must earn its place.
+    static <T extends Candidate> T motion943(List<T> all,T base,int ceiling,boolean allow640){
+        if(base==null)return null;
+        double baseline=sustainableRate(base),best=baseline;
+        T pick=base;
+        for(T p:all){
+            if(!p.hardware||p.rotated||p.unverifiedHardware||p.benchImpact||!trusted(p)||
+               p.rate>ceiling||p.rate<MIN_CAPTURE||p.edge()<(allow640?640:720)||p.blockedMask!=0||
+               p.qualityRatio<.9||p.liveFactor<.85||p.liveStability<.85)continue;
+            double speed=sustainableRate(p);
+            if(speed<baseline*(p.edge()<720?1.40:1.12))continue;
+            if(speed>best){best=speed;pick=p;}
+        }
+        return pick;
+    }
+    // v0.9.44: one Auto planner. Compare exact local motion evidence
+    // over the entire allowed geometry range, not only the old HD band.
+    static boolean safeDirect944(Candidate p,int target){
+        return p!=null&&p.hardware&&!p.unverifiedHardware&&!p.rotated&&!p.benchImpact&&
+            p.rate>=MIN_CAPTURE&&p.rate<=target&&p.blockedMask!=7&&p.qualityRatio>=.85&&
+            p.liveFactor>=.80&&(!p.benchKnown||p.benchRetention>=.95&&p.benchJank<=.04);
+    }
+    static double actual944(Candidate p,int target){
+        if(!safeDirect944(p,target)||!p.autoKnown934||p.configured<0&&p.preferred<0||
+           !Double.isFinite(p.autoMotion934)||!Double.isFinite(p.autoFull934)||!Double.isFinite(p.autoStability934)||
+           p.autoMotion934<p.rate*.45||p.autoMotion934>p.rate*1.15||
+           p.autoStability934<.65||p.autoStability934>1.)return 0;
+        double motion=Math.min(p.rate,p.autoMotion934);
+        if(p.autoFull934>=p.autoMotion934*.75)motion=Math.min(motion,p.autoFull934/.90);
+        return motion*p.autoStability934*Math.min(1.,p.liveFactor);
+    }
+    static double autoUtility944(Candidate p,int target){
+        double speed=actual944(p,target);
+        if(speed<=0)return 0;
+        // Cadence first, with diminishing spatial gain and a modest
+        // workload penalty only when a measured profile is under pressure.
+        double detail=Math.pow(Math.max(1.,p.edge()/480.),.65);
+        return speed*detail*Math.sqrt(p.qualityRatio);
+    }
+    static <T extends Candidate> T autoLeader944(List<T> all,T fallback,int target){
+        T fastest=null;double top=0;
+        for(T p:all){double speed=actual944(p,target);
+            if(speed>top){fastest=p;top=speed;}}
+        if(fastest==null)return fallback;
+        // Poor evidence is not proof that an unmeasured, capable fallback
+        // is slower. Keep its metadata-ranked option available.
+        if(top<target*.55&&fallback!=null&&actual944(fallback,target)==0)return fallback;
+        T best=fastest;double utility=autoUtility944(fastest,target);
+        for(T p:all){
+            double speed=actual944(p,target);
+            if(speed<top*.82||p.autoStability934<Math.max(.87,fastest.autoStability934-.10)||
+               fastest.benchKnown&&(!p.benchKnown||p.benchRetention<fastest.benchRetention-.025||p.benchJank>fastest.benchJank+.02))continue;
+            if(autoUtility944(p,target)>utility){best=p;utility=autoUtility944(p,target);}
+        }
+        return best;
+    }
+    static boolean untried944(Candidate p,int target){
+        return safeDirect944(p,target)&&!p.autoKnown934&&!p.autoTried934&&!p.detailCooldown931&&
+            p.blockedMask==0&&!p.benchKnown&&p.liveFactor>=.95;
+    }
+    static <T extends Candidate> T autoNext944(T base,List<T> all,List<T> probes,int target){
+        if(base==null||!base.autoFresh934||actual944(base,target)<=0||base.benchKnown)return null;
+        List<T> candidates=new ArrayList<>(all);candidates.addAll(probes);
+        boolean weak=base.autoMotion934<base.rate*.94||base.autoStability934<.94;
+        // Improve cadence at same size before asking a slower route to
+        // process more pixels. Compare at most one family at each size/rate.
+        if(weak){
+            boolean compared=false;
+            for(T q:candidates)if(safeDirect944(q,target)&&q.w==base.w&&q.h==base.h&&q.rate==base.rate&&
+                q.hevc()!=base.hevc()&&(q.autoKnown934||q.autoTried934))compared=true;
+            if(!compared)for(T q:candidates)if(untried944(q,target)&&q.w==base.w&&q.h==base.h&&q.rate==base.rate&&q.hevc()!=base.hevc())return q;
+        }
+        if(base.autoMotion934<base.rate*.90||base.autoStability934<.90)return null;
+        if(base.rate<target){
+            for(T q:candidates)if(untried944(q,target)&&q.rate==target&&q.w==base.w&&q.h==base.h&&
+                q.hevc()==base.hevc()&&Objects.equals(q.name,base.name))return q;
+            return null;
+        }
+        int tier=Integer.MAX_VALUE;
+        for(T q:candidates)if(safeDirect944(q,target)&&q.rate==base.rate&&q.hevc()==base.hevc()&&
+            Objects.equals(q.name,base.name)&&tier932(q)>tier932(base)&&q.edge()<=base.edge()*1.25)
+            tier=Math.min(tier,tier932(q));
+        if(tier==Integer.MAX_VALUE)return null;
+        T step=null;
+        for(T q:candidates){
+            if(!safeDirect944(q,target)||q.rate!=base.rate||q.hevc()!=base.hevc()||!Objects.equals(q.name,base.name)||
+               tier932(q)!=tier||q.edge()<=base.edge()||q.edge()>base.edge()*1.25)continue;
+            if(q.autoKnown934||q.autoTried934||q.detailCooldown931)return null;
+            if(untried944(q,target)&&(step==null||trusted(q)&&!trusted(step)||trusted(q)==trusted(step)&&
+                Math.abs(q.edge()-tier)<Math.abs(step.edge()-tier)))step=q;
+        }
+        return step;
+    }
+    // Native-first remains a user preference. Only skip a native profile
+    // with recent measured severe shortfall AND a demonstrably good Direct
+    // fallback. A stable native 60 fps stays eligible.
+    static boolean nativeSlow944(Candidate p,Candidate backup){
+        return backup!=null&&!backup.rotated&&backup.liveLong931&&backup.actualTail944&&backup.liveMeasured>0&&backup.liveStability>=.90&&
+            p.liveLong931&&p.actualTail944&&p.liveMeasured>0&&(p.liveMeasured<p.rate*.78||p.liveStability<.80)&&
+            sustainableRate(backup)>sustainableRate(p)*1.15;
+    }
+    static boolean negotiatedMismatch944(int requested,double reported){
+        return Double.isFinite(reported)&&reported>0&&Math.abs(reported-requested)>.5;
+    }
+    static boolean oldRate944(int rate){return rate>0&&rate<MIN_CAPTURE;}
+    static final class ThermalGuard944 {
+        long criticalSince=-1;
+        boolean stop(long now,int status){
+            if(status>=5)return true;
+            if(status<4){criticalSince=-1;return false;}
+            if(criticalSince<0||now<criticalSince)criticalSince=now;
+            return now-criticalSince>=5000;
+        }
+    }
+    // v0.9.45: when moderate resources and the active display is slower
+    // than its advertised maximum, Max Native-first must not select a
+    // smaller high-rate GPU route just for a nominal target. Use at least
+    // the active cadence, and never increase the configured pixel workload.
+    static <T extends Candidate> T warmMaxBackup945(List<T> all,T base,int active,int target,int load,boolean nativeFirst){
+        if(base==null||load!=3||!nativeFirst||active<MIN_CAPTURE||active>=target)return base;
+        T best=base;
+        for(T p:all){
+            if(!p.hardware||p.unverifiedHardware||p.benchImpact||!trusted(p)||p.blockedMask!=0||
+               p.rate<active||p.rate>active||p.edge()<base.edge()||p.qualityRatio<.90||p.liveFactor<.85||
+               sustainableRate(p)<active*.80||pixelRate(p)>pixelRate(base))continue;
+            // An established good Direct profile is preferable to a
+            // comparable rotated route. Resolution still wins otherwise.
+            if(p.edge()>best.edge()||p.edge()==best.edge()&&best.rotated&&!p.rotated||
+               p.edge()==best.edge()&&p.rotated==best.rotated&&p.rate==active&&best.rate!=active)best=p;
+        }
+        return best;
+    }
+    // One low-workload Direct setup with independent landscape evidence is
+    // reasonable at moderate load; do NOT try an unlisted native shape or
+    // increase pixel throughput, or retry a previously failed option.
+    static <T extends Candidate> T warmDirect945(List<T> ranked,List<T> probes,T fallback,
+                  int nativeEdge,int active,int target,int load,boolean enabled,boolean pressure,long now,long last){
+        if(load!=3||!enabled||pressure||fallback==null||!fallback.rotated||!fallback.hardware||
+            fallback.benchKnown||fallback.benchImpact||active<MIN_CAPTURE||
+            last>0&&now>=last&&now-last<180000L)return null;
+        int cadence=Math.min(target,active);
+        List<T> choices=new ArrayList<>(ranked);choices.addAll(probes);
+        T best=null;
+        for(T p:choices){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||p.benchImpact||p.benchKnown||
+               !p.probe||trusted(p)||p.blockedMask!=0||p.rate!=cadence||p.edge()>=nativeEdge||
+               p.edge()<Math.min(720,fallback.edge())||p.edge()>fallback.edge()||
+               p.qualityRatio<.90||p.liveFactor<.95||p.liveMeasured>0||p.observedFps>0||
+               pixelRate(p)>pixelRate(fallback))continue;
+            // Evidence is exact geometry in landscape on this same component.
+            // It is not proof portrait will configure, hence one attempt only.
+            boolean landscape=false;
+            for(T q:ranked)if(q.hardware&&q.rotated&&!q.probe&&!q.benchImpact&&q.blockedMask==0&&
+                q.w==p.w&&q.h==p.h&&q.rate>=cadence&&q.hevc()==p.hevc()&&Objects.equals(q.name,p.name)){
+                landscape=true;break;}
+            if(!landscape)continue;
+            if(best==null||p.edge()>best.edge()||p.edge()==best.edge()&&p.hevc()==fallback.hevc()&&best.hevc()!=fallback.hevc())best=p;
+        }
+        return best;
+    }
+    // Custom preserves exact settings. Prefer a proven direct route, or
+    // one bounded same-tuple Direct setup ahead of an established GPU route.
+    static <T extends Candidate> T customDirect946(List<T> ranked,T base){
+        if(base==null||!base.rotated||!base.hardware)return base;
+        T best=null;
+        for(T p:ranked){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||p.benchImpact||p.blockedMask!=0||
+               p.w!=base.w||p.h!=base.h||p.rate!=base.rate||p.qualityRatio<.85||
+               p.customCooling946&&p.configured<0&&p.preferred<0||
+               p.observedFps>0&&p.observedFps<p.rate*.80)continue;
+            boolean proven=p.configured>=0||p.preferred>=0||p.setupVariant947>=0||!p.probe;
+            // Unlisted portrait geometry needs evidence from the same encoder,
+            // not an inference from a different codec/component.
+            boolean matching=trusted(base)&&Objects.equals(p.name,base.name)&&p.hevc()==base.hevc()&&p.bits==base.bits;
+            if(!proven&&!matching)continue;
+            if(best==null||proven&&best.probe&&best.configured<0&&best.preferred<0||
+               p.preferred>=0&&best.preferred<0||p.configured>=0&&best.configured<0&&best.preferred<0)best=p;
+        }
+        return best!=null?best:base;
+    }
+    static boolean customCooldown946(long now,long at){return at>0&&now>=at&&now-at<1800000L;}
+    // A recent overload should protect the immediate retry, not govern
+    // an entire play session after the device has recovered.
+    static boolean recent942(long now,long at){return at>0&&now>=at&&now-at<120000L;}
+    static int cap942(int hz,int load,boolean quality,int learned){
+        int top=quality?Math.min(hz,60):hz;
+        if(load==2)top=Math.min(top,30);
+        if(load==1)top=Math.min(top,60);
+        if(learned>=24)top=Math.min(top,learned);
+        return top;
+    }
+    static boolean canTry942(long now,long last,boolean enabled,int load,boolean pressure){
+        return enabled&&load==0&&!pressure&&(last<=0||now<last||now-last>=180000);
+    }
+    static boolean directTrial942(Candidate p,int rate){
+        return p.hardware&&!p.rotated&&!p.unverifiedHardware&&p.probe&&!trusted(p)
+            &&p.rate==rate&&!p.benchImpact&&!p.benchKnown&&p.blockedMask==0&&
+            p.qualityRatio>=.90&&p.liveFactor>=.98&&p.liveMeasured<=0&&p.observedFps<=0;
+    }
+    // Allow one configure attempt where portrait rate metadata is incomplete.
+    // Keep the selected hardware leader immediately behind it, even on failure.
+    static <T extends Candidate> T retry942(List<T> choices,T lead,int target,boolean quality){
+        if(lead==null||!lead.hardware||lead.rate>=target||lead.benchImpact||
+            lead.benchKnown&&lead.benchRetention<.95)return null;
+        T best=null;
+        for(T p:choices){
+            if(!directTrial942(p,target))continue;
+            if(quality){
+                if(p.w!=lead.w||p.h!=lead.h||!p.shapeListed939&&
+                   !(p.name.equals(lead.name)&&p.hevc()==lead.hevc()&&!lead.rotated&&trusted(lead)))continue;
+            }else{
+                if(target<=60||p.edge()<720||p.edge()>864||p.edge()>lead.edge()&&lead.edge()>=720)continue;
+                if(p.edge()>720&&!p.shapeListed939)continue;
+            }
+            if(best==null||p.edge()<best.edge()||p.edge()==best.edge()&&
+                (p.shapeListed939&&!best.shapeListed939||p.shapeListed939==best.shapeListed939&&!p.hevc()&&best.hevc()))best=p;
+        }
+        return best;
+    }
+    static <T extends Candidate> T fastHD942(List<T> choices,T current,int target){
+        if(current!=null&&current.rate>=target*.80&&sustainableRate(current)>=target*.72)return current;
+        T best=current;
+        for(T p:choices){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||!trusted(p)||p.benchImpact||
+                p.blockedMask!=0||p.liveFactor<.85||p.qualityRatio<.90||p.edge()<720||p.rate>target||
+                sustainableRate(p)<Math.min(target,60)*.80)continue;
+            if(best==null||sustainableRate(p)>sustainableRate(best)*1.18||
+               p.rate>best.rate&&sustainableRate(p)>=sustainableRate(best)*1.08)best=p;
+        }
+        return best;
+    }
+    // Live constraints are sampled outside the codec loop. No model-specific tables.
+    static int load941(int thermal,boolean saver,boolean memory){
+        if(thermal>=3)return 2;
+        return thermal>=2||saver||memory?1:0;
+    }
+    static int ceiling941(int wanted,int load,boolean quality,int learned){
+        int limit=load==2?30:load==1?60:240;
+        if(quality)limit=Math.min(60,limit);
+        if(learned>=24)limit=Math.min(limit,learned);
+        return Math.min(wanted,limit);
+    }
+    static int autoEdge941(int nativeEdge,int prior,int load){
+        return Math.min(nativeEdge,Math.min(prior>0?Math.max(480,prior):1080,load==0?1080:720));
+    }
+    static boolean autoSize941(int route,int w,int h,int sw,int sh,int cap){
+        if(!adaptiveRoute921(route)||cap<=720)return smoothSize921(route,w,h,sw,sh,cap);
+        return w>0&&h>0&&w<=sw&&h<=sh&&Math.min(w,h)>=480&&Math.min(w,h)<=Math.min(1080,cap)
+            &&Math.abs(w*(double)sh/h/sw-1.)<=.015;
+    }
+    static int[] autoSizes941(int nativeEdge,int cap){
+        if(cap<=720)return smoothSizes921(nativeEdge,cap);
+        TreeSet<Integer> sizes=new TreeSet<>(Collections.reverseOrder());
+        for(int v:smoothSizes921(nativeEdge,720))sizes.add(v);
+        for(int v:new int[]{864,1080,cap})if(v<=cap&&v<=nativeEdge)sizes.add(aligned(v,2));
+        int[] out=new int[sizes.size()];int i=0;for(int v:sizes)out[i++]=v;return out;
+    }
+    static int detailBits941(int w,int h,int fps,boolean hevc){
+        return (int)Math.min(160000000L,bitrate(w,h,fps,hevc,true)*6L/5);
+    }
+    static int qualityOrder941(Candidate a,Candidate b,int target){
+        int c=Boolean.compare(b.hardware,a.hardware);
+        if(c==0)c=Integer.compare(b.edge(),a.edge());
+        if(c==0)c=Boolean.compare(a.benchImpact,b.benchImpact);
+        if(c==0)c=Boolean.compare(trusted(b),trusted(a));
+        if(c==0)c=Boolean.compare(b.qualityRatio>=.90,a.qualityRatio>=.90);
+        if(c==0)c=Integer.compare(fpsBand(sustainableRate(b)),fpsBand(sustainableRate(a)));
+        if(c==0)c=Boolean.compare(a.rotated,b.rotated);
+        return c!=0?c:compareResolution(a,b,0,target);
+    }
+    // Prefer an HD profile with useful delivery. Beyond 60 fps, extra
+    // motion has diminishing value. Penalize speculative pixel throughput.
+    static double balance941(Candidate p,int target){
+        if(!p.hardware||p.unverifiedHardware||!trusted(p)||p.benchImpact||p.qualityRatio<.80||
+           p.liveFactor<.75||p.edge()<720||p.rate>target||p.blockedMask==7)return 0;
+        double speed=Math.min(target,sustainableRate(p));
+        if(speed<Math.min(40,target)*.78)return 0;
+        double motion=Math.min(speed,60)+.36*Math.max(0,speed-60);
+        double cost=(double)p.w*p.h*p.rate/1000000.;
+        double detail=Math.pow(Math.min(1080,p.edge())/720.,.68);
+        double confidence=p.liveMeasured>0?1.14:p.benchKnown?1.07:1.;
+        double budget=p.liveMeasured>0&&p.liveStability>=.92?185:108;
+        return motion*detail*confidence*Math.sqrt(p.qualityRatio)*(p.rotated?.82:1.)/
+                (1+Math.max(0,cost-budget)/360.);
+    }
+    static <T extends Candidate> T balanced941(List<T> all,int target){
+        T best=null;double top=0;
+        for(T p:all){
+            double score=balance941(p,target);
+            if(score>top){top=score;best=p;}
+        }
+        return best;
+    }
+    static <T extends Candidate> List<T> retries941(List<T> all,T best){
+        ArrayList<T> out=new ArrayList<>();out.add(best);
+        T alternate=null,lower=null,light=null;
+        for(T p:all){
+            if(p==best||!trusted(p)||p.benchImpact||!p.hardware||p.edge()<720||p.blockedMask==7)continue;
+            if(p.w==best.w&&p.h==best.h&&p.rate==best.rate&&p.hevc()!=best.hevc()&&alternate==null)alternate=p;
+            if(p.w==best.w&&p.h==best.h&&p.rate<best.rate&&(lower==null||p.rate>lower.rate))lower=p;
+            if(!p.rotated&&p.edge()==720&&p.rate<=60&&(light==null||p.rate>light.rate))light=p;
+        }
+        for(T p:Arrays.asList(alternate,lower,light))if(p!=null&&!out.contains(p))out.add(p);
+        for(T p:selectionAttempts(all))if(out.size()<12&&!out.contains(p))out.add(p);
+        return out;
+    }
+    static boolean fresh941(long age,String prior,String now){
+        return age>=0&&age<45000&&now.equals(prior);
+    }
     static int[] rates(int hz, int target) {
         int cap = Math.min(hz, target == 0 ? hz : target);
         TreeSet<Integer> choices = new TreeSet<>(Collections.reverseOrder());
@@ -23,57 +353,75 @@ final class Policy {
 
     // Bits per pixel at 60 Hz. Motion prediction benefits from closer frames above 60.
     static int bitrate(int w, int h, int fps, boolean hevc, boolean quality) {
-        return bitrate(w,h,fps,hevc,quality,false);
-    }
-    // Ultra-smooth lean budget: only Smooth above 60 fps. Lower encoder /
-    // memory-bandwidth / storage load protects cadence; Quality unchanged.
-    static int bitrate(int w, int h, int fps, boolean hevc, boolean quality, boolean smooth) {
+        // Screen text and fast games need more bits than ordinary camera video.
+        // Budget real delivered cadence where known. HEVC uses fewer bits for
+        // comparable detail. Hardware Smooth and Quality share the detail budget.
         double effective = Math.min(fps, 60) + .70 * Math.max(0, fps - 60);
-        double bpp = quality ? (hevc ? .13 : .18)
-                : smooth && fps>60 ? (hevc ? .08 : .115)
-                : (hevc ? .09 : .13);
+        double bpp = quality ? (hevc ? .13 : .18) : (hevc ? .09 : .13);
         return (int)Math.round(Math.max(2000000, Math.min(w * (double)h * effective * bpp, 160000000)));
     }
-    // Proven direct 640 HEVC high-rate path: geometry/configure or live
-    // evidence exists (trusted), not a speculative probe.
-    static boolean provenDirect640Hevc(Candidate c){
-        return c.hardware&&!c.unverifiedHardware&&!c.rotated&&!c.benchImpact&&c.hevc()
-                &&c.edge()==640&&c.rate>60&&trusted(c)&&sustainableRate(c)>=60;
+
+    static final int DIRECT_480=3, LOCK_720=4, LOCK_1080=5, DIRECT_720=6, DIRECT_1080=7, DIRECT_864=8, DIRECT_540=9, DIRECT_600=10, DIRECT_640=11;
+    static boolean hdDirect(int route){return route==DIRECT_720||route==DIRECT_1080||route==DIRECT_864;}
+    static boolean intermediateDirect932(int route){return route==DIRECT_540||route==DIRECT_600||route==DIRECT_640;}
+    static boolean strictDirect(int route){return (route>=1 && route<=DIRECT_480)||hdDirect(route)||intermediateDirect932(route);}
+    static boolean requestThroughput(int route,Candidate p){
+        return hdDirect(route)&&p.hardware&&!p.unverifiedHardware&&!p.rotated&&!p.probe&&p.rate>60;
     }
-    // Size floor: sub-640 Smooth candidates carry an FPS-band penalty so a
-    // small estimated-rate edge cannot beat a usable 640/720 picture.
-    // Only strong live proof (>=85fps, stable) waives it; 480 remains a
-    // configure-failure / strong-proof fallback, never the easy winner.
-    static int smoothBand(Candidate c){
-        int band=fpsBand(sustainableRate(c));
-        boolean strong=c.liveMeasured>=85&&c.liveStability>=.90;
-        if(strong||c.rate<=60)return band;
-        if(c.edge()<540)return band-4;
-        if(c.edge()<640)return band-2;
-        return band;
+    static int upgradeRoute(int old,boolean migrated){
+        return !migrated && old==DIRECT_480?0:old;
     }
-    // Stale live evidence decays toward the advertised-evidence estimate
-    // instead of hard-expiring / permanently blocking a larger size.
-    static double decayedLive(long ageMs,double measured,int rate){
-        if(measured<=0||ageMs<0||ageMs>1800000L)return 0;
-        if(ageMs<=600000L)return measured;
-        double w=(ageMs-600000L)/1200000L; // 10..30 min
-        double advertised=rate*.85;
-        return measured*(1-w)+Math.max(measured,advertised)*w;
+    static int lockEdge(int route){
+        return route==DIRECT_540?540:route==DIRECT_600?600:route==DIRECT_640?640:route==LOCK_720||route==DIRECT_720?720:route==LOCK_1080||route==DIRECT_1080?1080:route==DIRECT_864?864:0;
     }
-    static double decayedFactor(long ageMs,double factor){
-        if(ageMs<0||ageMs>1800000L)return 1.;
-        if(ageMs<=600000L)return factor;
-        double w=(ageMs-600000L)/1200000L;
-        return factor*(1-w)+1.*w;
+    static boolean smoothSize(int route,int w,int h,int sw,int sh){
+        if(w<=0||h<=0||sw<=0||sh<=0||w>sw||h>sh)return false;
+        if(route==DIRECT_480)return smallShape(w,h,sw,sh);
+        int edge=Math.min(w,h),lock=lockEdge(route);
+        if(lock!=0 && edge!=lock)return false;
+        if(edge<aligned(Math.min(720,Math.min(sw,sh)),2))return false;
+        return Math.abs(w*(double)sh/h/sw-1.)<=.015;
     }
-    // Steady divisor fallback: largest clean divisor of panel Hz that the
-    // observed cadence can sustain, below the jittery target. 0 = none.
-    static int steadyDivisorRate(int hz,double observed,int target){
-        if(hz<=0||observed<=0||target<=60)return 0;
-        int best=0;
-        for(int r:rates(hz,target))if(r<target&&hz%r==0&&r<=observed*.97)best=Math.max(best,r);
-        return best;
+
+    // Protect one low-load direct retry and one alternative orientation.
+    // Preserve the chosen leader and never manufacture a driver configuration.
+    static <T extends Candidate> List<T> hdAttempts(List<T> ranked,boolean strict){
+        List<T> out=smoothAttempts(ranked,strict);
+        if(out.isEmpty())return out;
+        T leader=out.get(0);
+        List<T> plan=new ArrayList<>();
+        plan.add(leader);
+        for(boolean rotate:new boolean[]{false,true}){
+            if(strict&&rotate)continue;
+            T safe=null;
+            for(T p:ranked){
+                if(!p.hardware||p.rotated!=rotate||p.benchImpact||p.rate>60||p.rate<24)continue;
+                if(safe==null||retryRank(p)<retryRank(safe))safe=p;
+            }
+            if(safe!=null&&!plan.contains(safe))plan.add(safe);
+        }
+        // Preserve two fast alternatives before conservative attempts.
+        int at=1;
+        for(T p:out)if(p.rate>60 && trusted(p) && !p.benchImpact && !plan.contains(p) && at<3)
+            plan.add(at++,p);
+        for(T p:out)if(plan.size()<12&&!plan.contains(p))plan.add(p);
+        return plan;
+    }
+    static int retryRank(Candidate p){
+        return (trusted(p)?0:100000)+(p.level<0?20000:0)+(p.rate==60?0:p.rate==30?5000:10000)+p.edge();
+    }
+    static int smallEdge(int nativeEdge){return Math.min(nativeEdge,480);}
+    static int smallBudget(int w,int h,int rate,boolean hevc){
+        // Keep fine text legible after scaling. Even this higher per-pixel
+        // budget stays below the normal 720p budget for the same aspect ratio.
+        return (int)Math.round(bitrate(w,h,rate,hevc,true)*(hevc?1.30:4./3.));
+    }
+    static boolean mayRecover(boolean smooth,int edge,boolean clean,boolean heavy){
+        return clean && !heavy && (smooth || edge>=700);
+    }
+    static boolean smallShape(int w,int h,int nativeW,int nativeH){
+        int edge=smallEdge(Math.min(nativeW,nativeH));
+        return Math.min(w,h)==aligned(edge,2) && Math.abs(w*(double)nativeH/h/nativeW-1.)<=.015;
     }
 
     // A short edge of zero means the actual screen, including nonstandard sizes.
@@ -92,11 +440,17 @@ final class Policy {
     static class Candidate {
         int w,h,rate,level,bits,minBits,nominalEdge;
         double qualityRatio=1.;
-        boolean hardware,rotated,probe;
+        boolean hardware,rotated,probe,shapeListed939;
         int preferred=-1,configured=-1,blockedMask;
         boolean pinned,lowImpact,benchImpact,benchKnown,compatibilityHint,unverifiedHardware;
         double benchFps,benchFactor=1.,benchRetention,benchJank;
         double liveFactor=1.,observedFps,pathFps,liveMeasured,liveStability=1.;
+        boolean detailReserve931,detailCooldown931,detailRejected931,liveLong931;
+        double detailFps931,detailStability931,bracketFps932,bracketStability932;
+        double nearFps933,nearFull933,nearStability933;
+        double autoMotion934,autoFull934,autoStability934;
+        boolean autoKnown934,autoTried934,autoFresh934,actualTail944,customCooling946;
+        int setupVariant947=-1;
         String name;
         boolean hevc(){return false;}
         int edge(){return Math.min(w,h);}
@@ -157,7 +511,7 @@ final class Policy {
             Matcher enc=Pattern.compile("ENCODER\n[^\n]*·\\s+(\\d+) fps").matcher(report);
             Matcher peak=Pattern.compile("source ([0-9.]+) fps · encoded ([0-9.]+) fps").matcher(report);
             Matcher fps=Pattern.compile("([0-9.]+) encoded fps").matcher(report);
-            Matcher samples=Pattern.compile("(\\d+) video samples\\s*·\\s*(\\d+) long gaps").matcher(report);
+            Matcher samples=Pattern.compile("(\\d+) video samples\\s*·\\s*(\\d+) (?:long gaps|target interval misses)").matcher(report);
             if(enc.find()&&peak.find()&&fps.find()&&samples.find())return observedGpuJank(
                     Integer.parseInt(enc.group(1)),Double.parseDouble(peak.group(1)),Double.parseDouble(peak.group(2)),
                     Double.parseDouble(fps.group(1)),Long.parseLong(samples.group(1)),Long.parseLong(samples.group(2)));
@@ -216,6 +570,10 @@ final class Policy {
         int ceiling=directCeiling(hz,light);
         return recentCap>0?Math.min(ceiling,recentCap):ceiling;
     }
+    static int smoothCeiling(int hz,boolean light,int pressure,int userLimit){
+        int cap=scopedCeiling(hz,light,pressure);
+        return userLimit>=24?Math.min(cap,userLimit):cap;
+    }
     static String pressureScope(int mode,int route,int audio,int color,int codec){
         return mode+"."+route+"."+audio+"."+color+"."+codec;
     }
@@ -240,16 +598,8 @@ final class Policy {
         // A synthetic test pin must not override real capture evidence.
         // Smooth: prioritize estimated/measured sustainable motion FIRST.
         // Round into small FPS bands so comparable rates favor sharpness.
-        // Direct route wins only at comparable motion; a proven much
-        // faster path is not sacrificed merely for route.
-        if(cmp==0&&Math.abs(smoothBand(a)-smoothBand(b))<=2)
-            cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
-        // Steady capped target (<=60): larger picture first when both can
-        // sustain it -- steady 720p60 beats jittery 480p120 leftovers.
-        if(cmp==0&&targetRate<=60&&sustainableRate(a)>=48&&sustainableRate(b)>=48)
-            cmp=Integer.compare(b.edge(),a.edge());
-        if(cmp==0)cmp=Integer.compare(smoothBand(b),smoothBand(a));
-        if(cmp==0)cmp=Boolean.compare(provenDirect640Hevc(b),provenDirect640Hevc(a));
+        if(cmp==0)cmp=Integer.compare(fpsBand(sustainableRate(b)),fpsBand(sustainableRate(a)));
+        if(cmp==0)cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
         if(cmp==0)cmp=Integer.compare(b.edge(),a.edge());
         if(cmp==0)cmp=Boolean.compare(b.benchKnown,a.benchKnown);
         if(cmp==0 && a.benchKnown && b.benchKnown){
@@ -280,18 +630,494 @@ final class Policy {
                 &&gpu.liveStability>=.90
                 &&sustainableRate(gpu)>=Math.max(sustainableRate(direct)*1.20,sustainableRate(direct)+12.);
     }
+    // A 120 Hz display alone cannot establish sustainable encoder throughput.
+    // Use a fixed anchor to avoid non-transitive pairwise "near ties".
+    static <T extends Candidate> T chooseDirect(List<T> ranked,int target){
+        T anchor=null;
+        for(T p:ranked)if(smoothDirectEligible(p,target)){anchor=p;break;}
+        if(anchor==null || target<=60 || anchor.rate<=60)return anchor;
+        double top=sustainableRate(anchor);
+        T best=anchor;
+        for(T p:ranked){
+            if(!smoothDirectEligible(p,target) || p.rate<=60 || p.liveStability<.90)continue;
+            double speed=sustainableRate(p);
+            // Do not trade a proven steady route for speculative geometry.
+            if(anchor.liveMeasured>0 && anchor.liveStability>=.94 && p.liveMeasured<=0)continue;
+            if(anchor.benchKnown && !p.benchKnown && p.liveMeasured<=0)continue;
+            if(p.rate!=anchor.rate || speed<top*.96 || p.qualityRatio<anchor.qualityRatio*.95)continue;
+            if(p.edge()>best.edge())best=p;
+        }
+        return best;
+    }
+    // Use a fixed, ranked anchor so comparisons stay transitive. Only prefer
+    // measured motion when it is close to an unmeasured estimate at this size.
+    static <T extends Candidate> void steadyHdFirst(List<T> ranked,int route){
+        if(!hdDirect(route)||ranked.size()<2)return;
+        T first=ranked.get(0);
+        if(first.liveMeasured>0 || first.benchKnown || first.benchImpact)return;
+        double minimum=sustainableRate(first)*.96;
+        T best=null;
+        for(T p:ranked){
+            if(p.w!=first.w||p.h!=first.h||p.liveMeasured<=0||p.liveStability<.95||
+               p.qualityRatio<first.qualityRatio||!smoothDirectEligible(p,first.rate)||
+               sustainableRate(p)<minimum)continue;
+            if(best==null||sustainableRate(p)>sustainableRate(best))best=p;
+        }
+        if(best!=null){ranked.remove(best);ranked.add(0,best);}
+    }
+    static boolean detailBudget(boolean smooth,boolean hardware,boolean detail){
+        return hardware && (smooth || detail);
+    }
+    // No per-window encoder retuning for ordinary scene changes in Smooth.
+    // A real pressure transition still bypasses this fast path.
+    static boolean holdSmooth(int applied,int lastApplied,boolean hardware){
+        return hardware && applied==lastApplied;
+    }
     static <T extends Candidate> String smoothOrder(List<T> ranked,int target){
         if(ranked.isEmpty())return "";
-        T direct=null;
-        for(T p:ranked)if(smoothDirectEligible(p,target)){direct=p;break;}
+        T direct=chooseDirect(ranked,target);
         if(direct==null)return "No sufficient known direct hardware path; ranked compatibility fallback.";
         T leader=ranked.get(0);
         if(smoothGpuWin(leader,direct))return "Measured GPU advantage: steady real capture and matched foreground test.";
         List<T> first=new ArrayList<>(),rest=new ArrayList<>();
         for(T p:ranked)(smoothDirectEligible(p,target)?first:rest).add(p);
+        first.remove(direct);first.add(0,direct);
         ranked.clear();ranked.addAll(first);ranked.addAll(rest);
         return "Direct hardware first: "+direct.edge()+"p / "+direct.rate+
                 " fps. No route cooldown; GPU only as evidence-based or setup fallback.";
+    }
+    // At practically equivalent motion rates, prefer fewer pixels submitted
+    // per second: truly lower composition/memory/encoder work, not a FPS trick.
+    // Only Smart HD is allowed to change geometry; explicit locks stay exact.
+    // A fixed anchor avoids cumulative near-tie drift and preserves explicitly
+    // measured foreground or cadence advantages.
+    static long pixelRate(Candidate p){return (long)p.w*p.h*p.rate;}
+    static <T extends Candidate> String smoothLoadOrder(List<T> ranked,int route,int target){
+        if(route!=0||ranked.size()<2)return "";
+        T anchor=ranked.get(0);
+        if(!anchor.hardware||anchor.rotated||anchor.benchImpact||!trusted(anchor))return "";
+        double floor=sustainableRate(anchor)*.96;
+        T best=anchor;
+        for(T p:ranked){
+            if(!smoothDirectEligible(p,target)||p.qualityRatio<Math.max(.90,anchor.qualityRatio*.95)||
+                sustainableRate(p)<floor||p.edge()<Math.min(720,anchor.edge()))continue;
+            if(anchor.liveMeasured>0&&anchor.liveStability>=.94&&
+                (p.liveMeasured<=0||p.liveStability<.90))continue;
+            if(anchor.benchKnown&&( !p.benchKnown||p.benchRetention<anchor.benchRetention-.03||
+                p.benchJank>anchor.benchJank+.02))continue;
+            if(pixelRate(p)*5>pixelRate(anchor)*4)continue;
+            if(pixelRate(p)<pixelRate(best))best=p;
+        }
+        if(best==anchor)return "";
+        ranked.remove(best);ranked.add(0,best);
+        return "Auto load-aware HD: "+best.edge()+"p / "+best.rate+
+            " fps; comparable estimated cadence, "+Math.round(100.*(1.-pixelRate(best)/(double)pixelRate(anchor)))+
+            "% lower configured pixel rate than "+anchor.edge()+"p / "+anchor.rate+" fps.";
+    }
+    // A 13ms blocked swap already misses a 120Hz input deadline. Retain
+    // absolute >20ms statistics but also detect sustained relative overload.
+    static boolean missedSwapDeadline(long us,int rate){
+        return us>Math.max(12000L,1500000L/Math.max(1,rate));
+    }
+    static boolean deadlineSwapCongested(long submitted,long missed){
+        return submitted>=24&&missed>=5&&missed*5>=submitted;
+    }
+    // Smooth 0.9.21 contract. Historical HD helpers above are retained for
+    // regression tests; live selection uses this workload-first policy.
+    static final int[] SMOOTH_TIERS={720,672,640,600,576,540,480};
+    static int smoothRoute921(int route){
+        return route==LOCK_1080||route==DIRECT_1080||route==DIRECT_864?0:route;
+    }
+    static boolean adaptiveRoute921(int route){return route>=0&&route<=2;}
+    static int smoothMax921(int nativeEdge,int ceiling){
+        return Math.min(nativeEdge,Math.max(480,Math.min(720,ceiling>0?ceiling:720)));
+    }
+    static int[] smoothSizes921(int nativeEdge,int ceiling){
+        int cap=smoothMax921(nativeEdge,ceiling),floor=Math.min(nativeEdge,480);
+        TreeSet<Integer> sizes=new TreeSet<>(Collections.reverseOrder());
+        sizes.add(aligned(cap,2));
+        for(int s:SMOOTH_TIERS)if(s<=cap&&s>=floor)sizes.add(s);
+        int[] out=new int[sizes.size()];int n=0;for(int s:sizes)out[n++]=s;return out;
+    }
+    static boolean smoothSize921(int route,int w,int h,int sw,int sh,int ceiling){
+        if(w<=0||h<=0||sw<=0||sh<=0||w>sw||h>sh||smoothRoute921(route)!=route)return false;
+        int nativeEdge=Math.min(sw,sh),edge=Math.min(w,h);
+        if(route==DIRECT_480)return smallShape(w,h,sw,sh);
+        if(lockEdge(route)>0&&edge!=lockEdge(route))return false;
+        return edge>=aligned(Math.min(480,nativeEdge),2)&&edge<=smoothMax921(nativeEdge,ceiling)
+            &&Math.abs(w*(double)sh/h/sw-1.)<=.015;
+    }
+    static int lowerSmoothEdge921(int edge,int nativeEdge){
+        int floor=Math.min(480,nativeEdge);
+        for(int tier:SMOOTH_TIERS)if(tier<edge&&tier>=floor)return tier;
+        return floor;
+    }
+    // Keep original capture timestamps and rate intent. Reduce configured pixel
+    // rate before frame rate; resolution is fixed for the entire MP4.
+    static boolean resolvePressureWithPixels921(int route,int edge,int nativeEdge){
+        return adaptiveRoute921(route)&&edge>Math.min(480,nativeEdge);
+    }
+    static int smoothBudget921(int w,int h,int fps,boolean hevc){
+        double effective=Math.min(fps,60)+.70*Math.max(0,fps-60);
+        double small=Math.max(0.,Math.min(1.,(720-Math.min(w,h))/240.));
+        double bpp=hevc?.105+.025*small:.145+.035*small;
+        return (int)Math.round(Math.max(2000000,Math.min(160000000,w*(double)h*effective*bpp)));
+    }
+    // Pareto choice: avoid a measured harmful path, protect genuine cadence,
+    // then minimize configured work. At most a 28% pixel-rate quality cushion
+    // over the least-loaded equivalent at <=60; above 60 use only 13%.
+    // This is a cost proxy, not measured GPU utilization. A proven stable
+    // foreground-tested route remains eligible even if its estimate is lower.
+    static <T extends Candidate> String ultraSmoothOrder921(List<T> ranked,int target,int route){
+        if(ranked.isEmpty())return "";
+        String previous=smoothOrder(ranked,target);
+        if(!adaptiveRoute921(route))return previous;
+        T anchor=ranked.get(0);
+        if(!anchor.hardware||anchor.rotated||anchor.benchImpact)return previous;
+        double top=0;
+        for(T p:ranked)if(smoothDirectEligible(p,target))top=Math.max(top,sustainableRate(p));
+        if(top<=0)return previous;
+        List<T> comparable=new ArrayList<>();
+        long min=Long.MAX_VALUE;
+        for(T p:ranked){
+            if(!smoothDirectEligible(p,target)||p.qualityRatio<.85||sustainableRate(p)<top*.97)continue;
+            comparable.add(p);min=Math.min(min,pixelRate(p));
+        }
+        if(comparable.isEmpty())return previous;
+        T best=null;
+        for(T p:comparable){
+            if(pixelRate(p)>min*(target>60?1.13:1.28))continue;
+            if(best==null||betterSmooth921(p,best))best=p;
+        }
+        if(best==null)return previous;
+        ranked.remove(best);ranked.add(0,best);
+        return "Adaptive 480–720: "+best.edge()+"p / "+best.rate+" fps direct; "+
+            "cadence-first, bounded pixel workload; estimated "+Math.round(sustainableRate(best))+" fps, not measured.";
+    }
+    // Keep the v0.9.29 workload-first leader as fallback. A larger direct
+    // route must demonstrate comparable cadence or earn one bounded trial.
+    static final class DetailPick931<T extends Candidate>{
+        final T candidate;final boolean trial;final String reason;
+        DetailPick931(T p,boolean t,String r){candidate=p;trial=t;reason=r;}
+    }
+    static double detailKnown931(Candidate p){
+        if(p.detailRejected931)return 0;
+        if(p.liveLong931&&p.liveMeasured>0)
+            return p.liveStability>=.94?p.liveMeasured:0;
+        return p.detailStability931>=.94?p.detailFps931:0;
+    }
+    static boolean detailEligible931(Candidate p,int target){
+        return smoothDirectEligible(p,target)&&p.rate==target&&p.blockedMask!=7&&
+            p.edge()<=720&&p.qualityRatio>=.90&&p.liveFactor>=.95&&
+            (!p.benchKnown||p.benchRetention>=.95&&p.benchJank<=.04);
+    }
+    static boolean detailPass931(int target,double motion,double full,double stability){
+        return motion>=target*.92&&motion<=target*1.15&&full>=target*.75&&stability>=.95;
+    }
+    static <T extends Candidate> DetailPick931<T> detailPick931(List<T> ranked,int target,int route,
+                    boolean enabled,boolean pressure){
+        if(!enabled||pressure||!adaptiveRoute921(route)||ranked.isEmpty())return null;
+        T base=ranked.get(0);
+        if(!detailEligible931(base,target)||base.edge()>=720)return null;
+        double reference=0;
+        for(T p:ranked)if(detailEligible931(p,target)&&p.edge()<=base.edge())
+            reference=Math.max(reference,Math.max(detailKnown931(p),
+                p.liveMeasured>=target*.95&&p.liveStability>=.96?p.liveMeasured:0));
+        double floor=Math.max(reference>0?target*.92:target*.95,reference*.97);
+        T proven=null,trial=null;
+        for(T p:ranked){
+            if(p==base||p.edge()<=base.edge()||p.detailRejected931||!detailEligible931(p,target))continue;
+            if(detailKnown931(p)>=floor&&(!base.benchKnown||p.benchKnown&&p.benchRetention>=base.benchRetention-.025&&p.benchJank<=base.benchJank+.02)){
+                if(proven==null||p.edge()>proven.edge()||p.edge()==proven.edge()&&detailKnown931(p)>detailKnown931(proven))proven=p;
+                continue;
+            }
+            // No unlisted or GPU trial, no live geometry switching.
+            if(p.probe||p.blockedMask!=0||p.detailCooldown931||p.liveMeasured>0||
+               p.detailFps931>0||p.level<0||base.benchKnown&&!p.benchKnown)continue;
+            boolean reserve=p.detailReserve931;
+            boolean stepped=reference>=target*.95&&p.level>=1&&p.edge()<=base.edge()*1.25;
+            if(!reserve&&!stepped)continue;
+            if((reserve?p.rate:sustainableRate(p))<Math.max(target*.90,sustainableRate(base)*.97))continue;
+            if(trial==null||p.detailReserve931&&!trial.detailReserve931||
+                p.detailReserve931==trial.detailReserve931&&(p.edge()>trial.edge()||
+                    p.edge()==trial.edge()&&p.hevc()==base.hevc()&&trial.hevc()!=base.hevc()))trial=p;
+        }
+        if(proven!=null)return new DetailPick931<>(proven,false,"matched genuine encoded cadence evidence");
+        if(trial!=null)return new DetailPick931<>(trial,true,trial.detailReserve931?
+            "advertised geometry/rate with extra codec capability margin":"strong smaller-profile capture; bounded advertised step");
+        return null;
+    }
+    // Measured intermediate quality, not a speculative size upgrade. A
+    // high-refresh recording may preserve most real motion while gaining
+    // substantial clarity (e.g. 640p). Prefer strict cadence matches first.
+    static boolean nearPass933(int target,double motion,double full,double stability){
+        double minimum=target*(target>60?.88:.95);
+        return target>0&&Double.isFinite(motion)&&Double.isFinite(full)&&Double.isFinite(stability)&&
+            motion>=minimum&&motion<=target*1.15&&full>=target*.80&&full<=target*1.15&&stability>=.90;
+    }
+    static boolean nearLegacy933(long motionAt,long decisionAt,long now,double motion,double stability,int rate){
+        // Old versions recorded actual motion and stability but did not
+        // persist full FPS with the strict detail decision. Only migrate
+        // evidence from the same clean validated session, never later harm.
+        return motionAt>0&&now>=motionAt&&now-motionAt<=86400000L&&
+            decisionAt>=motionAt&&decisionAt-motionAt<=2000L&&
+            nearPass933(rate,motion,rate*.80,stability);
+    }
+    static boolean nearCandidate933(Candidate p,int target){
+        return detailEligible931(p,target)&&(p.configured>=0||p.preferred>=0)&&
+            nearPass933(target,p.nearFps933,p.nearFull933>0?p.nearFull933:target*.80,p.nearStability933);
+    }
+    static <T extends Candidate> DetailPick931<T> nearPick933(List<T> ranked,int target,int route,
+                        boolean enabled,boolean pressure){
+        if(!enabled||pressure||!adaptiveRoute921(route)||ranked.isEmpty())return null;
+        T base=ranked.get(0);
+        if(!detailEligible931(base,target)||base.edge()>=720)return null;
+        double reference=0;
+        for(T p:ranked)if(nearCandidate933(p,target))
+            reference=Math.max(reference,p.nearFps933);
+        if(reference<=0)return null; // no measured reference
+        T best=null;
+        for(T p:ranked){
+            if(p.edge()<=base.edge()||!nearCandidate933(p,target)||
+               p.nearFps933<reference*(target>60?.90:.97)||
+               (base.benchKnown&&(!p.benchKnown||p.benchRetention<base.benchRetention-.025||p.benchJank>base.benchJank+.02)))continue;
+            if(best==null||p.edge()>best.edge()||p.edge()==best.edge()&&
+                   p.nearFps933*p.nearStability933>best.nearFps933*best.nearStability933)best=p;
+        }
+        return best==null?null:new DetailPick931<>(best,false,"recorded near-maximum cadence; verified intermediate detail");
+    }
+    // v0.9.34: compare actual cadence across ALL direct configurations,
+    // including both codecs at the same resolution. Evidence is persisted
+    // independently of UI locks. No estimated FPS is treated as a measurement.
+    static boolean globalDirect934(Candidate p,int target){
+        return p.hardware&&!p.unverifiedHardware&&!p.rotated&&!p.benchImpact&&
+            p.edge()<=720&&p.rate==target&&p.blockedMask!=7&&p.qualityRatio>=.85&&
+            (!p.benchKnown||p.benchRetention>=.95&&p.benchJank<=.04);
+    }
+    static double globalScore934(Candidate p,int target){
+        if(!globalDirect934(p,target)||!p.autoKnown934||p.configured<0&&p.preferred<0||
+           !Double.isFinite(p.autoMotion934)||!Double.isFinite(p.autoFull934)||!Double.isFinite(p.autoStability934)||
+           p.autoMotion934<target*.40||p.autoMotion934>target*1.15||
+           p.autoStability934<.60||p.autoStability934>1.)return 0;
+        double real=Math.min(target,p.autoMotion934);
+        // Idle tails can be legitimate. If full FPS is representative of
+        // moving time, let actual full-frame cadence constrain the score.
+        if(p.autoFull934>=p.autoMotion934*.75)real=Math.min(real,p.autoFull934/.90);
+        return real*p.autoStability934;
+    }
+    static <T extends Candidate> T globalWinner934(List<T> ranked,int target){
+        double best=0;T fastest=null;
+        for(T p:ranked){double score=globalScore934(p,target);
+            if(score>best){best=score;fastest=p;}}
+        if(fastest==null||best<target*.24)return null;
+        T winner=fastest;
+        for(T p:ranked){
+            double score=globalScore934(p,target);
+            if(score<best*.95||p.autoStability934<Math.max(.90,fastest.autoStability934-.035)||
+               p.autoMotion934<fastest.autoMotion934*.95||
+               fastest.benchKnown&&(!p.benchKnown||p.benchRetention<fastest.benchRetention-.025||p.benchJank>fastest.benchJank+.02))continue;
+            if(p.edge()>winner.edge()||p.edge()==winner.edge()&&score>globalScore934(winner,target))winner=p;
+        }
+        return winner;
+    }
+    static <T extends Candidate> T globalTrial934(T base,List<T> ranked,List<T> probes,int target){
+        if(base==null||!base.autoFresh934||!globalDirect934(base,target)||globalScore934(base,target)<target*.24)return null;
+        // First compare codecs/components when the current direct route is
+        // substantially below its target or has uneven pacing. Same workload.
+        boolean weak=base.autoMotion934<target*.94||base.autoStability934<.94;
+        T alternate=null;
+        ArrayList<T> candidates=new ArrayList<>(ranked);candidates.addAll(probes);
+        boolean comparedCodec=false;
+        for(T p:candidates)if(globalDirect934(p,target)&&p.hevc()!=base.hevc()&&
+            p.w==base.w&&p.h==base.h&&(p.autoKnown934||p.autoTried934))comparedCodec=true;
+        if(weak&&!comparedCodec&&!base.benchKnown)for(T p:candidates){
+            if(!globalDirect934(p,target)||p.autoKnown934||p.autoTried934||p.blockedMask!=0||
+               p.w!=base.w||p.h!=base.h||p.hevc()==base.hevc())continue;
+            if(alternate==null||trusted(p)&&!trusted(alternate))alternate=p;
+        }
+        if(alternate!=null)return alternate;
+        // A clean measured baseline is enough to discover one nearby
+        // geometry; a second already-measured upper bracket is NOT required.
+        if(base.benchKnown||base.autoMotion934<target*.90||base.autoStability934<.90||base.edge()>=720||
+           base.edge()>480&&(base.autoMotion934<target*.94||base.autoStability934<.94))return null;
+        int nextTier=Integer.MAX_VALUE;
+        for(T p:candidates)if(globalDirect934(p,target)&&Objects.equals(p.name,base.name)&&p.hevc()==base.hevc()&&
+            tier932(p)>tier932(base)&&p.edge()<=base.edge()*1.25)
+            nextTier=Math.min(nextTier,tier932(p));
+        if(nextTier==Integer.MAX_VALUE)return null;
+        T next=null;
+        for(T p:candidates){
+            if(!globalDirect934(p,target)||!Objects.equals(p.name,base.name)||p.hevc()!=base.hevc()||
+               tier932(p)!=nextTier||p.edge()<=base.edge()||p.edge()>base.edge()*1.25)continue;
+            // If the nearest tier already ran, don't skip past it and keep
+            // worsening recordings in the pursuit of more pixels.
+            if(p.autoKnown934||p.autoTried934)return null;
+            if(p.blockedMask!=0)continue;
+            if(next==null||trusted(p)&&!trusted(next)||trusted(p)==trusted(next)&&
+               Math.abs(p.edge()-nextTier)<Math.abs(next.edge()-nextTier))next=p;
+        }
+        return next;
+    }
+    static boolean bridgeHardware932(Candidate p,int target){
+        return p.hardware&&!p.unverifiedHardware&&!p.rotated&&!p.benchImpact&&p.rate==target&&
+            p.edge()<=720&&p.qualityRatio>=.90&&p.liveFactor>=.95&&
+            (!p.benchKnown||p.benchRetention>=.95&&p.benchJank<=.04);
+    }
+    static int tier932(Candidate p){return p.nominalEdge>0?p.nominalEdge:p.edge();}
+    // Exact independently successful points on the same codec component let
+    // us try a single intervening configuration despite incomplete metadata.
+    // Do not assume support or predict FPS between the two points.
+    static <T extends Candidate> T bridgePick932(List<T> ranked,List<T> probes,int target,int route,
+                           boolean enabled,boolean pressure){
+        if(!enabled||pressure||!adaptiveRoute921(route)||ranked.isEmpty())return null;
+        T base=ranked.get(0);
+        if(!bridgeHardware932(base,target)||!trusted(base)||base.edge()>=720)return null;
+        T best=null;
+        for(T lo:ranked){
+            if(!bridgeHardware932(lo,target)||!trusted(lo)||lo.configured<0&&lo.preferred<0||
+                lo.bracketFps932<target*.94||lo.bracketStability932<.94||lo.detailRejected931||
+                lo.edge()<base.edge()||lo.blockedMask==7)continue;
+            for(T hi:ranked){
+                if(!bridgeHardware932(hi,target)||hi.configured<0&&hi.preferred<0||
+                   hi.bracketFps932<=0||!Objects.equals(hi.name,lo.name)||hi.hevc()!=lo.hevc()||
+                   hi.edge()<=lo.edge()||hi.blockedMask==7)continue;
+                T step=null;
+                for(T p:probes){
+                    if(!bridgeHardware932(p,target)||!p.probe||trusted(p)||p.edge()<=lo.edge()||
+                       p.edge()>=hi.edge()||p.edge()>lo.edge()*1.25||
+                       !Objects.equals(p.name,lo.name)||p.hevc()!=lo.hevc())continue;
+                    // Take nearest previously unlisted tier; align close to nominal edge.
+                    if(step==null||tier932(p)<tier932(step)||tier932(p)==tier932(step)&&
+                        Math.abs(p.edge()-tier932(p))<Math.abs(step.edge()-tier932(step)))step=p;
+                }
+                if(step==null||step.detailCooldown931||step.detailRejected931||step.blockedMask!=0)continue;
+                boolean blocked=false;
+                for(T p:ranked)if(Objects.equals(p.name,lo.name)&&p.hevc()==lo.hevc()&&p.rate==target&&
+                    !p.rotated&&p.edge()>lo.edge()&&tier932(p)<=tier932(step)&&
+                    (p.detailRejected931||p.detailCooldown931||
+                     p.bracketFps932>0&&(p.bracketFps932<lo.bracketFps932*.97||p.bracketStability932<.94)))blocked=true;
+                if(blocked)continue;
+                if(best==null||tier932(step)<tier932(best)||tier932(step)==tier932(best)&&
+                   step.hevc()==base.hevc()&&best.hevc()!=base.hevc())best=step;
+            }
+        }
+        return best;
+    }
+    static boolean betterSmooth921(Candidate a,Candidate b){
+        boolean aProven=a.liveMeasured>0&&a.liveStability>=.94,bProven=b.liveMeasured>0&&b.liveStability>=.94;
+        if(aProven!=bProven)return aProven;
+        if(a.benchKnown&&b.benchKnown&&Math.abs(a.benchRetention-b.benchRetention)>.03)return a.benchRetention>b.benchRetention;
+        if(a.benchKnown!=b.benchKnown)return a.benchKnown;
+        if(Math.abs(sustainableRate(a)-sustainableRate(b))>1.)return sustainableRate(a)>sustainableRate(b);
+        if(a.edge()!=b.edge())return a.edge()>b.edge();
+        return pixelRate(a)<pixelRate(b);
+    }
+    // Fast fallback diversity: reserve a same-rate smaller or alternate
+    // codec direct route before the conservative 60 FPS fallback. This
+    // prevents several nearly identical driver attempts consuming startup.
+    static <T extends Candidate> List<T> adaptiveAttempts921(List<T> ranked,boolean strict){
+        List<T> old=hdAttempts(ranked,strict);
+        if(old.isEmpty())return old;
+        T leader=old.get(0);
+        if(leader.rotated)return old;
+        List<T> result=new ArrayList<>();result.add(leader);
+        T differentCodec=null,small=null,near=null;
+        for(T p:ranked){
+            if(p==leader||!p.hardware||p.rotated||p.benchImpact||!trusted(p))continue;
+            if(p.rate==leader.rate&&p.hevc()!=leader.hevc()){
+                if(differentCodec==null||pixelRate(p)<pixelRate(differentCodec))differentCodec=p;
+            }
+            if(p.rate==leader.rate&&p.edge()<leader.edge()){
+                if(small==null||pixelRate(p)<pixelRate(small))small=p;
+            }
+            if(p.rate<leader.rate&&p.rate>=leader.rate*.75&&p.edge()<=leader.edge()){
+                if(near==null||sustainableRate(p)>sustainableRate(near))near=p;
+            }
+        }
+        for(T p:Arrays.asList(small,differentCodec,near))if(p!=null&&!result.contains(p))result.add(p);
+        for(T p:old)if(result.size()<12&&!result.contains(p))result.add(p);
+        return result;
+    }
+    static boolean adaptiveProbe921(boolean hardware,boolean rotate,int side,int maxSide,int rate,int target,boolean tuning){
+        if(!hardware||rotate||side!=Math.min(480,maxSide))return false;
+        return tuning?rate>=24&&rate<=target:rate==Math.min(60,target)||rate==30||rate==24;
+    }
+    // One bounded undocumented high-rate direct configure, never a synthetic
+    // preflight and never ahead of a sufficient listed or tested fast route.
+    static <T extends Candidate> T adaptiveDiscovery921(List<T> ranked,List<T> probes,int target,int route){
+        if(target<=60||(!adaptiveRoute921(route)&&route!=DIRECT_720&&route!=DIRECT_480&&!intermediateDirect932(route)))return null;
+        for(T p:ranked)if(smoothDirectEligible(p,target)&&p.rate>=target*.85&&sustainableRate(p)>=target*.80)return null;
+        if(!ranked.isEmpty()&&ranked.get(0).rotated&&ranked.get(0).benchKnown&&ranked.get(0).liveMeasured>0&&
+            ranked.get(0).benchRetention>=.90&&ranked.get(0).liveStability>=.90)return null;
+        T best=null;
+        for(T p:probes){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||p.benchImpact||p.blockedMask!=0||
+               !p.probe||trusted(p)||p.rate!=target||p.qualityRatio<.85||p.liveFactor<.80)continue;
+            if(best==null||pixelRate(p)<pixelRate(best))best=p;
+        }
+        return best;
+    }
+    // One genuine HD hardware-surface setup discovery before the existing
+    // known route. Vendor tables often omit portrait high-rate tuples. Do not
+    // replace a suitable advertised/configured direct path or GPU path with
+    // proven foreground advantage. Only one candidate per bounded attempt.
+    static <T extends Candidate> T hdDiscovery(List<T> ranked,List<T> probes,int target,int route){
+        if(route!=0&&!hdDirect(route)||target<=60)return null;
+        T direct=chooseDirect(ranked,target);
+        if(direct!=null&&direct.rate>=target*.85&&sustainableRate(direct)>=target*.80)return null;
+        if(direct!=null&&!ranked.isEmpty()&&smoothGpuWin(ranked.get(0),direct))return null;
+        T best=null;
+        for(T p:probes){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||p.benchImpact||p.blockedMask!=0||
+               !p.probe||trusted(p)||p.rate!=target||p.qualityRatio<.9||p.liveFactor<.80)continue;
+            if(route==0&&(p.edge()<720||p.edge()>864)||route!=0&&p.edge()!=lockEdge(route))continue;
+            // Prefer the lowest-load native-aspect HD candidate, HEVC on
+            // exact ties to reduce output rate; never claim a probe as tested.
+            if(best==null||(long)p.w*p.h<(long)best.w*best.h||
+                    p.w==best.w&&p.h==best.h&&p.hevc()&&!best.hevc())best=p;
+        }
+        return best;
+    }
+    // Actual source-timestamp gate. Instead of delaying SurfaceTexture
+    // acquisition on a Handler timer, drain each available buffer promptly
+    // and submit the newest unique frame when its target clock is due. No
+    // duplicated or fabricated timestamps; a long gap reanchors without
+    // generating a catch-up burst.
+    static final class SourceAdmission {
+        long next=-1,previous=-1,period,tolerance;
+        SourceAdmission(int rate){setRate(rate);}
+        void setRate(int rate){period=1000000000L/Math.max(1,rate);tolerance=Math.min(800000L,period/10);reset();}
+        void reset(){next=previous=-1;}
+        boolean accept(long stamp){
+            if(stamp<=0||stamp<=previous)return false;
+            previous=stamp;
+            if(next<0||stamp-next>period*4){next=stamp+period;return true;}
+            if(stamp<next-tolerance)return false;
+            do{next+=period;}while(next<=stamp);
+            return true;
+        }
+    }
+    // Only actual sustained codec-surface swap congestion is a GPU rate
+    // pressure signal. Source callback gaps or static scenes alone are not
+    // evidence of GPU overload. Three or more >20ms swaps in a window and
+    // >=8% of rendered frames is a conservative trigger with hysteresis.
+    static boolean swapCongested(long submitted,long slow){
+        return submitted>=24&&slow>=3&&slow*100>=submitted*8;
+    }
+    // Use full-sample tails when the same clip is substantially moving. Do
+    // not let discarded >100ms windows make a visibly stuttery clip look
+    // perfect; keep idle-heavy scenes out of this additional penalty.
+    static double tailAwareStability(double motionFps,double motionP95,double motionP99,
+                                     double fullFps,double fullP95,double fullP99,long intervals,long over100){
+        double steady=smoothStability(motionFps,motionP95,motionP99);
+        if(intervals<120||fullFps<motionFps*.75||fullFps>motionFps*1.15)return steady;
+        return Math.max(.60,Math.min(steady,smoothStability(fullFps,fullP95,fullP99)-
+                Math.min(.12,over100/(double)intervals*2.)));
+    }
+    static boolean shortMovingEvidence(int target,int maxHz,double peak,double fps,long intervals,long spanUs){
+        return target>=24&&maxHz>=target*.80&&spanUs>=4000000&&
+            intervals>=Math.max(96,target*2)&&Double.isFinite(peak)&&Double.isFinite(fps)&&
+            peak>=Math.max(24,target*.50)&&fps>=Math.max(24,target*.45)&&fps>=peak*.75&&fps<=target*1.15;
     }
     // Reserve actual fallback attempts for both paths without allowing many
     // nearly identical native/codec probes to exhaust the startup budget.
@@ -430,10 +1256,7 @@ final class Policy {
     static int compareAuto(Candidate a,Candidate b,int codec,int targetEdge,int targetRate) {
         int cmp=Boolean.compare(b.hardware,a.hardware);
         if(cmp==0)cmp=Boolean.compare(a.benchImpact,b.benchImpact);
-        // Direct route wins only at comparable motion; a proven much
-        // faster path is not sacrificed merely for route.
-        if(cmp==0&&Math.abs(smoothBand(a)-smoothBand(b))<=2)
-            cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
+        if(cmp==0)cmp=Boolean.compare(directPreferred(b,targetRate),directPreferred(a,targetRate));
         // Don't sacrifice HD for nominal FPS while an HD hardware candidate exists.
         int floor=Math.min(targetEdge,Math.max(480,(int)Math.ceil(targetEdge*2./3)));
         if(cmp==0)cmp=Boolean.compare(b.edge()>=floor,a.edge()>=floor);
@@ -484,6 +1307,195 @@ final class Policy {
     static boolean exactCustom(Candidate p,int size,int rate,int codec,int bits){
         return exactResolution(p,size) && p.edge()==aligned(size,2) && p.rate==rate && (codec==0||p.hevc()==(codec==2))
                 && (bits==0||p.bits==bits);
+    }
+    // On a cold start allow one small spatial gain at equal estimated cadence.
+    // Never displace tested foreground performance or measured motion.
+    static <T extends Candidate> boolean balanceAuto935(List<T> attempts,int target){
+        if(attempts.isEmpty())return false;
+        T first=attempts.get(0),best=first;
+        if(!smoothDirectEligible(first,target)||first.benchKnown||first.liveMeasured>0||
+                first.lowImpact||first.liveFactor<1||first.preferred>=0)return false;
+        for(T q:attempts){
+            if(q.edge()<=best.edge()||q.edge()>720||q.rate!=first.rate||
+                    !smoothDirectEligible(q,target)||q.level<1||q.probe||q.blockedMask!=0||
+                    q.detailRejected931||q.detailCooldown931||q.liveFactor<1||q.qualityRatio<.95||
+                    q.autoTried934||q.liveMeasured>0||q.benchKnown||q.hevc()!=first.hevc()||
+                    pixelRate(q)>pixelRate(first)*1.28||sustainableRate(q)<sustainableRate(first))continue;
+            best=q;
+        }
+        if(best==first)return false;
+        attempts.remove(best);attempts.add(0,best);return true;
+    }
+    // Legacy IDs were Auto, Smooth, Quality, Custom. Never opt into Max on upgrade.
+    static int mode935(int old){return old==3?3:old==2?1:0;}
+    static int maxBits935(int w,int h,int rate,boolean hevc){
+        return (int)Math.min(160000000L,5L*bitrate(w,h,rate,hevc,true)/4);
+    }
+    // Independent scores keep ordering transitive. Equal delivered cadence rewards
+    // detail. A large measured shortfall can outweigh a modest resolution gain.
+    // Start from the tested native plan. A known lower rate is a safety
+    // net, not an upper bound for the same hardware geometry.
+    static <T extends Candidate> List<T> native939(List<T> pool,int width,int height,int target){
+        List<T> out=native937(pool,width,height,target);
+        if(!out.isEmpty()&&out.get(0).rate>=target&&trusted(out.get(0)))return out;
+        T lead=out.isEmpty()?null:out.get(0),trial=null;
+        double floor=lead!=null&&trusted(lead)?Math.max(lead.rate,sustainableRate(lead)):Math.min(60,target);
+        for(T p:pool){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||p.benchImpact||!p.shapeListed939||
+               p.w!=width||p.h!=height||p.rate<=floor||p.rate>target||trusted(p)||
+               p.liveMeasured>0||p.blockedMask!=0||p.liveFactor<.98||p.qualityRatio<.90||
+               p.observedFps>0&&p.observedFps<p.rate*.85)continue;
+            if(trial==null||p.rate>trial.rate||p.rate==trial.rate&&compareMax935(p,trial,Math.min(width,height),target)<0)trial=p;
+        }
+        if(trial!=null){
+            out.remove(trial);out.add(0,trial);
+            if(out.size()>4)out.remove(out.size()-1);
+        }
+        return out;
+    }
+    // Compare exact profiles with timing evidence. Keep a proven direct path
+    // unless the next option delivers comparable motion at higher detail.
+    static <T extends Candidate> T bestDirect939(List<T> ranked,int edge,int target){
+        T base=directBackup938(ranked,edge,target);
+        if(base==null)return null;
+        // If the spatial score promoted a new trial, compare it with the
+        // faster measured reference before accepting a cadence regression.
+        for(T p:ranked)if(p.hardware&&!p.rotated&&p.configured>=0&&p.blockedMask==0&&
+            !p.benchImpact&&p.liveFactor>=.8&&p.edge()<edge&&p.edge()>=Math.min(720,base.edge())&&
+            p.liveMeasured>0&&base.liveMeasured>0&&sustainableRate(p)>sustainableRate(base)*1.08)base=p;
+        T best=base;
+        double floor=sustainableRate(base);
+        for(T p:ranked){
+            if(!p.hardware||p.rotated||!trusted(p)||p.benchImpact||p.blockedMask!=0||
+                p.edge()>=edge||p.edge()<Math.min(base.edge(),720)||p.qualityRatio<.85||
+                p.liveFactor<.8||p.unverifiedHardware)continue;
+            double rate=sustainableRate(p);
+            boolean upgrade=(p.edge()>base.edge()&&p.rate>=base.rate&&rate>=floor*.97)||
+                (p.edge()==base.edge()&&p.rate>base.rate&&rate>floor);
+            boolean recovery=base.liveMeasured>0&&p.liveMeasured>0&&rate>floor*1.10;
+            if((upgrade||recovery)&&compareMax935(p,best,edge,target)<0)best=p;
+        }
+        return best;
+    }
+    static <T extends Candidate> T nextDirect939(T base,List<T> ranked,List<T> probes,int edge,int target){
+        if(base==null||base.rotated||base.benchImpact||base.liveFactor<.98||
+            base.liveMeasured<base.rate*.80||base.liveStability<.82||base.rate>target)return null;
+        boolean faster=base.rate<target;
+        T next=null;
+        for(T p:probes){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||trusted(p)||p.blockedMask!=0||
+                p.rate!=target||p.edge()>=edge||p.qualityRatio<.95||
+                p.benchImpact||p.liveFactor<.98||p.liveMeasured>0||p.observedFps>0||
+                !base.name.equals(p.name)||p.hevc()!=base.hevc())continue;
+            if(faster){
+                if(p.w!=base.w||p.h!=base.h)continue;
+                boolean capacity=false;
+                for(T q:ranked)if(q.hardware&&!q.probe&&!q.benchImpact&&q.name.equals(p.name)&&
+                    q.hevc()==p.hevc()&&q.rate==target&&q.level>=1&&pixelRate(q)*1.34>=pixelRate(p)){
+                    capacity=true;break;
+                }
+                if(capacity)return p;
+                continue;
+            }
+            if(p.edge()<=base.edge()||pixelRate(p)>pixelRate(base)*1.25)continue;
+            boolean geometry=p.shapeListed939;
+            if(!geometry)for(T q:ranked)if(q.hardware&&!q.probe&&q.rotated&&q.name.equals(p.name)&&
+                q.hevc()==p.hevc()&&q.w==p.w&&q.h==p.h&&q.rate>=Math.min(60,target)){
+                geometry=true;break;
+            }
+            if(geometry&&(next==null||p.edge()<next.edge()))next=p;
+        }
+        return next;
+    }
+    // Only exact visible dimensions count as native. Try up to two codec
+    // families per unlisted rate and preserve a previously working fallback.
+    static <T extends Candidate> List<T> native937(List<T> pool,int width,int height,int target){
+        List<T> valid=new ArrayList<>(),out=new ArrayList<>();
+        int edge=Math.min(width,height);
+        for(T p:pool){
+            if(!p.hardware||p.w!=width||p.h!=height||p.benchImpact||p.rate>target||
+                    p.blockedMask!=0||p.liveFactor<.8||p.qualityRatio<.60)continue;
+            if(!trusted(p)&&(p.unverifiedHardware||p.rotated||
+                    (p.rate!=target&&p.rate!=Math.min(target,60))))continue;
+            valid.add(p);
+        }
+        valid.sort((a,b)->{
+            int c=Boolean.compare(trusted(b),trusted(a));
+            if(c==0&&!trusted(a))c=Integer.compare(b.rate,a.rate);
+            if(c==0&&!trusted(a))c=Boolean.compare(a.name.endsWith(".cq"),b.name.endsWith(".cq"));
+            if(c==0)c=compareMax935(a,b,edge,target);
+            return c;
+        });
+        Set<String> seen=new HashSet<>();
+        for(T p:valid){
+            if(out.size()==4)break;
+            if(seen.add(p.hevc()+"."+p.rate+"."+p.rotated))out.add(p);
+        }
+        return out;
+    }
+    static <T extends Candidate> T knownFallback937(List<T> ranked,int edge){
+        for(T p:ranked)if(p.hardware&&!p.rotated&&p.edge()<edge&&!p.benchImpact&&
+            p.blockedMask==0&&p.configured>=0&&p.liveMeasured>=Math.min(60,p.rate)*.90&&
+            p.liveFactor>=.8)return p;
+        return null;
+    }
+    // A successful format setup remains useful after short-lived FPS samples
+    // expire. Never treat that setup as a measurement of frame delivery.
+    static <T extends Candidate> T directBackup938(List<T> ranked,int edge,int target){
+        T known=knownFallback937(ranked,edge);
+        if(known!=null&&known.edge()>=Math.min(edge,720)&&known.rate>=Math.min(60,target))return known;
+        T best=null;
+        for(T p:ranked){
+            if(!p.hardware||p.rotated||p.benchImpact||p.blockedMask!=0||
+                p.edge()>=edge||p.edge()<Math.min(720,edge)||p.rate<Math.min(target,60)||
+                p.liveFactor<.8||p.qualityRatio<.8||p.configured<0&&p.preferred<0||
+                p.liveMeasured>0&&p.liveMeasured<Math.min(target,60)*.9)continue;
+            if(best==null||compareMax935(p,best,edge,target)<0)best=p;
+        }
+        return best!=null?best:known;
+    }
+    static boolean rejected938(long now,long at){
+        return at>0&&now>=at&&now-at<604800000L;
+    }
+    // Try one matching direct hardware configuration. Landscape support is
+    // evidence of throughput only, never proof of portrait compatibility.
+    static <T extends Candidate> T maxDirect936(List<T> ranked,List<T> probes,int target){
+        if(ranked.isEmpty()||target<=60)return null;
+        T lead=ranked.get(0);
+        if(!lead.hardware||!lead.rotated||lead.benchImpact||lead.benchKnown||
+                lead.liveMeasured>=target*.92||!trusted(lead))return null;
+        T best=null;
+        for(T p:probes){
+            if(!p.hardware||p.unverifiedHardware||p.rotated||!p.probe||trusted(p)||
+                    p.blockedMask!=0||p.benchImpact||p.liveMeasured>0||p.liveFactor<.98||
+                    p.rate!=target||p.edge()<lead.edge()||p.qualityRatio<.95||
+                    pixelRate(p)>pixelRate(lead)*1.34)continue;
+            boolean geometry=false,fast=false;
+            for(T q:ranked){
+                if(!q.hardware||q.probe||q.benchImpact||q.blockedMask!=0||
+                        !p.name.equals(q.name)||p.hevc()!=q.hevc())continue;
+                if(q.rate==target&&q.level>=1)fast=true;
+                if(q.rotated&&q.w==p.w&&q.h==p.h&&q.rate>=.75*target)geometry=true;
+            }
+            if(geometry&&fast&&(best==null||p.edge()>best.edge()))best=p;
+        }
+        return best;
+    }
+    static double maxScore935(Candidate p,int edge,int target){
+        double detail=Math.min(1.,p.edge()/(double)Math.max(1,edge));
+        // Above 90 fps, speculative rate gains have diminishing value.
+        // Full motion weight is restored when actual stable delivery is known.
+        double rate=Math.min(target,sustainableRate(p));
+        if(rate>90&&p.liveMeasured<.94*p.rate)rate=90*Math.pow(rate/90,.40);
+        double motion=rate/Math.max(1,target);
+        return Math.pow(detail,1.25)*motion*Math.sqrt(p.qualityRatio)*(p.rotated?.97:1.);
+    }
+    static int compareMax935(Candidate a,Candidate b,int edge,int target){
+        int c=Boolean.compare(b.hardware,a.hardware);
+        if(c==0)c=Boolean.compare(a.benchImpact,b.benchImpact);
+        if(c==0)c=Boolean.compare(trusted(b),trusted(a));
+        if(c==0)c=Double.compare(maxScore935(b,edge,target),maxScore935(a,edge,target));
+        return c!=0?c:compareResolution(a,b,0,target);
     }
     static int compareResolution(Candidate a,Candidate b,int codec,int target) {
         int cmp=Boolean.compare(b.hardware,a.hardware);
@@ -570,7 +1582,7 @@ final class Policy {
                 if(highSince==0)highSince=now;
                 if(now-highSince>=1800 && (lastChange==0||now-lastChange>=4000)){
                     int lower=lowerRate(hz,current);
-                    if(lower<current&&current>30){current=Math.max(30,lower);min=Math.min(min,current);changes++;lastChange=now;}
+                    if(lower<current&&current>MIN_CAPTURE){current=Math.max(MIN_CAPTURE,lower);min=Math.min(min,current);changes++;lastChange=now;}
                 }
             }else{
                 highSince=0;
@@ -618,14 +1630,9 @@ final class Policy {
     // React to severe heat or measured drain/storage pressure, with recovery
     // hysteresis in RecorderService.
     static int pressure(int thermal,boolean delayed,int packets,int bytes,long oldestMs) {
-        return pressure(thermal,delayed,packets,bytes,oldestMs,false);
-    }
-    // Smooth reacts gently at moderate heat (level 1 = 90% bitrate) so a
-    // long session steps down early instead of hitting severe heat first.
-    static int pressure(int thermal,boolean delayed,int packets,int bytes,long oldestMs,boolean smooth) {
         if(thermal>=4 || packets>=160 || bytes>=14*1024*1024 || oldestMs>=800)return 3;
         if(thermal>=3 || packets>=104 || bytes>=9*1024*1024 || oldestMs>=400)return 2;
-        if((smooth&&thermal>=2) || delayed || packets>=64 || bytes>=5*1024*1024 || oldestMs>=180)return 1;
+        if(delayed || packets>=64 || bytes>=5*1024*1024 || oldestMs>=180)return 1;
         return 0;
     }
     static int modePressureBitrate(int initial,int min,int level,boolean quality,boolean fixed){
@@ -748,8 +1755,30 @@ final class Policy {
     }
     static int enumValue(int value,int length,int fallback){return value>=0&&value<length?value:fallback;}
     static int rangeValue(int value,int min,int max,int fallback){return value>=min&&value<=max?value:fallback;}
+    // Build a cadence sample from uninterrupted motion only. Keep all gaps in
+    // the normal report. No per-frame allocations or sorting on the drain path.
+    static final class Motion {
+        final Times timing=new Times();
+        final int[] gaps=new int[320];
+        int n,windows,streak,longest;
+        long us,total,count;
+        void gap(long delta){
+            if(delta<=0 || delta>=100000 || n==gaps.length){reset();return;}
+            gaps[n++]=(int)delta;us+=delta;
+        }
+        void reset(){streak=n=0;us=0;}
+        void sample(int target,int hz){
+            if(hz<target*.8 || us<800000 || us>1300000 || n*1000000.0/us<Math.max(35,target*.50)){
+                reset();return;
+            }
+            for(int i=0;i<n;i++)timing.add(gaps[i]);
+            count+=n;total+=us;windows++;longest=Math.max(longest,++streak);us=0;n=0;
+        }
+        double fps(){return total==0?0:count*1000000.0/total;}
+        boolean ready(){return longest>=3 && windows>=8 && total>=8000000L && count>=240;}
+    }
     static final class Pacing {
-        long frames, totalUs, intervals, gaps, worstUs, outOfOrder, prev = -1;
+        long frames, totalUs, intervals, gaps, worstUs, outOfOrder, over50,over100, prev = -1;
         long base = Long.MAX_VALUE, highSince, peakDelay;
         boolean overloaded;
         final Times distribution=new Times();
@@ -764,6 +1793,7 @@ final class Policy {
                 totalUs += gap;
                 intervals++;
                 worstUs = Math.max(gap, worstUs);
+                if(gap>50000)over50++;if(gap>100000)over100++;
                 if (gap * fps > 1500000L) gaps++;
             }
             if(prev>=0 && pts<=prev)outOfOrder++;

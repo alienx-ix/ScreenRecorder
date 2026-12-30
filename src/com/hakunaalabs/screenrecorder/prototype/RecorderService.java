@@ -35,8 +35,12 @@ public final class RecorderService extends Service {
     Surface surface,captureSurface;
     RotateBridge bridge;
     String bridgeReport="";
+    long swapWindowDrawn,swapWindowSlow,swapWindowMissed,swapWindowAt;
+    boolean swapPressure;
+    int swapPressureWindows;
     Policy.LiveRate liveRate;
     long bridgeArrivals;
+    final Policy.Motion motion=new Policy.Motion();
     final Policy.CaptureCadence sourceCadence=new Policy.CaptureCadence(),encodedCadence=new Policy.CaptureCadence();
     int virtualMin=999,virtualMax;
     String captureAssessment="";
@@ -49,7 +53,10 @@ public final class RecorderService extends Service {
     int resumeSkips;
     long duplicatePtsNudges;
     int lastThermalStep,attemptCount,requestedRate,requestedEdge,bitrateRequest,bitrateRate,bitrateChanges;
+    double negotiatedRate944;
+    final Policy.ThermalGuard944 thermalGuard944=new Policy.ThermalGuard944();
     long bitrateLastChange;
+    int lastSmoothPressure;
     int bitrateFailures;
     final Policy.Budget budget=new Policy.Budget();
     volatile int heatPeak,heatChanges;
@@ -250,7 +257,8 @@ public final class RecorderService extends Service {
             bridgeArrivals=retiring.arrivals;
             bridgeReport="\nGPU input callbacks "+retiring.arrivals+" · submitted "+retiring.drawn+
                 " · acquired "+retiring.acquired+" · skipped "+retiring.skipped+" · coalesced before acquire "+retiring.coalesced+
-                "\nGPU swaps >20 ms "+retiring.slowSwap+" · max "+retiring.maxSwapUs/1000+" ms"+
+                ((settings.mode==Profiles.AUTO||settings.mode==Profiles.MAX)?"\nSource-paced GPU admission: "+retiring.admissionSkipped+" excess frames not submitted.":"")+
+                "\nGPU swaps >20 ms "+retiring.slowSwap+" · relative deadline misses "+retiring.deadlineMisses+" · max "+retiring.maxSwapUs/1000+" ms"+
                 String.format(Locale.US,"\nGPU callback gap p95/p99 %.1f/%.1f ms · swap p95/p99 %.1f/%.1f ms",
                 retiring.callbackGaps.percentile(95),retiring.callbackGaps.percentile(99),
                 retiring.swaps.percentile(95),retiring.swaps.percentile(99));
@@ -258,8 +266,11 @@ public final class RecorderService extends Service {
         }
     }
     private void select(Profiles.Screen screen) throws IOException {
-        requestedRate=settings.mode==Profiles.CUSTOM?Profiles.requested(this,settings,screen):
-                Policy.rates(Profiles.rateCeiling(settings,screen),Profiles.requested(this,settings,screen))[0];
+        settings.load=ReadyPlan.load(this);
+        if(settings.load==2||thermal>=3)throw new IOException("High thermal pressure. Let the device cool before starting a 60 fps recording.");
+        requestedRate=Profiles.requested(this,settings,screen);
+        if(screen.maxHz<Policy.MIN_CAPTURE||requestedRate<Policy.MIN_CAPTURE)
+            throw new IOException("Recording requires a 60 fps target and at least a 60 Hz display.");
         if(settings.mode==Profiles.CUSTOM && settings.side>Math.min(screen.width,screen.height))
             throw new IOException("Custom "+settings.side+"p exceeds native screen dimensions.");
         if(settings.mode==Profiles.CUSTOM && requestedRate>screen.maxHz)
@@ -267,17 +278,32 @@ public final class RecorderService extends Service {
         requestedEdge=Profiles.requestedSide(this,settings,screen);
         long start=SystemClock.elapsedRealtime();
         minRefresh=maxRefresh=screen.hz;
-        Profiles.Plan plan=Profiles.list(this,settings,screen);
-        capabilityReport=plan.diagnostics;
+        Profiles.Plan plan=benchmark||settings.mode==Profiles.CUSTOM?null:ReadyPlan.take(this,settings,screen);
+        boolean prepared=plan!=null;
+        if(!prepared)plan=Profiles.list(this,settings,screen);
+        capabilityReport=(prepared?"Background plan revalidated":"Fresh selection")+" · load tier "+settings.load+" · "+Profiles.targetReason(this,settings,screen,plan)+"\n"+plan.diagnostics;
+        
         if(plan.candidates.isEmpty() && settings.mode==Profiles.CUSTOM)
-            throw new IOException("Custom settings unsupported ("+requestedEdge+"p / "+requestedRate+" FPS, selected codec/bitrate). Nothing changed.");
+            throw new IOException("Custom settings unsupported ("+requestedEdge+"p / "+requestedRate+" FPS, selected encoder). Nothing changed.");
+        if(settings.direct()&&settings.lock()>0&&plan.candidates.isEmpty())throw new IOException(settings.lock()+"p Direct unavailable. In Advanced, set the capture method to Automatic and codec to Auto.");
+        if(settings.small()&&plan.candidates.isEmpty())throw new IOException("No 480p hardware route. In Advanced, set the capture method to Automatic and codec to Auto.");
+        if(settings.mode==Profiles.AUTO && !settings.small() && plan.candidates.isEmpty())
+            throw new IOException(settings.lock()>0?settings.lock()+"p unavailable. In Advanced, set the capture method to Automatic and codec to Auto.":"No compatible Auto hardware encoder available. In Advanced, set the capture method to Automatic and codec to Auto.");
         if(settings.direct()&&plan.candidates.isEmpty())
-            throw new IOException("No compatible direct hardware encoder for "+Profiles.CODECS[settings.effectiveCodec()]+". Try Auto codec or Smooth capture → Smart direct-first.");
+            throw new IOException("No compatible direct hardware encoder for "+Profiles.CODECS[settings.effectiveCodec()]+". In Advanced, set the capture method to Automatic and codec to Auto.");
         int nativeBasicRetries=0;
         for(Profiles.Choice p:plan.candidates){
-            if(!Policy.allowRoute(settings.mode==Profiles.SMOOTH,settings.route!=0,p.hardware,p.rotated))continue;
+            if(p.rate<Policy.MIN_CAPTURE||!p.hardware)continue;
+            if(!Policy.allowRoute(settings.mode==Profiles.AUTO,settings.direct(),p.hardware,p.rotated))continue;
+            if(settings.mode==Profiles.AUTO && !Policy.autoSize941(settings.route,p.w,p.h,screen.width,screen.height,requestedEdge))continue;
+            boolean nativeMax=settings.mode==Profiles.MAX&&settings.nativeFirst&&p.w==screen.width&&p.h==screen.height;
+            if(nativeMax&&!Policy.trusted(p)&&SystemClock.elapsedRealtime()-start>4500)continue;
+            if(settings.mode==Profiles.MAX&&thermal>=3&&!Policy.trusted(p)&&(nativeMax||p==plan.discovery)){
+                if(setupTrace.length()<1000)setupTrace.append("\nSkipped unverified ").append(p.description()).append(" due to temperature.");
+                continue;
+            }
             boolean nativeBasic=Policy.nativeBasicRetry(settings.mode==Profiles.QUALITY,p,Math.min(screen.width,screen.height),nativeBasicRetries,SystemClock.elapsedRealtime()-start);
-            int maxVariants=settings.mode==Profiles.CUSTOM?3:p.probe&&p.preferred<0&&p.configured<0?(nativeBasic||p.compatibilityHint?2:1):2;
+            int maxVariants=nativeMax&&!Policy.trusted(p)?1:p==plan.discovery||p==plan.detailTrial?1:settings.mode==Profiles.CUSTOM?3:p.probe&&p.preferred<0&&p.configured<0?(nativeBasic||p.compatibilityHint?2:1):2;
             int triedVariants=0;
             for(int attempt=0;attempt<3 && triedVariants<maxVariants;attempt++){
                 int i=p.variant(attempt);
@@ -289,18 +315,39 @@ public final class RecorderService extends Service {
                 triedVariants++;
                 if(stopping||(benchmark&&benchmarkRun!=null&&benchmarkRun.cancelled)){requestStop("Device test cancelled");return;}
                 long elapsed=SystemClock.elapsedRealtime()-start;
-                if(elapsed>14000)throw new IOException("Encoder setup timed out. Try Test & tune or a lower target.");
+                if(elapsed>14000)throw new IOException("Encoder setup timed out. Open Diagnostics and test the encoder.");
                 if(settings.mode!=Profiles.CUSTOM && p.hardware && elapsed>11500 && p.probe)break;
                 attemptCount++;
+                if(p==plan.discovery){
+                    String key=settings.mode==Profiles.CUSTOM?p.memoryKey(screen)+".customTrial946":Profiles.smartKey(screen,settings)+".discovery921";
+                    Profiles.prefs(this).edit().putLong(key,System.currentTimeMillis()).apply();
+                }
+                if(p==plan.detailTrial)Profiles.markDetailTrial931(this,screen,settings,p);
                 try {
                     codec=MediaCodec.createByCodecName(p.name);
-                    codec.configure(p.format(screen.maxHz,i),null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
+                    MediaFormat format=p.format(screen.maxHz,i);
+                    try{codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);}
+                    catch(IllegalArgumentException rejected){
+                        if(nativeMax&&p.probe&&!Policy.trusted(p))
+                            Profiles.prefs(this).edit().putLong(p.memoryKey(screen)+".reject938",System.currentTimeMillis()).apply();
+                        throw rejected;
+                    }
+                    // Check a vendor-declared downgrade before starting projection.
+                    // Failure here can still retry the next encoder/size safely.
+                    double negotiated=0;
+                    try{negotiated=p.number(codec.getInputFormat(),MediaFormat.KEY_FRAME_RATE);}
+                    catch(RuntimeException unavailable){ /* Optional vendor metadata. */ }
+                    if(Policy.belowFloor943(negotiated))
+                        throw new IOException("Encoder negotiated "+negotiated+" fps below the 60 fps minimum.");
+                    if(settings.mode==Profiles.CUSTOM&&Policy.negotiatedMismatch944(p.rate,negotiated))
+                        throw new IOException("Encoder reports "+negotiated+" fps for requested "+p.rate+" fps. Custom settings unchanged.");
                     surface=codec.createInputSurface();codec.start();
                     if(p.rotated){
                         bridge=new RotateBridge(this,surface,p.w,p.h,p.rate);
                         captureSurface=bridge.open();
                     }else captureSurface=surface;
                     bridgeReport="";
+                    negotiatedRate944=Double.isFinite(negotiated)&&negotiated>0?negotiated:0;
                     formatVariant=i;choice=p;bitrateRequest=p.bits;bitrateRate=p.pathFps>0?Math.min(p.rate,Math.max(24,5*(int)Math.ceil(p.pathFps/5))):p.rate;
                     if(settings.mode!=Profiles.CUSTOM)Profiles.prefs(this).edit().putString(Profiles.smartKey(screen,settings)+".desc",p.edge()+"p · "+p.rate+" fps").apply();
                     outputWidth=p.w;outputHeight=p.h;actualWidth=p.w;actualHeight=p.h;return;
@@ -313,10 +360,12 @@ public final class RecorderService extends Service {
                 }
             }
         }
-        if(settings.direct())throw new IOException("Direct encoder setup failed for "+Profiles.CODECS[settings.effectiveCodec()]+". Try Auto codec or Smooth capture → Smart direct-first.");
+        if(settings.lock()!=0)throw new IOException(settings.lock()+"p could not start. In Advanced, set the capture method to Automatic and codec to Auto.");
+        if(settings.mode==Profiles.AUTO&&!settings.direct())throw new IOException("Auto hardware setup failed. In Advanced, set the capture method to Automatic and codec to Auto.");
+        if(settings.direct())throw new IOException("Direct encoder setup failed for "+Profiles.CODECS[settings.effectiveCodec()]+". In Advanced, set the capture method to Automatic and codec to Auto.");
         throw new IOException(settings.mode==Profiles.CUSTOM?
                 "Custom "+requestedEdge+"p / "+requestedRate+" FPS cannot configure. Choose another setting.":
-                "No compatible video encoder. Try Auto or 480p at 30 fps.");
+                "No hardware setup accepted at least 60 fps. Try Auto or another codec.");
     }
     private void capture(){
         String error="";
@@ -337,10 +386,11 @@ public final class RecorderService extends Service {
             }
             if(benchmark&&benchmarkRun!=null&&benchmarkRun.cancelled)requestStop("Device test cancelled");
             if(!stopping){
-                writer=new Writer(this,settings.audio!=0,benchmark);writer.dropNonKey=settings.mode==Profiles.SMOOTH;writer.frameRate=choice.rate;writer.orientation=choice.rotated?90:0;writer.start();
+                writer=new Writer(this,settings.audio!=0,benchmark);writer.frameRate=choice.rate;writer.orientation=choice.rotated?90:0;writer.start();
                 pacing=new Policy.Pacing(choice.rate);liveRate=new Policy.LiveRate(choice.rate,screen.maxHz);
                 details=choice.description()+(choice.preferred>=0?" · Tested":choice.configured>=0?" · Learned setup":choice.probe?" · Direct probe":"");
                 if(choice.edge()<requestedEdge*.98 || choice.rate<requestedRate)details+=" · Adjusted target";
+                if(Policy.negotiatedMismatch944(choice.rate,negotiatedRate944))details+=" · reported input "+String.format(Locale.US,"%.1f",negotiatedRate944)+" fps";
                 
                 if(!choice.hardware)warning="Software encoding. Performance may be limited.";
                 int density=Math.max(72,(int)Math.round(screen.dpi*Math.min(choice.w/(double)screen.width,choice.h/(double)screen.height)));
@@ -351,7 +401,7 @@ public final class RecorderService extends Service {
                 observeVirtualRefresh();
                 began=System.nanoTime();running=true;if(benchmark&&benchmarkRun!=null)benchmarkRun.phase(DeviceBenchmark.CAPTURE);main.post(this::update);
                 if(settings.audio!=0) {
-                    audio=new AudioWorker(this,projection,writer,settings.audio,settings.mode==Profiles.SMOOTH);audio.start();
+                    audio=new AudioWorker(this,projection,writer,settings.audio);audio.start();
                 }
                 drainVideo();
             }
@@ -387,32 +437,47 @@ public final class RecorderService extends Service {
             if(benchmark){completeBenchmark(screen,clean&&error.isEmpty(),error);main.post(()->finish("Device performance test finished"));return;}
             String summary=error.isEmpty()?"Recording cancelled":error;
             if(writer!=null && !writer.isAlive() && writer.saved){
-                boolean heavy=pacing.overloaded || writer.overloaded || sustainedPressure;
+                boolean heavy=pacing.overloaded || writer.overloaded || sustainedPressure ||
+                    (settings.mode==Profiles.AUTO&&choice.rotated&&swapPressureWindows>=3&&liveRate!=null&&liveRate.changes>0);
                 double realCadence=Policy.liveCadence(choice.rate,encodedCadence.peak,pacing.fps(),pacing.intervals,
                         activeUs(),clean&&error.isEmpty()&&writer.videoFormat!=null&&choice.matches(writer.videoFormat)&&pacing.outOfOrder==0,heavy);
-                if(settings.mode!=Profiles.SMOOTH)Profiles.rememberLiveCadence(this,screen,settings,choice,realCadence);
+                if(settings.mode!=Profiles.AUTO)Profiles.rememberLiveCadence(this,screen,settings,choice,realCadence);
+                if(settings.mode==Profiles.CUSTOM&&clean&&error.isEmpty()&&!heavy&&heatPeak<=2&&motion.ready()
+                        &&motion.fps()>=choice.rate*.90&&motion.fps()<=choice.rate*1.15&&!framingChanged
+                        &&writer.videoFormat!=null&&choice.matches(writer.videoFormat)&&pacing.outOfOrder==0
+                        &&duplicatePtsNudges==0&&(settings.audio==0||writer.audioCount>0)){
+                    try{CustomEditor955.remember(this,screen,settings);}catch(RuntimeException ignored){}
+                }
                 describeCapture(clean&&error.isEmpty(),heavy);
-                if(settings.mode!=Profiles.SMOOTH)
+                if(settings.mode!=Profiles.AUTO)
                     Profiles.learnImpact(this,screen,settings,choice,clean&&error.isEmpty(),heavy,sourceCadence.peak,encodedCadence.peak,pacing.fps(),writer.videoCount,pacing.gaps,activeUs());
-                if(settings.mode==Profiles.SMOOTH&&choice.hardware&&Policy.smoothMotionEvidence(choice.rate,minRefresh,
-                        encodedCadence.peak,pacing.fps(),pacing.intervals,pacing.totalUs,
-                        clean&&error.isEmpty()&&writer.videoFormat!=null&&choice.matches(writer.videoFormat)&&
-                        pacing.outOfOrder==0&&segment==0,heavy)){
+                if((settings.mode==Profiles.AUTO||settings.mode!=Profiles.CUSTOM&&heatPeak<=2&&!framingChanged&&duplicatePtsNudges==0) && choice.hardware && motion.ready() &&
+                        clean && error.isEmpty() && !heavy && writer.videoFormat!=null && choice.matches(writer.videoFormat)
+                        && pacing.outOfOrder==0 && segment==0 && (liveRate==null||liveRate.changes==0)
+                        && motion.fps()<=choice.rate*1.15){
+                    double stability=Policy.tailAwareStability(motion.fps(),motion.timing.percentile(95),motion.timing.percentile(99),
+                            pacing.fps(),pacing.distribution.percentile(95),pacing.distribution.percentile(99),pacing.intervals,pacing.over100);
+                    Profiles.rememberSmoothMotion(this,screen,settings,choice,motion.fps(),stability);
+                    if(settings.mode==Profiles.AUTO&&!choice.rotated&&!framingChanged&&duplicatePtsNudges==0&&heatPeak<=2&&
+                        (settings.audio==0||writer.audioCount>0))
+                        Profiles.rememberDetail931(this,screen,settings,choice,motion.fps(),pacing.fps(),stability,true);
+                    captureAssessment=String.format(Locale.US,"%s motion: %.1f encoded fps, %.2f tail-aware stability. Exact profile only.",Profiles.MODES[settings.mode],motion.fps(),stability);
+                }else if(settings.mode==Profiles.AUTO&&choice.hardware&&clean&&error.isEmpty()&&!heavy&&heatPeak<=1&&
+                        writer.videoFormat!=null&&choice.matches(writer.videoFormat)&&pacing.outOfOrder==0&&segment==0&&
+                        !framingChanged&&(liveRate==null||liveRate.changes==0)&&duplicatePtsNudges==0&&
+                        (settings.audio==0||writer.audioCount>0)&&Policy.shortMovingEvidence(choice.rate,maxRefresh,encodedCadence.peak,
+                            pacing.fps(),pacing.intervals,pacing.totalUs)){
                     double stability=Policy.smoothStability(pacing.fps(),pacing.distribution.percentile(95),pacing.distribution.percentile(99));
-                    Profiles.rememberSmoothMotion(this,screen,settings,choice,pacing.fps(),stability);
-                    captureAssessment=String.format(Locale.US,"Smooth profile evidence: %.1f actual interval fps, %.2f cadence stability. Temporary exact-profile ranking only; not game FPS.",pacing.fps(),stability);
+                    Profiles.rememberShortMotion(this,screen,settings,choice,pacing.fps(),stability);
+                    captureAssessment=String.format(Locale.US,"Short moving sample: %.1f encoded fps, %.2f timing stability. Temporary exact-profile evidence.",pacing.fps(),stability);
                 }
-                boolean uneven=settings.mode==Profiles.SMOOTH && minRefresh>=choice.rate*.90 && (liveRate==null||liveRate.changes==0) && pacing.uneven();
-                if(uneven && clean && error.isEmpty()){
-                    int steady=Policy.steadyDivisorRate(screen.maxHz,pacing.fps(),choice.rate);
-                    if(steady>=30)Profiles.prefs(this).edit()
-                        .putInt(screen.key(settings)+".smoothCap",steady)
-                        .putLong(screen.key(settings)+".pressureAt",System.currentTimeMillis()).apply();
-                }
+                boolean uneven=settings.mode==Profiles.AUTO && minRefresh>=choice.rate*.90 && (liveRate==null||liveRate.changes==0) && pacing.uneven();
                 String note=warning;
                 if(!error.isEmpty())note=error;
                 else if(audio!=null && !audio.warning.isEmpty())note=audio.warning;
-                else if(heavy && choice.hardware)note="High load detected. Auto or Smooth may use a lighter target next time.";
+                else if(heavy && choice.hardware)note=Profiles.MODES[settings.mode]+
+                    (heatPeak>=3?" · High device temperature.":" · High recording load.")+
+                    (choice.rotated&&liveRate!=null&&liveRate.changes>0?" GPU target reached "+liveRate.min+" fps.":"");
                 else if(uneven)note="Uneven high-refresh cadence; actual capture timing recorded for adaptive selection.";
                 String key=screen.key(settings);
                 SharedPreferences prefs=Profiles.prefs(this);
@@ -429,22 +494,27 @@ public final class RecorderService extends Service {
                     .remove(Profiles.smartKey(screen,settings)+".desc").apply();
                 if(error.isEmpty() && choice.hardware && pacing.sustained() && writer.videoFormat!=null && choice.matches(writer.videoFormat))
                     prefs.edit().putInt(choice.id(screen),formatVariant).apply();
-                if(heavy && clean && error.isEmpty() && activeUs()>=10000000L && settings.mode!=Profiles.CUSTOM) {
+                if(settings.mode==Profiles.AUTO&&choice.hardware&&!choice.rotated&&heavy&&activeUs()>=10000000L)
+                    Profiles.rememberDetail931(this,screen,settings,choice,0,0,0,false);
+                if(heavy && (sustainedPressure||swapPressureWindows>=3||pacing.overloaded) && clean && error.isEmpty() && activeUs()>=10000000L && settings.mode!=Profiles.CUSTOM) {
                     SharedPreferences.Editor edit=prefs.edit().putBoolean(key,true).putLong(key+".pressureAt",System.currentTimeMillis()).remove(key+".fps").remove(key+".trial");
-                    if(settings.mode==Profiles.SMOOTH && choice.hardware && activeUs()>=10000000L) {
-                        int lower=Policy.lowerRate(screen.maxHz,choice.rate);
-                        edit.putInt(key+".smoothCap",Math.max(Math.min(30,screen.maxHz),lower)).remove(key+".smoothStable");
+                    // A slow fallback must not trap all future sessions at the
+                    // fallback rate. Reduce one step only after sustained overload.
+                    if(choice.rate>Policy.MIN_CAPTURE){
+                        int lower=Math.max(Policy.MIN_CAPTURE,Policy.lowerRate(screen.maxHz,choice.rate));
+                        edit.putInt(key+".limit943",lower);
+                    }else edit.remove(key+".limit943");
+                    if(settings.mode==Profiles.AUTO&&Policy.adaptiveRoute921(settings.route)){
+                        int next=choice.edge()>720?720:choice.edge()>=720?640:choice.edge();
+                        edit.putInt(key+".smoothEdge921",next);
                     }
                     edit.apply();
                 } else if(error.isEmpty() && pacing.sustained() && choice.hardware &&
-                        (settings.audio==0 || writer.audioCount>0) && Math.min(choice.w,choice.h)>=700) {
+                        (settings.audio==0 || writer.audioCount>0) &&
+                        Policy.mayRecover(settings.mode==Profiles.AUTO,choice.edge(),clean,heavy)) {
                     SharedPreferences.Editor edit=prefs.edit().putBoolean(key,false);
-                    if(settings.mode==Profiles.SMOOTH && prefs.getInt(key+".smoothCap",0)>0) {
-                        int stable=prefs.getInt(key+".smoothStable",0)+1;
-                        if(stable>=2)edit.remove(key+".smoothCap").remove(key+".smoothStable");
-                        else edit.putInt(key+".smoothStable",stable);
-                    }
-                    if(choice.rate>60 && settings.mode==Profiles.SMOOTH) {
+                    edit.remove(key+".limit943").remove(key+".smoothCap").remove(key+".smoothEdge921").remove(key+".pressureAt");
+                    if(choice.rate>60 && settings.mode==Profiles.AUTO) {
                         String trial=choice.name+"."+choice.w+"."+choice.h+"."+choice.rate;
                         if(trial.equals(prefs.getString(key+".trial","")))edit.putInt(key+".fps",choice.rate);
                         edit.putString(key+".trial",trial);
@@ -455,10 +525,9 @@ public final class RecorderService extends Service {
                     prefs.edit().putBoolean(key,false).apply();
                 }
                 String fps=String.format(Locale.US,"%.1f",writer.videoCount*1000000.0/Math.max(1,clipUs()));
-                summary=(clean&&error.isEmpty()?"Saved  ·  ":"Saved partial clip  ·  ")+time(clipUs()/1000000)+"  ·  "+Math.min(actualWidth,actualHeight)+"p  ·  "+fps+" encoded fps"+"\n"+(choice.rotated?"GPU rotation":choice.hardware?"Direct surface":"Software")+"  ·  "+(choice.hevc()?"HEVC":"H.264")+"  ·  "+choice.rate+" fps target";
+                summary=(clean&&error.isEmpty()?"Saved  ·  ":"Saved partial clip  ·  ")+time(clipUs()/1000000)+"  ·  "+Math.min(actualWidth,actualHeight)+"p  ·  "+fps+" encoded fps"+"\n"+Profiles.MODES[settings.mode]+" · "+(choice.rotated?"GPU rotation":choice.hardware?"Direct surface":"Software")+"  ·  "+(choice.hevc()?"HEVC":"H.264")+"  ·  "+choice.rate+" fps target";
                 if(!note.isEmpty())summary+="\n"+note;
                 if(!captureAssessment.isEmpty())summary+="\n"+captureAssessment;
-                if(writer.droppedNonKey>0)summary+="\n"+writer.droppedNonKey+" non-key frame(s) dropped under writer pressure (counted, not hidden).";
                 if(settings.audio!=0 && writer.audioCount==0 && !note.contains("Video only"))
                     summary+="\nAudio unavailable. Video only.";
                 String report=buildReport(screen,summary);
@@ -469,8 +538,13 @@ public final class RecorderService extends Service {
                 String failed=error+"\nStop reason: "+stopReason+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+" · "+requestedEdge+"p · "+requestedRate+
                     " fps\nScreen "+(screen==null?"unknown":screen.width+" × "+screen.height)+
                     "\n\nENCODER CAPABILITIES\n"+capabilityReport+
-                    (setupTrace.length()==0?"":"\n\nFAILED CONFIGURATION ATTEMPTS"+setupTrace);
+                    (setupTrace.length()==0?"":"\n\nSETUP DETAILS"+setupTrace);
                 Profiles.prefs(this).edit().putString("report",failed).apply();
+                if(settings.mode==Profiles.CUSTOM&&screen!=null&&(error.contains("cannot configure")||
+                        error.contains("Custom settings unsupported")||error.contains("Custom settings unchanged"))){
+                    summary="Custom recording couldn’t start. Tap to review settings.";
+                    try{CustomMatrix950.remember(this,screen,settings,CustomCheck947.UNCHECKED);}catch(RuntimeException ignored){}
+                }
             }
             final String result=summary;
             main.post(()->finish(result));
@@ -502,24 +576,31 @@ public final class RecorderService extends Service {
     }
     private String buildReport(Profiles.Screen screen,String summary){
         double measured=writer.videoBytes*8.0/Math.max(1,clipUs());
-        return summary+"\nStop reason: "+stopReason+"\nEncoder EOS: "+(videoEnded?(eosSignalled?"after stop request":"unexpected"):"not received")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+"  ·  "+requestedEdge+"p  ·  "+requestedRate+" fps"+
+        return summary+"\nBuild 0.2.26 / 30 · Responsive controls\nEngine · Original direct drain / queue; deferred frame diagnostics\nStop reason: "+stopReason+"\nEncoder EOS: "+(videoEnded?(eosSignalled?"after stop request":"unexpected"):"not received")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+"  ·  "+requestedEdge+"p  ·  "+requestedRate+" fps"+
+            (settings.mode==Profiles.AUTO?"\nCapture path · "+Profiles.ROUTES[settings.route]:"")+
             "\nScreen "+screen.width+" × "+screen.height+"  ·  "+screen.hz+" Hz active / "+screen.maxHz+" Hz maximum"+
             "\nObserved display "+minRefresh+"–"+maxRefresh+" Hz"+
             (virtualMax>0?"\nReported virtual display mode (nominal) "+virtualMin+"–"+virtualMax+" Hz":"\nVirtual display rate unavailable")+
             "\n\nENCODER\n"+details+"\n"+choice.name+
-            "\n"+attemptCount+" setup attempt(s) · "+cooldownSkipped+" failed choices skipped"+(formatVariant==2?"  ·  Basic options":formatVariant==1?"  ·  Compatible options":"  ·  Enhanced options")+
+            "\n"+attemptCount+" setup attempt(s) · "+cooldownSkipped+" failed choices skipped"+(formatVariant==2?"  ·  Basic options":formatVariant==1?"  ·  Compatible options":"  ·  Enhanced options")+(choice.throughput&&formatVariant==0?"  ·  Operating rate requested":"")+
+            "\nEncoder input rate metadata: "+(negotiatedRate944>0?String.format(Locale.US,"%.2f fps (not measured)",negotiatedRate944):"unavailable")+
             (actualFormat.isEmpty()?"":"\n"+actualFormat)+
-            String.format(Locale.US,"\n%.1f Mbps initial  ·  %.1f last request\n",
-                    choice.bits/1e6,bitrateRequest/1e6)+
+            String.format(Locale.US,"\n%.1f Mbps initial  ·  %.1f last request · approx %.0f MB/min at initial bitrate (VBR varies)\n",
+                    choice.bits/1e6,bitrateRequest/1e6,choice.bits*60./8000000.)+
             "Bitrate cadence budget "+bitrateRate+" fps · "+bitrateChanges+" bitrate changes · overshoot trim "+budget.discount+"%\n"+
             (measured<1 ? String.format(Locale.US,"%.0f kbps measured video",measured*1000) :
                     String.format(Locale.US,"%.1f Mbps measured video",measured))+
-            bridgeReport+String.format(Locale.US,"\nBest 3-second window: source %s · encoded %.1f fps · full-clip average %.1f encoded fps",choice.rotated?String.format(Locale.US,"%.1f fps",sourceCadence.peak):"not independently measured",encodedCadence.peak,writer.videoCount*1000000.0/Math.max(1,clipUs()))+"\n"+writer.store.inspectSaved()+"\n\nENCODER CAPABILITIES\n"+capabilityReport+(setupTrace.length()==0?"":"\nFailed attempts:"+setupTrace)+
-            "\n\nFRAME TIMING\n"+writer.videoCount+" video samples  ·  "+pacing.gaps+" long gaps  ·  "+writer.droppedNonKey+" dropped non-key frames"+
-            String.format(Locale.US,"\nSample interval FPS %.1f (excludes idle tails)",pacing.fps())+
+            (motion.windows>0?String.format(Locale.US,"\nMotion windows %d · %.1f encoded fps · p95 %.1f ms · p99 %.1f ms",motion.windows,motion.fps(),motion.timing.percentile(95),motion.timing.percentile(99)):
+                "\nMotion cadence unavailable (insufficient eligible moving windows at target refresh).")+
+            "\nEncoder resource hints: no explicit realtime priority or operating-rate boost."+
+
+            bridgeReport+String.format(Locale.US,"\nSustained peak (3-second windows): source %s · encoded %.1f fps",choice.rotated?String.format(Locale.US,"%.1f fps",sourceCadence.peak):"not independently measured",encodedCadence.peak)+"\n"+writer.store.inspectSaved()+"\n\nENCODER CAPABILITIES\n"+capabilityReport+(setupTrace.length()==0?"":"\nSetup details:"+setupTrace)+
+            "\n\nFRAME TIMING\n"+writer.videoCount+" video samples  ·  "+pacing.gaps+" target interval misses"+
+            String.format(Locale.US,"\nSample interval FPS %.1f (accepted timestamp intervals) · %.2f / %.2f s span",pacing.fps(),pacing.totalUs/1000000.,activeUs()/1000000.)+
             String.format(Locale.US,"\nGap p95 / p99   %.1f / %.1f ms",pacing.distribution.percentile(95),
                     pacing.distribution.percentile(99))+
             "\n"+pacing.worstUs/1000+" ms longest gap  ·  "+pacing.peakDelay/1000+" ms peak extra delay"+
+            "\nAbsolute gaps >50 ms: "+pacing.over50+" · >100 ms: "+pacing.over100+
             "\n"+resumeSkips+" skipped while waiting for sync"+(duplicatePtsNudges>0?"\n"+duplicatePtsNudges+" genuine codec samples needed duplicate-PTS compatibility nudge":"")+
             "\n"+pacing.outOfOrder+" non-increasing source timestamps"+(pacing.outOfOrder>0?" · encoder-order timing; gaps are not presentation-order metrics":"")+
             "\n\nAUDIO\n"+Profiles.SOUNDS[settings.audio]+"  ·  "+writer.audioCount+" AAC samples"+
@@ -530,8 +611,9 @@ public final class RecorderService extends Service {
             String.format(Locale.US,"\nWrite p95 / p99   %.1f / %.1f ms\n%.1f ms slowest write",
                     writer.writes.percentile(95),writer.writes.percentile(99),writer.writes.max/1000.0)+
             (listener==null?"\nThermal status unavailable":"\nPeak thermal status "+heatPeak+"  ·  "+heatChanges+" changes")+
+            String.format(Locale.US,"\nWriter congestion waits %d · longest %d ms",writer.congestionWaits944,writer.congestionMaxMs944)+
             "\nPeak pressure level "+lastThermalStep+"/3"+(sustainedPressure?" · sustained":"")+
-            (liveRate==null||!choice.rotated?"":"\nLive GPU target min "+liveRate.min+" fps · "+liveRate.changes+" rate changes")+
+            (liveRate==null||!choice.rotated?"":"\nLive GPU target min "+liveRate.min+" fps · "+liveRate.changes+" rate changes · "+swapPressureWindows+" congested swap windows")+
             (framingChanged?"\nScreen shape changed during capture.":"")+
             "\n\nGaps over 1.5 frame intervals count as long. Percentiles are estimates capped at 10 seconds. "+
             "Static scenes may produce very few frames. Encoded timing cannot measure unique motion or game FPS.";
@@ -545,17 +627,16 @@ public final class RecorderService extends Service {
         }catch(RuntimeException ignored){}
     }
     private void describeCapture(boolean clean,boolean heavy){
-        if(settings.mode!=Profiles.SMOOTH||!choice.hardware||!clean||heavy||pacing.outOfOrder>0)return;
+        if(settings.mode!=Profiles.AUTO||!choice.hardware||!clean||heavy||pacing.outOfOrder>0)return;
         Policy.CaptureCadence evidence=choice.rotated?sourceCadence:encodedCadence;
         double cap=evidence.constrained(choice.rate);
         if(choice.rotated&&encodedCadence.peak<sourceCadence.peak*.90)cap=0;
-        if(cap>0){double fullAvg=writer.videoCount*1000000.0/Math.max(1,clipUs());
-            captureAssessment="Best 3-second window approx "+Math.round(cap)+" fps; full-clip average "+
-            String.format(Locale.US,"%.1f",fullAvg)+" encoded fps. Best window is not full-clip sustained FPS or a device-wide ceiling.";}
+        if(cap>0)captureAssessment="Observed "+(choice.rotated?"GPU source":"direct output")+
+            " sustained ≈ "+Math.round(cap)+" fps in this clip; this is not a device-wide FPS ceiling.";
     }
     private void heatAndPressure(long now) {
         boolean delayed=pacing.highSince!=0 && System.nanoTime()/1000-pacing.highSince>=2000000;
-        int level=Policy.pressure(thermal,delayed,writer.active,writer.bytesInUse,writer.oldestMs(),settings.mode==Profiles.SMOOTH);
+        int level=Policy.pressure(thermal,delayed,writer.active,writer.bytesInUse,writer.oldestMs());
         lastThermalStep=Math.max(lastThermalStep,level);
         if(level>=2) {
             if(pressureSince==0)pressureSince=now;
@@ -563,10 +644,23 @@ public final class RecorderService extends Service {
         }else pressureSince=0;
         if(bridge!=null && settings.mode!=Profiles.CUSTOM && liveRate!=null){
             int prior=liveRate.current;
-            int limit=liveRate.update(now,level);
+            int pacingPressure=level;
+            if(settings.mode==Profiles.AUTO){
+                long drawn=bridge.drawn,slow=bridge.slowSwap,missed=bridge.deadlineMisses;
+                if(swapWindowAt==0){swapWindowAt=now;swapWindowDrawn=drawn;swapWindowSlow=slow;swapWindowMissed=missed;}
+                else if(now-swapWindowAt>=1000){
+                    swapPressure=now-swapWindowAt<=2500&&(Policy.swapCongested(drawn-swapWindowDrawn,slow-swapWindowSlow)||
+                        Policy.deadlineSwapCongested(drawn-swapWindowDrawn,missed-swapWindowMissed));
+                    if(swapPressure)swapPressureWindows++;
+                    swapWindowAt=now;swapWindowDrawn=drawn;swapWindowSlow=slow;swapWindowMissed=missed;
+                }
+                if(swapPressure||delayed)pacingPressure=Math.max(2,level);
+            }
+            int limit=liveRate.update(now,pacingPressure);
             if(limit!=prior){
                 bridge.setTargetRate(limit);
-                warning="Dynamic GPU pacing: "+limit+" fps target";
+                if(settings.mode==Profiles.AUTO){swapWindowAt=0;swapPressure=false;}
+                warning="Dynamic GPU pacing: "+limit+" fps target"+(swapPressure?" · codec-surface contention":"");
                 main.post(this::update);
             }
         }
@@ -575,30 +669,34 @@ public final class RecorderService extends Service {
             if(coolSince==0)coolSince=now;
             if(now-coolSince>=12000){appliedStep=level;coolSince=0;}
         }else coolSince=0;
-        if(settings.mode==Profiles.CUSTOM && settings.mbps>0){
-            if(level!=0)warning="High load; Custom bitrate locked.";
-            else if(warning.startsWith("High load"))warning="";
-            return;
+        boolean steady=settings.mode!=Profiles.CUSTOM && choice.hardware;
+        int base;
+        if(steady){
+            // Keep the configured budget for sudden motion. Only sustained
+            // overshoot in a healthy real moving Auto recording can trim.
+            base=choice.bits;
+            if(settings.mode==Profiles.AUTO)
+                base=Math.max(choice.minBits,budget.adjust(activeUs(),writer.videoBytes,base,
+                    appliedStep==0&&writer.oldestMs()<150&&!writer.overloaded&&!pacing.overloaded&&
+                    encodedCadence.streak>=3&&choice.qualityRatio>=.95&&pacing.outOfOrder==0));
+        }else{
+            if(settings.mode==Profiles.QUALITY){
+                bitrateRate=Policy.qualityBitrateCadence(choice.rate,bitrateRate,encodedCadence,
+                    level==0&&!writer.overloaded&&!pacing.overloaded&&pacing.outOfOrder==0&&choice.qualityRatio>=.95);
+            }else bitrateRate=Policy.bitrateCadence(choice.rate,bitrateRate,encodedCadence);
+            base=Policy.bitrate(choice.w,choice.h,bitrateRate,choice.hevc(),
+                    settings.mode==Profiles.QUALITY||settings.mode==Profiles.CUSTOM);
+            base=Math.max(choice.minBits,Math.min(choice.maxBits,base));
         }
-        if(settings.mode==Profiles.QUALITY){
-            bitrateRate=Policy.qualityBitrateCadence(choice.rate,bitrateRate,encodedCadence,
-                level==0&&!writer.overloaded&&!pacing.overloaded&&pacing.outOfOrder==0&&choice.qualityRatio>=.95);
-        }else bitrateRate=Policy.bitrateCadence(choice.rate,bitrateRate,encodedCadence);
-        int base=Policy.bitrate(choice.w,choice.h,bitrateRate,choice.hevc(),
-                settings.mode==Profiles.QUALITY||settings.mode==Profiles.CUSTOM,
-                settings.mode==Profiles.SMOOTH);
-        base=Math.max(choice.minBits,Math.min(choice.maxBits,base));
-        if(settings.mode==Profiles.AUTO||settings.mode==Profiles.SMOOTH)
-            base=Math.max(choice.minBits,budget.adjust(activeUs(),writer.videoBytes,base,
-                    appliedStep==0&&writer.oldestMs()<150&&encodedCadence.streak>=3&&choice.qualityRatio>=.95&&pacing.outOfOrder==0));
         int bits=Policy.modePressureBitrate(base,choice.minBits,appliedStep,settings.mode==Profiles.QUALITY,false);
-        if(Math.abs((long)bits-bitrateRequest)<Math.max(100000,bitrateRequest/(settings.mode==Profiles.QUALITY?20:12)))return;
+        if(steady && bits==bitrateRequest){lastSmoothPressure=appliedStep;return;}
+        if(!steady && Math.abs((long)bits-bitrateRequest)<Math.max(100000,bitrateRequest/(settings.mode==Profiles.QUALITY?20:12)))return;
         if(bitrateFailures>=3||bitrateLastChange!=0&&now-bitrateLastChange<1200)return;
         bitrateLastChange=now;
         Bundle params=new Bundle();
         params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE,bits);
         try{
-            codec.setParameters(params);bitrateRequest=bits;bitrateChanges++;bitrateFailures=0;
+            codec.setParameters(params);if(steady)lastSmoothPressure=appliedStep;bitrateRequest=bits;bitrateChanges++;bitrateFailures=0;
             if(appliedStep>0 && bits<base)warning=thermal>=3?"Device hot. Lower bitrate requested.":"High load. Lower bitrate requested.";
             else if(warning.startsWith("High load")||warning.startsWith("Device hot")||warning.startsWith("Encoder could not"))warning="";
         }catch(RuntimeException ignored){bitrateFailures++;warning="Encoder could not change bitrate.";}
@@ -618,6 +716,7 @@ public final class RecorderService extends Service {
                 if(benchmarkRun==null||benchmarkRun.cancelled)requestStop("Device test cancelled");
                 else if(activeUs()>=8000000L)requestStop("Benchmark complete");
             }
+            if(!stopping&&thermalGuard944.stop(now,thermal))requestStop("Device overheating critically. Recording stopped to protect the device.");
             if(!writer.error.isEmpty())throw new IOException(writer.error);
             if(bridge!=null && !bridge.error.isEmpty())throw new IOException(bridge.error);
             if(bridge!=null && !bridge.isAlive() && !stopping)throw new IOException("GPU adapter stopped unexpectedly.");
@@ -642,7 +741,7 @@ public final class RecorderService extends Service {
             }
             if(!stopping && !eos && !paused && seen!=segment) {
                 seen=segment;waiting=true;unsynced=0;lastKeyRequest=0;waitSince=now;pressureSince=0;
-                pacing.resetSegment();frames=0;window=now;sourceAtWindow=bridge==null?0:bridge.arrivals;sourceCadence.add(0);encodedCadence.add(0);
+                motion.reset();pacing.resetSegment();swapWindowAt=0;swapPressure=false;frames=0;window=now;sourceAtWindow=bridge==null?0:bridge.arrivals;sourceCadence.add(0);encodedCadence.add(0);
             }
             if(waiting && !paused && !eos && !stopping) {
                 if(Policy.syncExpired(!acceptedFrame,now-waitSince))throw new IOException("Encoder produced no initial sync frame after 15 seconds.");
@@ -653,7 +752,7 @@ public final class RecorderService extends Service {
                 }
             }
             if(!paused && detached && !eos && !stopping){display.setSurface(captureSurface);detached=false;}
-            if(now-tick>=(settings.mode==Profiles.SMOOTH?300:150) && !eos && !paused && !stopping){
+            if(now-tick>=(settings.mode==Profiles.AUTO?300:150) && !eos && !paused && !stopping){
                 tick=now;heatAndPressure(now);
                 if(audio!=null && warning.isEmpty()) {
                     if(!audio.warning.isEmpty())warning=audio.warning;
@@ -662,8 +761,10 @@ public final class RecorderService extends Service {
                 if(!previous.equals(warning)){previous=warning;main.post(this::update);}
             }
             if(now-window>=1000){
+                int sampledHz=0;
                 try{if(!paused && screenForRate!=null){int hz=Math.round(screenForRate.panel.getRefreshRate());
-                    if(hz>0){minRefresh=Math.min(minRefresh,hz);maxRefresh=Math.max(maxRefresh,hz);}}}catch(RuntimeException ignored){}
+                    if(hz>0){sampledHz=hz;minRefresh=Math.min(minRefresh,hz);maxRefresh=Math.max(maxRefresh,hz);}}}catch(RuntimeException ignored){}
+                motion.sample(choice.rate,stopping?0:sampledHz);
                 long span=now-window;
                 long arrived=bridge==null?0:bridge.arrivals;
                 if(!paused&&!stopping&&span<=2500){encodedCadence.add(frames*1000.0/span);if(bridge!=null)sourceCadence.add((arrived-sourceAtWindow)*1000.0/span);}
@@ -688,6 +789,10 @@ public final class RecorderService extends Service {
                     choice.fail(this,screenForRate,formatVariant,new IOException("Output size mismatch"));
                     throw new IOException(mismatch+". Custom settings unchanged.");
                 }
+                if(settings.mode==Profiles.AUTO && !choice.matches(output)){
+                    choice.fail(this,screenForRate,formatVariant,new IOException("Output size mismatch"));
+                    throw new IOException("Encoder changed the chosen Auto dimensions. Try another codec.");
+                }
                 if(choice.matches(output))choice.configured(this,screenForRate,formatVariant);
                 else choice.fail(this,screenForRate,formatVariant,new IOException("Encoder changed chosen output size"));
                 try{int[] visible=choice.visibleSize(output);actualWidth=visible[0];actualHeight=visible[1];}
@@ -696,10 +801,11 @@ public final class RecorderService extends Service {
                 StringBuilder actual=new StringBuilder("Output");
                 try{if(output.containsKey(MediaFormat.KEY_WIDTH) && output.containsKey(MediaFormat.KEY_HEIGHT))
                     actual.append(" ").append(output.getInteger(MediaFormat.KEY_WIDTH)).append(" × ").append(output.getInteger(MediaFormat.KEY_HEIGHT));
-                if(output.containsKey(MediaFormat.KEY_PROFILE))actual.append(" · profile ").append(output.getInteger(MediaFormat.KEY_PROFILE));
+                    if(output.containsKey(MediaFormat.KEY_FRAME_RATE))actual.append(" · encoder metadata ").append(choice.number(output,MediaFormat.KEY_FRAME_RATE)).append(" fps");
+                    if(output.containsKey(MediaFormat.KEY_PROFILE))actual.append(" · profile ").append(output.getInteger(MediaFormat.KEY_PROFILE));
                     if(settings.mode==Profiles.CUSTOM){
                         actual.append(output.containsKey(MediaFormat.KEY_FRAME_RATE)?" · target rate reported":" · target rate metadata unavailable");
-                        if(settings.mbps>0)actual.append(output.containsKey(MediaFormat.KEY_BIT_RATE)?" · target bitrate reported":" · target bitrate metadata unavailable");
+                        actual.append(" · automatic bitrate");
                     }
                 }catch(RuntimeException ignored){}
                 if(choice.rotated)actual.append(" coded · portrait playback ").append(actualWidth).append(" × ").append(actualHeight).append(" (90°)");
@@ -708,6 +814,8 @@ public final class RecorderService extends Service {
             }
             if(index<0)continue;
             boolean end=(info.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0;
+            boolean deferredStats=false;
+            long sourcePts=0,arrivalUs=0;
             try {
                 if(info.size>0 && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0 && !paused && seen==segment){
                     boolean key=(info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0;
@@ -724,10 +832,22 @@ public final class RecorderService extends Service {
                         duplicatePtsNudges=timeline.duplicateNudges;
                         waiting=false;acceptedFrame=true;
                         writer.put(false,codec.getOutputBuffer(index),info,pts);
-                        pacing.add(info.presentationTimeUs,dequeued);frames++;
+                        if((settings.mode==Profiles.AUTO && !choice.rotated||settings.mode==Profiles.MAX||settings.mode==Profiles.QUALITY||settings.mode==Profiles.CUSTOM) && choice.hardware){
+                            // The original copy and enqueue still occur before release.
+                            // Only local, non-blocking statistics move outside the codec slot.
+                            deferredStats=true;sourcePts=info.presentationTimeUs;arrivalUs=dequeued;
+                        }else{
+                            if(settings.mode==Profiles.AUTO && pacing.prev>=0)
+                                motion.gap(info.presentationTimeUs-pacing.prev);
+                            pacing.add(info.presentationTimeUs,dequeued);frames++;
+                        }
                     }
                 }
             } finally {codec.releaseOutputBuffer(index,false);}
+            if(deferredStats){
+                if(pacing.prev>=0)motion.gap(sourcePts-pacing.prev);
+                pacing.add(sourcePts,arrivalUs);frames++;
+            }
             if(end){videoEnded=true;if(!eos)throw new IOException("Encoder ended unexpectedly before a stop request.");break;}
             // A slow encoder may still be delivering real frames after stop.
             if(eos && info.size>0)until=Math.min(hardStop,SystemClock.elapsedRealtime()+2000);

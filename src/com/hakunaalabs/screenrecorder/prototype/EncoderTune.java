@@ -39,16 +39,24 @@ final class EncoderTune {
         int target=Policy.rates(Profiles.rateCeiling(settings,screen),wanted)[0];
         requestedEdge=maxSide;requestedRate=target;
         settings.mbps=0;
-        if(settings.mode==Profiles.SMOOTH){runSmooth(context,screen,settings);return;}
+        if(settings.mode==Profiles.AUTO){runSmooth(context,screen,settings);return;}
+        if(objective==Profiles.MAX||objective==Profiles.QUALITY){
+            Set<String> tried=new HashSet<>();
+            for(Profiles.Choice q:Profiles.list(context,settings,screen,true).all){
+                if(done()||trials>=trialLimit||passed>0)break;
+                if(q.hardware)strictTrial(context,screen,q,tried);
+            }
+            return;
+        }
         // Enumerate one candidate set for the entire target area, even when
         // the starting UI mode was Custom. Start with known HD hardware
         // instead of exhausting speculative native probes.
         if(!quick){
-            if(objective!=Profiles.SMOOTH){settings.route=0;settings.smoothCodec=objective==Profiles.CUSTOM?settings.codec:0;}
-            settings.mode=Profiles.SMOOTH;
+            if(objective!=Profiles.AUTO){settings.route=0;settings.smoothCodec=objective==Profiles.CUSTOM?settings.codec:0;}
+            settings.mode=Profiles.AUTO;
         }
         settings.side=maxSide;settings.fps=target;
-        Profiles.Plan plan=Profiles.list(context,settings,screen,true);
+        Profiles.Plan plan=Profiles.list(context,settings,screen,true,false);
         List<Profiles.Choice> candidates=new ArrayList<>(plan.all);
         HashSet<String> tried=new HashSet<>();
         if(quick&&Profiles.needsDirectProbe(context,screen,settings)){
@@ -58,13 +66,13 @@ final class EncoderTune {
             // Preserve the bounded HD60 trial as fallback and Auto objective.
             List<Profiles.Choice> direct=new ArrayList<>();
             for(Profiles.Choice q:candidates)if(q.hardware&&!q.rotated&&q.preferred<0&&
-                    ((objective==Profiles.SMOOTH&&q.rate>60&&(Policy.trusted(q)||q.edge()==Math.min(maxSide,720)||q.edge()==640))||
+                    ((objective==Profiles.AUTO&&q.rate>60&&(Policy.trusted(q)||q.edge()==Math.min(maxSide,720)||q.edge()==640))||
                      (q.edge()>=720&&q.rate==Math.min(60,target))))direct.add(q);
-            direct.sort((a,b)->objective==Profiles.SMOOTH?
+            direct.sort((a,b)->objective==Profiles.AUTO?
                     Policy.compareSmooth(a,b,settings.codec,maxSide,target):Integer.compare(b.edge(),a.edge()));
             // Prefer a realistic next tier to jumping from the smallest
             // listed portrait route straight to a speculative native size.
-            if(objective==Profiles.SMOOTH&&target>60){
+            if(objective==Profiles.AUTO&&target>60){
                 int base=0;
                 for(Profiles.Choice q:direct)if(q.rate==target&&Policy.trusted(q))base=Math.max(base,q.edge());
                 final int next=base<640?640:720;
@@ -87,7 +95,7 @@ final class EncoderTune {
                     // Spend at most one additional test on sharper direct
                     // hardware at the same verified rate, even if the vendor
                     // omitted an exact portrait size from its capability table.
-                    if(objective==Profiles.SMOOTH && q.rate>60 && !done() && trials<2){
+                    if(objective==Profiles.AUTO && q.rate>60 && !done() && trials<2){
                         List<Profiles.Choice> sharper=new ArrayList<>(candidates);
                         sharper.sort((a,b)->Integer.compare(a.edge(),b.edge()));
                         for(Profiles.Choice next:sharper){
@@ -106,15 +114,15 @@ final class EncoderTune {
         final int floor=Math.min(maxSide,720);
         candidates.sort((a,b)->{
             int c=Boolean.compare(b.hardware,a.hardware);
-            if(c==0 && objective!=Profiles.SMOOTH)c=Boolean.compare(b.edge()>=floor,a.edge()>=floor);
+            if(c==0 && objective!=Profiles.AUTO)c=Boolean.compare(b.edge()>=floor,a.edge()>=floor);
             if(c==0 && objective!=Profiles.QUALITY)c=Boolean.compare(!Policy.trusted(a),!Policy.trusted(b));
-            if(c==0)c=objective==Profiles.SMOOTH?Policy.compareSmooth(a,b,settings.codec,maxSide,target):
+            if(c==0)c=objective==Profiles.AUTO?Policy.compareSmooth(a,b,settings.codec,maxSide,target):
                 objective==Profiles.QUALITY?Policy.compareResolution(a,b,settings.codec,target):Policy.compareAuto(a,b,settings.codec,maxSide,target);
             return c;
         });
         HashSet<String> pathSizes=new HashSet<>();
         List<Profiles.Choice> initial=new ArrayList<>();
-        for(Profiles.Choice p:candidates)if(p.hardware&&p.rate>=Math.min(30,target)&&
+        for(Profiles.Choice p:candidates)if(p.hardware&&p.rate>=Policy.MIN_CAPTURE&&
                 pathSizes.add(p.name+":"+p.rotated+":"+p.nominalEdge))initial.add(p);
         for(Profiles.Choice p:initial){
             if(done()||trials>=trialLimit)break;
@@ -132,7 +140,7 @@ final class EncoderTune {
                 observe(context,screen,p,opt,trial);
                 if(!trial.pass)continue;
                 passed++;
-                if(objective==Profiles.SMOOTH && p.rate>=Math.min(60,target)){
+                if(objective==Profiles.AUTO && p.rate>=Math.min(60,target)){
                     List<Profiles.Choice> sharper=new ArrayList<>(candidates);
                     sharper.sort((a,b)->Integer.compare(a.edge(),b.edge()));
                     for(Profiles.Choice candidate:sharper){
@@ -165,12 +173,12 @@ final class EncoderTune {
             // When 60 is not sustained, try a supported lower rate at the
             // exact same dimensions before sacrificing more resolution.
             if(!resultFullyPassed && !done() && trials<trialLimit){
-                int suggested=Policy.suggestedRate(p.observedFps,p.rate,Policy.rates(screen.maxHz,p.rate));
+                int suggested=Policy.suggestedRate(p.observedFps,p.rate,Policy.captureRates943(screen.maxHz,p.rate));
                 List<Profiles.Choice> lowerCandidates=new ArrayList<>(candidates);
                 lowerCandidates.sort((a,b)->Integer.compare(b.rate,a.rate));
                 for(Profiles.Choice candidate:lowerCandidates){
                     if(!candidate.name.equals(p.name)||candidate.rotated!=p.rotated||
-                            candidate.w!=p.w||candidate.h!=p.h||candidate.rate>=p.rate||candidate.rate<24||
+                            candidate.w!=p.w||candidate.h!=p.h||candidate.rate>=p.rate||candidate.rate<Policy.MIN_CAPTURE||
                             (suggested>0&&candidate.rate>suggested))continue;
                     Profiles.Choice lower=quick?candidate:customChoice(context,screen,settings,candidate);
                     if(lower==null||!tried.add(lower.id(screen)))continue;
@@ -199,6 +207,37 @@ final class EncoderTune {
         Set<String> tried=new HashSet<>();
         strictTrial(context,screen,baseline,tried);
         if(done())return;
+        if(settings.small()||(settings.lock()!=0&&!baseline.rotated)){
+            // Where the driver only advertises 60, explicitly check peak rate
+            // on manual request. Never promote an untested peak on live start.
+            for(Profiles.Choice q:candidates){
+                if(q.hardware&&!q.rotated&&!q.benchImpact&&q.rate==requestedRate&&
+                        q.name.equals(baseline.name)&&q.rate>baseline.rate){
+                    strictTrial(context,screen,q,tried);break;
+                }
+            }
+            // A fixed size cannot try a sharper tier. When peak is already
+            // selected, compare the next listed rate on the same direct encoder.
+            if(settings.lock()!=0 && baseline.rate==requestedRate && !done()){
+                Profiles.Choice lower=null;
+                for(Profiles.Choice q:candidates){
+                    if(q.rotated||!q.hardware||q.benchImpact||q.probe||q.rate<60||q.rate>=baseline.rate||
+                       q.w!=baseline.w||q.h!=baseline.h||!q.name.equals(baseline.name)||q.hevc()!=baseline.hevc())continue;
+                    if(lower==null||q.rate>lower.rate)lower=q;
+                }
+                if(lower!=null)strictTrial(context,screen,lower,tried);
+            }
+            if(settings.effectiveCodec()==0 && !done()){
+                Profiles.Choice other=null;
+                for(Profiles.Choice q:candidates){
+                    if(!q.hardware||q.rotated||q.benchImpact||q.hevc()==baseline.hevc())continue;
+                    if(other==null||q.rate==requestedRate)other=q;
+                    if(q.rate==requestedRate)break;
+                }
+                if(other!=null)strictTrial(context,screen,other,tried);
+            }
+            return;
+        }
         // Try the nearest sharper supported/undocumented tier, same codec/rate.
         Profiles.Choice sharper=null;
         for(Profiles.Choice q:candidates){
@@ -217,7 +256,7 @@ final class EncoderTune {
     }
     private void strictTrial(Context context,Profiles.Screen screen,Profiles.Choice q,Set<String> tried){
         if(done()||trials>=trialLimit||!tried.add(q.id(screen)))return;
-        progress="Smooth encoder check "+q.description();trials++;
+        progress=Profiles.MODES[objective]+" encoder check "+q.description();trials++;
         int opt=q.variant(0);ProbeResult trial=measure(q,opt,screen.maxHz);
         recordTrial(q,trial);
         if(trial.pass)passed++;
@@ -297,10 +336,10 @@ final class EncoderTune {
         if(measurement.pass){
             Profiles.prefs(context).edit().putInt(p.id(screen),opt).apply();p.preferred=opt;
         }else{Profiles.prefs(context).edit().remove(p.id(screen)).apply();p.preferred=-1;}
-        int better=result==null?-1:objective==Profiles.SMOOTH?
+        int better=result==null?-1:objective==Profiles.AUTO?
                 Policy.compareSmooth(p,result,0,requestedEdge,requestedRate):
-                objective==Profiles.QUALITY?Policy.compareResolution(p,result,0,requestedRate):
-                Policy.compareAuto(p,result,0,requestedEdge,requestedRate);
+                objective==Profiles.QUALITY?Policy.qualityOrder941(p,result,requestedRate):
+                objective==Profiles.MAX?Policy.compareMax935(p,result,requestedEdge,requestedRate):Policy.compareAuto(p,result,0,requestedEdge,requestedRate);
         if(better<0){
 
             result=p;variant=opt;received=measurement.received;measured=measurement.fps;resultFullyPassed=measurement.pass;

@@ -1,0 +1,1 @@
+package android.media; public class MediaCodecList {public static final int REGULAR_CODECS=0;public MediaCodecList(int i){}public MediaCodecInfo[] getCodecInfos(){return new MediaCodecInfo[]{new MediaCodecInfo()};}}

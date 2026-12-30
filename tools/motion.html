@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>1MB Recorder · Motion test</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0e14;color:#f7f8fa;font:500 clamp(14px,2.5vmin,22px) system-ui;text-align:center;overflow:hidden}
+main{position:fixed;inset:0;display:grid;grid-template-rows:1fr 30% 1fr}
+section{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.5vh;min-height:0;overflow:hidden}
+strong{font:bold 9vmin monospace;font-variant-numeric:tabular-nums}small{color:#90e5c9;letter-spacing:.1em}
+#bars{display:grid;grid-template-columns:repeat(24,1fr);background:black}i{background:black}i.on{background:white}
+#stripe{width:200%;height:6vh;background:repeating-linear-gradient(115deg,#ff8070 0 6vw,#242935 6vw 9vw,#79e6c7 9vw 10vw,#242935 10vw 12vw);will-change:transform}
+button{padding:.7em 1.4em;font:inherit;background:#ff8070;border:0;border-radius:22px;color:#171015}
+</style>
+<main><section><small>1MB RECORDER &nbsp; / &nbsp; MOTION TEST</small><strong id="number">00000</strong><div id="rate">Ready</div></section>
+<div id="bars"></div>
+<section><div id="stripe"></div><span id="time">Start, then record this screen</span><button id="toggle">Start full screen</button></section></main>
+<script>
+const el=id=>document.getElementById(id);
+const boxes=Array.from({length:24},()=>el('bars').appendChild(document.createElement('i')));
+let count=0,previous='',start=0,last=0,base=0,running=false,handle;
+function draw(now){
+  if(!running)return;
+  if(!start)start=last=now;
+  let bits='1010'+(count&65535).toString(2).padStart(16,'0')+'0101';
+  for(let i=0;i<24;i++)if(bits[i]!==previous[i])boxes[i].className=bits[i]==='1'?'on':'';
+  previous=bits;
+  el('number').textContent=String(count&65535).padStart(5,'0');
+  el('stripe').style.transform='translate3d('+(((now-start)*.024)%12)+'vw,0,0)';
+  if(now-last>=1000){
+    el('rate').textContent=((count-base)*1000/(now-last)).toFixed(1)+' browser callbacks / s';
+    el('time').textContent=Math.floor((now-start)/1000)+' s elapsed';
+    base=count;last=now;
+  }
+  count++;handle=requestAnimationFrame(draw);
+}
+el('toggle').onclick=()=>{
+  running=!running;
+  if(running){
+    start=count=base=0;
+    if(!document.fullscreenElement && document.documentElement.requestFullscreen)
+      document.documentElement.requestFullscreen().catch(()=>{});
+    el('toggle').textContent='Stop';handle=requestAnimationFrame(draw);
+  }else{
+    cancelAnimationFrame(handle);
+    el('toggle').textContent='Start full screen';
+    if(document.fullscreenElement)document.exitFullscreen();
+  }
+};
+</script></html>

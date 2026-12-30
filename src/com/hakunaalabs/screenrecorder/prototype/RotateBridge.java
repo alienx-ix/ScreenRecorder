@@ -21,6 +21,8 @@ final class RotateBridge extends Thread {
     private final RecorderService service;
     private final int w,h;
     private Policy.FrameClock clock;
+    private Policy.SourceAdmission admission;
+    private final boolean lowContention;
     private volatile Looper glLooper;
     private Handler glHandler;
     private int clockRate,segment;
@@ -35,7 +37,7 @@ final class RotateBridge extends Thread {
     private volatile boolean stop;
     volatile String error="";
     volatile Surface capture;
-    volatile long arrivals,acquired,drawn,skipped,coalesced,slowSwap,maxSwapUs;
+    volatile long arrivals,acquired,drawn,skipped,coalesced,slowSwap,maxSwapUs,admissionSkipped,deadlineMisses;
     private SurfaceTexture texture;
     private EGLDisplay display=EGL14.EGL_NO_DISPLAY;
     private EGLContext context=EGL14.EGL_NO_CONTEXT;
@@ -47,6 +49,7 @@ final class RotateBridge extends Thread {
     RotateBridge(RecorderService service,Surface encoder,int w,int h,int rate){
         super("GPU portrait adapter");this.service=service;this.encoder=encoder;
         this.w=w;this.h=h;rateLimit=rate;clockRate=rate;clock=new Policy.FrameClock(rate);
+        lowContention=service.settings.mode==Profiles.AUTO||service.settings.mode==Profiles.MAX;admission=new Policy.SourceAdmission(rate);
     }
     Surface open() throws IOException {
         start();
@@ -56,7 +59,7 @@ final class RotateBridge extends Thread {
         if(capture==null||!error.isEmpty())throw new IOException(error.isEmpty()?"GPU adapter unavailable":error);
         return capture;
     }
-    void setTargetRate(int rate){rateLimit=Math.max(24,rate);}
+    void setTargetRate(int rate){rateLimit=Math.max(Policy.MIN_CAPTURE,rate);}
     void requestFinish(){
         stop=true;
         Looper l=glLooper;if(l!=null)l.quit();
@@ -129,8 +132,8 @@ final class RotateBridge extends Thread {
     }
     private void updateClock(){
         int rate=rateLimit;
-        if(rate!=clockRate){clockRate=rate;clock=new Policy.FrameClock(rate);}
-        if(segment!=service.segment){segment=service.segment;clock.reset();lastStamp=-1;lastCallback=0;}
+        if(rate!=clockRate){clockRate=rate;clock=new Policy.FrameClock(rate);admission.setRate(rate);}
+        if(segment!=service.segment){segment=service.segment;clock.reset();admission.reset();lastStamp=-1;lastCallback=0;}
     }
     private void onFrame(){
         if(stop)return;
@@ -138,6 +141,7 @@ final class RotateBridge extends Thread {
         long now=System.nanoTime();
         if(lastCallback!=0)callbackGaps.add((now-lastCallback)/1000);
         lastCallback=now;arrivals++;
+        if(lowContention){acquireFrame();return;}
         if(queued){coalesced++;return;}
         // Callback and EGL share this looper. At panel peak the producer
         // already supplies the clock. A second timer adds jitter and latency.
@@ -154,10 +158,11 @@ final class RotateBridge extends Thread {
             long acquiredAt=System.nanoTime();
             texture.updateTexImage();acquired++;
             long stamp=texture.getTimestamp();
-            if(service.paused||service.stopping){skipped++;clock.reset();return;}
+            if(service.paused||service.stopping){skipped++;clock.reset();admission.reset();return;}
             if(!Policy.FrameClock.unique(stamp,lastStamp)){skipped++;return;}
-            if(!sourcePaced())clock.acquired(acquiredAt);
             lastStamp=stamp;
+            if(lowContention&&!sourcePaced()&&!admission.accept(stamp)){admissionSkipped++;skipped++;return;}
+            if(!lowContention&&!sourcePaced())clock.acquired(acquiredAt);
             texture.getTransformMatrix(transform);
             GLES20.glUniformMatrix4fv(matrix,1,false,transform,0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);
@@ -166,7 +171,7 @@ final class RotateBridge extends Thread {
             long before=System.nanoTime();
             require(EGL14.eglSwapBuffers(display,window),"GPU codec swap");
             long us=(System.nanoTime()-before)/1000;
-            swaps.add(us);maxSwapUs=Math.max(maxSwapUs,us);if(us>20000)slowSwap++;
+            swaps.add(us);maxSwapUs=Math.max(maxSwapUs,us);if(us>20000)slowSwap++;if(lowContention&&Policy.missedSwapDeadline(us,clockRate))deadlineMisses++;
             drawn++;
         }catch(Exception ex){
             if(!stop)error="GPU orientation path failed: "+(ex.getMessage()==null?ex.getClass().getSimpleName():ex.getMessage());

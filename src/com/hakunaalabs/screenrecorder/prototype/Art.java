@@ -6,7 +6,7 @@ import android.graphics.*;
 
 final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
-            CHECK=10, RECORD=12, MUTE=13, CLOSE=14;
+            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16;
     int kind;
     final int color;
     long progress;
@@ -38,6 +38,9 @@ final class Art extends View {
         float scale=size/(kind==RECORD?200f:24f);canvas.scale(scale,scale);
         stroke(color,1.75f);
         switch(kind){
+            case INFO:
+                canvas.drawCircle(12,12,9,p);line(canvas,12,11,12,16);
+                fill(color);canvas.drawCircle(12,7.6f,1.1f,p);break;
             case LOGO:
                 stroke(color,2.1f);
                 for(int i=0;i<4;i++) {
@@ -48,6 +51,9 @@ final class Art extends View {
             case TUNE:
                 line(canvas,3,7,7,7);line(canvas,13,7,21,7);canvas.drawCircle(10,7,3,p);
                 line(canvas,3,17,12,17);line(canvas,18,17,21,17);canvas.drawCircle(15,17,3,p);break;
+            case TIMER:
+                canvas.drawCircle(12,13.5f,8,p);line(canvas,10,2,14,2);line(canvas,12,2,12,5);
+                line(canvas,18,7.5f,20,5.5f);line(canvas,12,13.5f,12,9);break;
             case VIDEO:
                 canvas.drawRoundRect(2,5,22,18,3,3,p);line(canvas,9,21,15,21);
                 fill(color);canvas.drawCircle(12,11.5f,3,p);break;

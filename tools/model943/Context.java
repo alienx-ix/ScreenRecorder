@@ -1,0 +1,1 @@
+package android.content;public class Context{public static final int MODE_PRIVATE=0; public SharedPreferences store;public SharedPreferences getSharedPreferences(String n,int m){return store;} public String getPackageName(){return "test.v0941";}}

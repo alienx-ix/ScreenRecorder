@@ -500,7 +500,7 @@ public final class PolicyTest {
         check("Device-listed tuple retains verify status",Policy.pickerStatus(true,true,1,false)==1);
         check("Outside display cannot become valid hidden probe",Policy.pickerStatus(false,true,2,false)==0);
         check("No candidate not interpreted as supported",Policy.pickerStatus(true,false,0,false)==0);
-        // v0.2.24-base: reproduced v0.9.11 high-refresh GPU choice even when
+        // v0.9.12: reproduced v0.9.11 high-refresh GPU choice even when
         // listed direct 480p120 existed; old cooldown/resolution tie no longer wins.
         Policy.Candidate gpu912=profile("c2.qti.avc.encoder",640,120,2,true);gpu912.rotated=true;gpu912.preferred=0;
         Policy.Candidate d912=profile("c2.qti.hevc.encoder",480,120,2,true);
@@ -539,40 +539,71 @@ public final class PolicyTest {
         check("budget retains primary lower-rate config and GPU fallback",compact912.contains(d912)&&compact912.contains(gpu912)&&compact912.size()<=10);
         check("startup attempts direct before GPU",!compact912.get(0).rotated);
         check("strict candidates remain direct only",Policy.smoothAttempts(Arrays.asList(prior912,d912),true).stream().noneMatch(q->q.rotated||!q.hardware));
-        // v0.2.24 ultra-smooth ranked ideas
-        check("balanced smooth AVC 640p120",Policy.bitrate(640,1422,120,false,false,true)==10675238);
-        check("balanced smooth HEVC 640p120",Policy.bitrate(640,1422,120,true,false,true)==7426253);
-        check("balanced only above 60",Policy.bitrate(720,1600,60,false,false,true)==Policy.bitrate(720,1600,60,false,false));
-        check("quality bitrate unchanged",Policy.bitrate(1080,2400,60,false,true,true)==Policy.bitrate(1080,2400,60,false,true));
-        check("steady divisor 120 jitter 84",Policy.steadyDivisorRate(120,84.2,120)==60);
-        check("steady divisor 90 panel",Policy.steadyDivisorRate(90,50,90)==45);
-        check("steady divisor none low",Policy.steadyDivisorRate(120,20,120)==0);
-        check("thermal early smooth",Policy.pressure(2,false,0,0,0,true)==1);
-        check("thermal early only smooth",Policy.pressure(2,false,0,0,0,false)==0);
-        check("thermal severe unchanged",Policy.pressure(3,false,0,0,0,true)==2);
-        Policy.Candidate hevc640=new Policy.Candidate(){@Override boolean hevc(){return true;}};
-        hevc640.name="c2.qti.hevc.encoder";hevc640.w=640;hevc640.h=1422;hevc640.rate=120;hevc640.level=2;hevc640.hardware=true;hevc640.configured=0;
-        Policy.Candidate avc720=profile("c2.qti.avc.encoder",720,120,2,true);avc720.configured=0;
-        check("proven direct 640 HEVC",Policy.provenDirect640Hevc(hevc640));
-        check("640 HEVC beats larger AVC same band",Policy.compareSmooth(hevc640,avc720,0,1080,120)<0);
-        hevc640.configured=-1;hevc640.probe=true;
-        check("speculative 640 HEVC not proven",!Policy.provenDirect640Hevc(hevc640));
-        // v0.2.25 Smooth excellent fix: Alien 480p62.4 case
-        Policy.Candidate alien480=profile("c2.qti.hevc.encoder",480,120,1,true);alien480.configured=0;
-        Policy.Candidate alien720=profile("c2.qti.hevc.encoder",720,120,0,true);alien720.configured=0;
-        Policy.Candidate alien640=profile("c2.qti.hevc.encoder",640,120,0,true);alien640.configured=0;
-        check("Alien case 720 beats 480 small band diff",Policy.compareSmooth(alien720,alien480,0,1080,120)<0);
-        check("Alien case 640 beats 480 small band diff",Policy.compareSmooth(alien640,alien480,0,1080,120)<0);
-        alien480.liveMeasured=95;alien480.liveStability=.95;
-        check("480 strong live proof waives floor",Policy.smoothBand(alien480)==Policy.fpsBand(Policy.sustainableRate(alien480)));
-        Policy.Candidate steady720=profile("c2.qti.hevc.encoder",720,60,2,true);steady720.configured=0;
-        Policy.Candidate jitter480=profile("c2.qti.hevc.encoder",480,120,1,true);jitter480.configured=0;
-        check("steady capped 720p60 beats 480 leftover",Policy.compareSmooth(steady720,jitter480,0,1080,60)<0);
-        check("decayed live fresh unchanged",Policy.decayedLive(300000,50,120)==50);
-        check("decayed live stale recovers toward advertised",Policy.decayedLive(1800000,50,120)>90);
-        check("decayed live expired zero",Policy.decayedLive(1800001,50,120)==0);
-        check("decayed factor stale toward 1",Policy.decayedFactor(1800000,.6)==1.);
-        check("balanced bitrate between lean and original",Policy.bitrate(640,1422,120,false,false,true)>9282816&&Policy.bitrate(640,1422,120,false,false,true)<Policy.bitrate(640,1422,120,false,false));
+        Policy.Candidate native913=profile("directHD",1080,120,2,true);
+        Policy.Candidate compactFast=profile("direct720",720,120,2,true);
+        java.util.List<Policy.Candidate> equalFast=Arrays.asList(native913,compactFast,d912);
+        check("equal high-rate pair preserves resolution",Policy.chooseDirect(equalFast,120)==native913);
+        check("60 fps quality unchanged",Policy.chooseDirect(equalFast,60)==native913);
+        native913.liveMeasured=117;
+        check("keep proven native",Policy.chooseDirect(equalFast,120)==native913);
+        native913.liveMeasured=0;compactFast.benchImpact=true;
+        check("avoid harmful compact route",Policy.chooseDirect(equalFast,120)==native913);
+        compactFast.benchImpact=false;compactFast.rate=90;
+        check("preserve higher cadence",Policy.chooseDirect(equalFast,120)==native913);
+        compactFast.rate=120;compactFast.liveMeasured=115;
+        check("preserve sharper equally fast option",Policy.chooseDirect(equalFast,120)==native913);
+        compactFast.liveMeasured=0;
+        native913.liveMeasured=116;
+        java.util.List<Policy.Candidate> near=Arrays.asList(compactFast,native913);
+        check("near-tie favors sharper proven geometry",Policy.chooseDirect(near,120)==native913);
+        native913.liveMeasured=110;
+        check("do not lose real rate",Policy.chooseDirect(near,120)==compactFast);
+        native913.liveMeasured=119; native913.liveStability=.7;
+        check("unstable route rejected",Policy.chooseDirect(near,120)==compactFast);
+        native913.liveStability=1;native913.benchImpact=true;
+        check("protect game rendering",Policy.chooseDirect(near,120)==compactFast);
+        native913.benchImpact=false; native913.qualityRatio=.6;
+        check("do not stretch bitrate-starved route",Policy.chooseDirect(near,120)==compactFast);
+        native913.qualityRatio=1;native913.liveMeasured=0;compactFast.liveMeasured=117;
+        check("proven route over speculative native",Policy.chooseDirect(near,120)==compactFast);
+        check("hardware Smooth detail",Policy.detailBudget(true,true,false));
+        check("software stays bounded",!Policy.detailBudget(true,false,false));
+        check("Auto unchanged",!Policy.detailBudget(false,true,false));
+        check("skip normal retuning",Policy.holdSmooth(0,0,true));
+        check("pressure response",!Policy.holdSmooth(2,0,true));
+        check("bitrate recovery",!Policy.holdSmooth(0,2,true));
+        check("1080p120 sharp AVC",Policy.bitrate(1080,2400,120,false,true)==47589120);
+        check("1080p120 sharp HEVC",Policy.bitrate(1080,2400,120,true,true)==34369920);
+        Policy.Motion motion913=new Policy.Motion();
+        for(int i=0;i<8;i++){for(int k=0;k<120;k++)motion913.gap(8334);motion913.sample(120,60);}
+        check("low refresh ignored",motion913.windows==0);
+        for(int i=0;i<9;i++){for(int k=0;k<100;k++)motion913.gap(10000);motion913.sample(120,120);}
+        check("idle refresh does not poison later motion",motion913.ready()&&motion913.fps()==100);
+        motion913.gap(400000);motion913.sample(120,120);
+        check("idle gap excluded",motion913.windows==9&&motion913.timing.percentile(99)==10);
+        Policy.Motion interrupted=new Policy.Motion();
+        for(int i=0;i<18;i++){for(int k=0;k<110;k++)interrupted.gap(8500);interrupted.sample(120,120);interrupted.reset();}
+        check("brief bursts never train",!interrupted.ready());
+        check("480 portrait",Policy.smallShape(480,1066,1080,2400));
+        check("480 landscape",Policy.smallShape(1066,480,2400,1080));
+        check("480 16 alignment",Policy.smallShape(480,1056,1080,2400));
+        check("reject wrong aspect",!Policy.smallShape(480,854,1080,2400));
+        check("no small-screen upscale",Policy.smallEdge(432)==432);
+        check("separate learning",!Policy.pressureScope(1,3,0,0,0).equals(Policy.pressureScope(1,1,0,0,0)));
+        check("smooth below HD recovers",Policy.mayRecover(true,480,true,false));
+        check("hot cap remains",!Policy.mayRecover(true,480,true,true));
+        check("no partial recovery",!Policy.mayRecover(true,480,false,false));
+        check("auto threshold unchanged",!Policy.mayRecover(false,480,true,false));
+        for(int hz:new int[]{60,90,120,144,165,240}){
+            check("480 peak",Policy.scopedCeiling(hz,false,0)==hz);
+            check("480 thermal limit",Policy.scopedCeiling(hz,false,60)==60);
+            for(boolean hevc:new boolean[]{true,false}){
+                int compact=Policy.smallBudget(480,1066,hz,hevc);
+                check("detail increase",compact>Policy.bitrate(480,1066,hz,hevc,true));
+                check("lower total than HD",compact<Policy.bitrate(720,1600,hz,hevc,true));
+                check("symmetric",compact==Policy.smallBudget(1066,480,hz,hevc));
+            }
+        }
         System.out.println("PASS " + count + " policy checks");
     }
 }

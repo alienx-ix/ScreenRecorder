@@ -1,6 +1,6 @@
 package android.media;
 public class MediaCodec {
-    public static final int BUFFER_FLAG_KEY_FRAME=1,BUFFER_FLAG_CODEC_CONFIG=2,BUFFER_FLAG_END_OF_STREAM=4;
+    public static final int BUFFER_FLAG_KEY_FRAME=1,BUFFER_FLAG_END_OF_STREAM=4;
     public static class BufferInfo {
         public int size,offset,flags;
         public long presentationTimeUs;

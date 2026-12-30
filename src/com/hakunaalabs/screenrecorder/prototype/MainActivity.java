@@ -21,11 +21,15 @@ public final class MainActivity extends Activity {
             SUB=0xffb2bccd, DIM=0xff929eb2, RED=0xffff8070, GREEN=0xff79e6c7;
     Settings settings;
     EncoderTune tuning;
+    EncoderTune customProbe;
+
     Screen screen;
     ScrollView scroll;
     LinearLayout root,historyBox,setup,actions,clipList;
-    TextView routeButton;
-    TextView heading,hint,banner,status,pause,videoValue,audioValue,historyTitle,modeNote;
+    LinearLayout customRow;
+
+    TextView countdownValue;
+    TextView heading,hint,banner,status,pause,audioValue,historyTitle,modeNote;
     final TextView[] tabs=new TextView[4];
     Art record,audioIcon,settingsButton;
     Dialog panel;
@@ -34,13 +38,16 @@ public final class MainActivity extends Activity {
     boolean active,requesting,minimize,showAll,shownNotif;
     long waiting;
     Intent granted;
-    List<ClipStore.Clip> clips=new ArrayList<>();
+    ClipStore.Page gallery=new ClipStore.Page();
+    int galleryPage;
+    CancellationSignal clipQuery;
+    final ExecutorService clipIo=Executors.newSingleThreadExecutor();
     final Handler ui=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
     final Runnable tick=new Runnable(){
         public void run(){
             if(!active)return;
-            refresh();
+            refresh();checkDevice();refreshDisplayStatus();
             ui.postDelayed(this,RecorderService.current==null && waiting==0?1000:350);
         }
     };
@@ -95,6 +102,7 @@ public final class MainActivity extends Activity {
     void notice(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
+        boolean legacyRate=Profiles.legacyRateNotice944(this);
         settings=new Settings(this);
         screen=new Screen(this);
         if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");}
@@ -114,7 +122,7 @@ public final class MainActivity extends Activity {
         
         LinearLayout brand=put(header,box(true),0,-2,0,1);
         TextView title=add(brand,text("1MB Recorder",21,WHITE,true),-1,-2);
-        put(brand,text("STUDIO   /   0.2.25",10,DIM,true),-1,-2,3,0);
+
         title.setLetterSpacing(-.025f);
         settingsButton=icon(header,TUNE,WHITE,48);
         settingsButton.setBackground(shape(PANEL,23));settingsButton.setPadding(d(12),0,d(12),0);
@@ -132,7 +140,7 @@ public final class MainActivity extends Activity {
         banner.setPadding(d(10),d(10),d(10),d(10));banner.setBackground(shape(PANEL,12));
         banner.setVisibility(View.GONE);
         click(banner,v->{
-            if(RecorderService.message.startsWith("Saved"))savedReport();else if( !prefs(this).getString("report","").isEmpty())report();
+            if(RecorderService.message.startsWith("Custom recording couldn’t start")&&settings.mode==CUSTOM)recover(new Settings(settings),"Review your video settings or try again.",true);else if(RecorderService.message.startsWith("Saved"))savedReport();else if( !prefs(this).getString("report","").isEmpty())report();
             else {RecorderService.message="";banner.setVisibility(View.GONE);}
         });
         actions=put(root,box(false),-1,50,20,0);
@@ -141,10 +149,11 @@ public final class MainActivity extends Activity {
         space(actions,12);
         TextView stop=put(actions,center("Stop",16,RED,true),0,-1,0,1);stop.setBackground(shape(0xff381f24,15));
         click(stop,v->tap());actions.setVisibility(View.GONE);
-        setup=put(root,box(true),-1,-2,20,0);
+        setup=put(root,box(true),-1,-2,14,0);
+        createDeviceCard();
         boolean twoRows=getResources().getConfiguration().fontScale>1.16f ||
                 getResources().getConfiguration().screenWidthDp<345;
-        LinearLayout modes=add(setup,box(false),-1,56);
+        LinearLayout modes=put(setup,box(false),-1,56,12,0);
         modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(4),d(4),d(4));
         for(int i=0;i<4;i++){
             final int index=i;
@@ -154,34 +163,39 @@ public final class MainActivity extends Activity {
             }
             TextView tab=put(modes,center(MODES[i],13,SUB,true),0,-1,0,1);
             tab.setContentDescription(MODES[i]+" mode");
-            tabs[i]=tab;click(tab,v->{if(index==CUSTOM)settings.restoreCustom(this);else settings.preset(index);changed();if(index==CUSTOM)settingsSheet();});
+            tabs[i]=tab;click(tab,v->{
+                if(index==CUSTOM){selectCustom();return;}
+                if(settings.mode!=index){settings.preset(index);changed();}
+            });
         }
         modeNote=put(setup,center("",13,SUB,false),-1,-2,10,0);
         modeNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        routeButton=put(setup,center("",14,GREEN,true),-1,48,10,0);
-        routeButton.setBackground(shape(0xff142e2b,14));
-        click(routeButton,v->routeSheet());
-        LinearLayout card=put(setup,box(true),-1,-2,12,0);card.setBackground(shape(PANEL,20));
-        LinearLayout vr=row(card,58);
-        space(vr,16);icon(vr,VIDEO,RED,22);space(vr,12);
-        put(vr,text("Video",15,WHITE,true),0,-2,0,1);
-        videoValue=value(vr);space(vr,5);icon(vr,ARROW,DIM,20);space(vr,12);
-        click(vr,v->settingsSheet());line(card);
+        LinearLayout card=put(setup,box(true),-1,-2,16,0);card.setBackground(shape(PANEL,20));
+        customRow=add(card,box(true),-1,-2);
+        addField(0);addField(1);addField(2);
         LinearLayout ar=row(card,58);
         space(ar,16);audioIcon=icon(ar,SOUND,RED,22);space(ar,12);
         put(ar,text("Audio",15,WHITE,true),0,-2,0,1);
         audioValue=value(ar);space(ar,5);icon(ar,ARROW,DIM,20);space(ar,12);
-        click(ar,v->soundSheet());
+        click(ar,v->soundSheet());line(card);
+        LinearLayout cr=row(card,58);
+        space(cr,16);icon(cr,TIMER,RED,22);space(cr,12);
+        put(cr,text("Countdown",15,WHITE,true),0,-2,0,1);
+        countdownValue=value(cr);space(cr,5);icon(cr,ARROW,DIM,20);space(cr,12);
+        click(cr,v->countdownSheet());
         historyBox=put(root,box(true),-1,-2,16,0);
         LinearLayout recent=row(historyBox,48);
         historyTitle=put(recent,text("Recordings",18,WHITE,true),0,-2,0,1);
         TextView more=add(recent,center("View all",13,RED,true),78,44);
-        click(more,v->{showAll=!showAll;more.setText(showAll?"Show less":"View all");if(showAll)loadClips();else renderClips();});
+        click(more,v->{showAll=!showAll;galleryPage=0;more.setText(showAll?"Show less":"View all");loadClips();});
         more.setTag("more");
         clipList=add(historyBox,box(true),-1,-2);
-        TextView footer=put(root,center("Saved on this device  ·  Movies / 1MB Recorder",12,DIM,false),-1,-2,19,0);
         setContentView(wrapper);
         changed();refresh();renderClips();
+        if(legacyRate&&!prefs(this).getBoolean("rateNotice944",false)){
+            prefs(this).edit().putBoolean("rateNotice944",true).apply();
+            notice("Saved rates below 60 FPS are raised to 60. Review Custom or Advanced settings.");
+        }
     }
     int target(){
         int wanted=Profiles.requested(this,settings,screen);
@@ -190,29 +204,181 @@ public final class MainActivity extends Activity {
     int targetSide(){
         return Profiles.requestedSide(this,settings,screen);
     }
-    String targetDescription() {
-        int edge=Math.min(screen.width,screen.height);
-        if(settings.mode!=CUSTOM){
-            String chosen=prefs(this).getString(Profiles.smartKey(screen,settings)+".desc","");
-            if(!chosen.isEmpty())return "Last pick · "+chosen;
+    LinearLayout deviceCard;
+    TextView deviceTitle,deviceLine,displayLine,deviceWarning;
+    View deviceDot;
+    String decision="";
+    DeviceStatus device;
+    long lastRead,lastPlan;
+    boolean reading;
+    void createDeviceCard(){
+        deviceCard=put(setup,box(true),-1,-2,0,0);
+        deviceCard.setPadding(d(15),d(12),d(14),d(12));
+        LinearLayout top=add(deviceCard,box(false),-1,-2);
+        deviceDot=add(top,new View(this),8,8);space(top,9);
+        deviceTitle=put(top,text("Device status",15,WHITE,true),0,-2,0,1);
+        icon(top,INFO,SUB,20);
+        deviceLine=put(deviceCard,text("Checking device…",13,SUB,false),-1,-2,5,0);
+        displayLine=put(deviceCard,text("Display · Checking…",13,SUB,false),-1,-2,5,0);
+        deviceWarning=put(deviceCard,text("",13,WHITE,false),-1,-2,6,0);
+        deviceWarning.setVisibility(View.GONE);
+        deviceCard.setBackground(shape(PANEL,17));
+        click(deviceCard,v->deviceSheet());
+    }
+    void checkDevice(){
+        long now=SystemClock.elapsedRealtime();
+        if(!active||reading||requesting||waiting!=0||tuning!=null||RecorderService.current!=null||
+            lastRead>0&&now-lastRead<8000)return;
+        reading=true;lastRead=now;
+        io.execute(()->{
+            DeviceStatus snapshot=DeviceStatus.read(getApplicationContext());
+            ui.post(()->{
+                reading=false;
+                if(!active||isDestroyed()||RecorderService.current!=null||requesting||waiting!=0)return;
+                Screen current=new Screen(this);
+                boolean changed=device!=null&&(device.load()!=snapshot.load()||device.storage()!=snapshot.storage());
+                changed|=current.maxHz!=screen.maxHz||current.width!=screen.width||current.height!=screen.height;
+                // Only the warm Native-first Max planner depends on active Hz.
+                // Refresh its preview at the existing 8-second idle cadence,
+                // not on each variable-refresh transition.
+                changed|=settings.mode==MAX&&settings.nativeFirst&&snapshot.load()==3&&current.hz!=screen.hz;
+                boolean rescan=settings.mode==CUSTOM&&(current.maxHz!=screen.maxHz||current.width!=screen.width||current.height!=screen.height||customTooHot()&&snapshot.thermal<3);
+                screen=current;device=snapshot;
+                if(rescan)scheduleSetup();
+                if(settings.mode!=CUSTOM&&tuning==null&&(changed||
+                    decision.startsWith("Recent recording")&&SystemClock.elapsedRealtime()-lastPlan>=30000))preparePreset();
+                updateDevice();
+            });
+        });
+    }
+    void updateDevice(){
+        if(device==null)return;
+        DeviceStatus s=device;
+        String warning=s.warning();
+        if(warning.isEmpty()&&(decision.startsWith("Recent recording")||decision.startsWith("Compatibility")||
+            decision.startsWith("Native first")||decision.startsWith("Best supported")||
+            decision.startsWith("Auto frame")||decision.startsWith("Encoder support")))warning=decision;
+        boolean constrained=!warning.isEmpty();
+        int color=s.thermal>=4||s.storage()?RED:s.thermal>=3?0xffff985b:
+            constrained||s.thermal>0?0xffffca74:s.thermal<0?SUB:GREEN;
+        String title=s.storage()?"Storage low":s.thermal>=4?"Cooling recommended":s.thermal>=3?"High thermal pressure":
+            s.saver?"Battery saver":s.low?"Memory pressure":s.thermal==2?"Moderate heat":
+            constrained?"Recording target limited":s.thermal==1?"Device warm":s.thermal<0?"Device status":settings.mode==CUSTOM?"Device status":"Device ready";
+        String metrics=(s.temp==Integer.MIN_VALUE?"":"Battery "+s.battery()+"   ·   ")+
+            (s.thermal<0?"Thermal N/A":s.heat()+" thermal");
+        deviceTitle.setText(title);deviceTitle.setTextColor(color);deviceDot.setBackground(shape(color,5));
+        GradientDrawable g=shape(PANEL,17);g.setStroke(d(1),(color&0xffffff)|0x38000000);
+        deviceCard.setBackground(g);deviceLine.setText(metrics);
+        deviceWarning.setText(warning);deviceWarning.setVisibility(constrained?View.VISIBLE:View.GONE);
+        refreshDisplayStatus();
+        deviceCard.setContentDescription(title+". "+metrics+". "+displayLine.getText()+". "+warning+" Tap for device details.");
+    }
+    float liveRefresh(Screen display){
+        try{return display.panel.getRefreshRate();}catch(RuntimeException unavailable){return Float.NaN;}
+    }
+    void refreshDisplayStatus(){
+        if(!active||RecorderService.current!=null||waiting!=0||requesting||displayLine==null)return;
+        String label=DisplayStatus948.label(liveRefresh(screen),screen.maxHz);
+        if(!label.contentEquals(displayLine.getText())){
+            displayLine.setText(label);
+            deviceCard.setContentDescription(deviceTitle.getText()+". "+deviceLine.getText()+". "+label+
+                    ". "+deviceWarning.getText()+" Tap for device details.");
         }
-        return (targetSide()==edge?"Native":targetSide()+"p")+"  ·  "+target()+" fps";
+    }
+    void statRow(LinearLayout p,String label,String value){
+        LinearLayout r=row(p,42);
+        put(r,text(label,14,SUB,false),0,-2,0,1);
+        TextView data=put(r,text(value,14,WHITE,true),0,-2,0,1);
+        data.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+    }
+    void deviceSheet(){
+        if(device==null){notice("Checking device…");return;}
+        DeviceStatus s=device;
+        LinearLayout p=sheet("Device status","Snapshot at opening. Temperature is measured at the battery. Android reports thermal and memory pressure separately.");
+        statRow(p,"Battery temperature",s.battery());
+        statRow(p,"Battery level",s.charge<0?"Unavailable":s.charge+"%");
+        statRow(p,"Thermal status",s.heat());
+        statRow(p,"Memory pressure",s.available<0?"Unavailable":s.low?"High":"Normal");
+        statRow(p,"Available RAM",DeviceStatus.size(s.available)+(s.total>0?" / "+DeviceStatus.size(s.total):""));
+        statRow(p,"Storage free",DeviceStatus.size(s.free));
+        statRow(p,"Battery saver",!s.powerKnown?"Unavailable":s.saver?"On":"Off");
+        Screen currentDisplay=new Screen(this);
+        statRow(p,"Active refresh rate",DisplayStatus948.active(liveRefresh(currentDisplay)));
+        statRow(p,"Maximum refresh rate",currentDisplay.maxHz+" Hz");
+        put(p,text("Android may lower the active refresh rate when idle. Display Hz and recording FPS are different.",12,SUB,false),-1,-2,5,0);
+        line(p);
+        put(p,text(MODES[settings.mode]+"  ·  "+targetDescription(),15,WHITE,true),-1,-2,15,0);
+        String reason=settings.mode==CUSTOM?"Exact settings checked before capture":decision;
+        if(!s.warning().isEmpty())reason=s.warning()+"\n"+reason;
+        put(p,text(reason,14,SUB,false),-1,-2,7,0);
+        if(!prefs(this).getString("savedReport","").isEmpty())option(p,"Last recording","Actual FPS",this::savedReport);
+    }
+    String prepared;
+    int requestId;
+    Future<?> preparation;
+    void preparePreset(){
+        // Android resumes us for consent/permission results. The capture thread
+        // still needs its single-use plan until the countdown has completed.
+        if(waiting!=0||requesting||RecorderService.current!=null)return;
+        int id=++requestId;
+        prepared=null;decision="";lastPlan=SystemClock.elapsedRealtime();updateDevice();
+        long token=ReadyPlan.reset();
+        if(preparation!=null)preparation.cancel(false);
+        if(!active||settings.mode==CUSTOM||tuning!=null)return;
+        Settings snapshot=new Settings(settings);
+        Screen display=screen;
+        preparation=io.submit(()->{
+            String result;
+            try{result=ReadyPlan.prepare(getApplicationContext(),snapshot,display,token);}
+            catch(RuntimeException unavailable){result="Will check at start";}
+            final String text=result;
+            Plan selected=ReadyPlan.peek(token);
+            String reason=selected==null?result:Profiles.targetReason(getApplicationContext(),snapshot,display,selected);
+            ui.post(()->{
+                if(active&&id==requestId&&RecorderService.current==null&&waiting==0&&text!=null){
+                    settings.load=snapshot.load;prepared=text;decision=reason;updateDevice();lastScreen="";refresh();
+                }
+            });
+        });
+    }
+    boolean customTooHot(){
+        return settings.mode==CUSTOM&&device!=null&&device.thermal>=3;
+    }
+    void updateCustomHome(){
+        customRow.setVisibility(settings.mode==CUSTOM?View.VISIBLE:View.GONE);
+        if(settings.mode==CUSTOM){
+            for(int i=0;i<fields.length;i++)fields[i].setText(label(screen,i,fieldValue(settings,i)));
+            modeNote.setText(basicCustom(settings,screen)?CustomEditor955.preview(screen,settings).split("\n")[1]:"Check resolution and frame rate");
+        }
+    }
+    String targetDescription() {
+        if(customTooHot())return "Device too hot. Let your device cool down.";
+        if(settings.mode!=CUSTOM&&prepared!=null)return prepared;
+        int edge=Math.min(screen.width,screen.height);
+        if(settings.mode==AUTO){
+            if(active&&waiting==0)return "Checking device…";
+            String label=settings.lock()>0?settings.lock()+"p":settings.small()||targetSide()<=480?targetSide()+"p":"Adaptive 480–"+targetSide()+"p";
+            return label+"  ·  up to "+target()+" fps";
+        }
+        return (targetSide()==edge?"Native":targetSide()+"p")+(settings.mode==CUSTOM?"  ·  ":"  ·  up to ")+target()+" fps"+(settings.mode==CUSTOM?" target":"");
     }
     void changed(){
         lastScreen="";
         settings.save(this);
+        scheduleSetup();
+        preparePreset();
         for(int i=0;i<4;i++) {
             boolean picked=i==settings.mode;
             tabs[i].setTextColor(picked?0xff201414:SUB);
             tabs[i].setBackground(shape(picked?RED:Color.TRANSPARENT,13));
             tabs[i].setSelected(picked);
         }
-        videoValue.setText(targetDescription());
-        String[] notes={"Balanced quality, motion and gaming load.","Maximum sustainable FPS first, then the best available detail.",
-                "Maximum supported detail first, then FPS.","Exact settings; device verification required before recording."};
-        routeButton.setVisibility(settings.mode==SMOOTH?View.VISIBLE:View.GONE);
-        routeButton.setText("Smooth capture  ·  "+ROUTES[settings.route]+"   ›");
-        modeNote.setText(settings.direct()?"Direct surface · "+CODECS[settings.effectiveCodec()]+" · best compatible resolution.":notes[settings.mode]);
+        updateCustomHome();
+        countdownValue.setText(settings.delay==0?"Off":settings.delay+" seconds");
+        String[] notes={"Balances detail and smooth motion","Sharper text and finer detail",
+            settings.nativeFirst?"Prioritizes full resolution":"Balances detail and frame rate",
+            "Choose your own video settings"};
+        if(settings.mode!=CUSTOM)modeNote.setText(notes[settings.mode]);
         audioValue.setText(SOUNDS[settings.audio]);
         audioIcon.kind=settings.audio==0?MUTE:SOUND;
         audioIcon.invalidate();
@@ -220,10 +386,10 @@ public final class MainActivity extends Activity {
     }
     void refresh(){
         RecorderService s=RecorderService.current;
-        if(lastFinished!=RecorderService.finished){lastFinished=RecorderService.finished;if(active)loadClips();}
-        if(waiting>0 && SystemClock.elapsedRealtime()-waiting>5000)waiting=0;
+        if(lastFinished!=RecorderService.finished){lastFinished=RecorderService.finished;if(active){galleryPage=0;preparePreset();scheduleSetup();loadClips();}}
+        if(waiting>0 && SystemClock.elapsedRealtime()-waiting>5000){waiting=0;preparePreset();}
         if(s!=null)waiting=0;
-        String key=s==null?("idle"+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height):
+        String key=s==null?("idle"+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
                 ("record"+s.countdown+s.running+s.paused+s.stopping+s.liveFps+s.activeUs()/1000000+s.details+s.warning);
         if(key.equals(lastScreen) && !minimize)return;
         lastScreen=key;
@@ -235,17 +401,26 @@ public final class MainActivity extends Activity {
         String msg=RecorderService.message;
         banner.setVisibility(idle && !msg.isEmpty()?View.VISIBLE:View.GONE);
         boolean saved=msg.startsWith("Saved");
-        banner.setText(saved?msg+"\nView recording details  ›":msg);
+        if(saved){
+            String[] parts=msg.split("\n",3);
+            banner.setText(parts[0]+"  ›"+(parts.length>1?"\n"+parts[1]:"")+(parts.length>2&&!parts[2].startsWith("Auto motion")&&!parts[2].startsWith("Max motion")?"\n"+parts[2].split("\n",2)[0]:""));
+        }else banner.setText(msg);
         banner.setBackground(shape(msg.startsWith("Saved  ")?0xff142e2b:0xff382027,14));banner.setTextColor(msg.startsWith("Saved  ")?GREEN:msg.isEmpty()?SUB:RED);
         if(idle){
             if(waiting==0)minimize=false;
-            record.state=0; record.setContentDescription("Start recording");
-            status.setText(R.string.ready);status.setTextColor(GREEN);status.setBackground(shape(0xff142e2b,20));
-            heading.setText(waiting>0?"Starting…":"Tap to record");
-            String hintText=settings.delay==0?"No countdown":settings.delay+"s countdown";
-            hint.setText(hintText+" · "+screen.hz+" / "+screen.maxHz+" Hz display");
-            videoValue.setText(targetDescription());
+            updateCustomHome();
+            boolean hot=customTooHot();
+            record.setEnabled(!hot);
+            record.state=0;record.setContentDescription(hot?"Custom temporarily unavailable":"Start recording");
+            status.setText(hot?"Device too hot":getString(R.string.ready));
+            status.setTextColor(hot?0xffff985b:GREEN);status.setBackground(shape(hot?PANEL:0xff142e2b,20));
+            if(settings.mode==CUSTOM){if(waiting!=0)status.setText("Starting…");else paintSetup(setupState);}
+            boolean unavailable=settings.mode==CUSTOM&&"Unavailable".equals(setupState);
+            heading.setText(waiting>0?"Starting…":hot?"Custom temporarily unavailable":unavailable?"Review settings":"Tap to record");
+            if(unavailable&&!hot)record.setContentDescription("Review unavailable settings");
+            hint.setText(targetDescription());
         } else {
+            record.setEnabled(true);
             boolean preparing=!s.running && !s.stopping;
             record.state=preparing && s.countdown>0?1:2;record.number=""+s.countdown;
             record.setContentDescription(preparing?"Cancel countdown":"Stop recording");
@@ -266,32 +441,51 @@ public final class MainActivity extends Activity {
         record.invalidate();
     }
     @Override protected void onResume(){
-        super.onResume();active=true;
+        super.onResume();active=true;lastRead=0;
 
         screen=new Screen(this);
         if(granted!=null)launch();
+        lastScreen="";if(lastFinished==RecorderService.finished){preparePreset();scheduleSetup();}
         ui.removeCallbacks(tick);ui.post(tick);
         if(lastFinished==RecorderService.finished)loadClips();
     }
-    @Override protected void onPause(){active=false;ui.removeCallbacks(tick);super.onPause();}
+    @Override protected void onPause(){
+        active=false;
+        cancelClips();cancelScan();ui.removeCallbacks(tick);
+        if(!requesting&&waiting==0&&preparation!=null)preparation.cancel(false);
+        if(optionScan!=null&&optionScan.isShowing())optionScan.dismiss();
+        if(customProbe!=null){customProbe.cancelled=true;if(panel!=null)panel.dismiss();}
+        super.onPause();
+    }
     @Override protected void onSaveInstanceState(Bundle out){
         out.putBoolean("request",requesting);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
     }
-    @Override protected void onDestroy(){if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
+    @Override protected void onDestroy(){if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);clipIo.shutdownNow();io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
     boolean allowed(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
     void tap(){
         if(tuning!=null){notice("Encoder test still running. Close the test to cancel.");return;}
         RecorderService s=RecorderService.current;
         if(s!=null){s.requestStop();return;}
         if(requesting || waiting!=0)return;
+        cancelScan();
+        screen=new Screen(this);
+        if(screen.maxHz<Policy.MIN_CAPTURE){notice("A 60 Hz or faster display is required.");return;}
+        if(device!=null&&device.thermal>=3){notice("High thermal pressure. Let the device cool before starting.");lastRead=0;return;}
         if(!ClipStore.mounted()){notice("Movies storage is not ready. Try again after it mounts.");return;}
         // Initial bounded calibration happens before asking for projection
         // permission, while the user is in the recorder, never during gaming.
-        if(settings.mode==CUSTOM){verifyCustom(new Settings(settings),true);return;}
+        if(settings.mode==CUSTOM){
+            CustomMatrix950.Entry selected=CustomMatrix950.read(this,screen,settings).get(CustomMatrix950.tuple(screen,settings).id());
+            if(CustomScan958.cached(selected,System.currentTimeMillis())==CustomCheck947.UNAVAILABLE){
+                recover(settings,"This combination is unavailable. Choose another setting or a checked setup.",true);return;
+            }
+            verifyCustom(new Settings(settings));return;
+        }
         if(Profiles.needsOptimize(this,screen,settings)){beginTune(true);return;}
         requesting=true;ask();
     }
     void ask(){
+        cancelClips();
         List<String> need=new ArrayList<>();
         if(settings.audio!=0 && !allowed(Manifest.permission.RECORD_AUDIO))need.add(Manifest.permission.RECORD_AUDIO);
         if(Build.VERSION.SDK_INT<=28 && !allowed(Manifest.permission.READ_EXTERNAL_STORAGE))need.add(Manifest.permission.READ_EXTERNAL_STORAGE);
@@ -321,7 +515,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request!=22)return;
         requesting=false;
-        if(result!=RESULT_OK||data==null)return;
+        if(result!=RESULT_OK||data==null){preparePreset();return;}
         granted=data;
         if(active)launch();
     }
@@ -370,7 +564,9 @@ public final class MainActivity extends Activity {
     void option(LinearLayout panel,String label,String value,Runnable choose){
         LinearLayout row=row(panel,56);
         put(row,text(label,15,WHITE,true),0,-2,0,1);
-        value(row).setText(value);space(row,6);icon(row,ARROW,SUB,20);
+        if(!value.isEmpty())value(row).setText(value);
+        space(row,6);icon(row,ARROW,SUB,20);
+        row.setContentDescription(value.isEmpty()?label:label+", "+value);
         click(row,v->choose.run());line(panel);
     }
     interface Select {void select(int i);}
@@ -386,122 +582,323 @@ public final class MainActivity extends Activity {
             if(i+1<options.length)line(content);
         }
     }
-    static final int FIELD_SIZE=0,FIELD_FPS=1,FIELD_CODEC=2,FIELD_BITS=3;
+    static final int FIELD_SIZE=0,FIELD_FPS=1,FIELD_CODEC=2;
     int fieldValue(Settings s,int field){
-        return field==FIELD_SIZE?s.side:field==FIELD_FPS?s.fps:field==FIELD_CODEC?s.codec:s.mbps;
+        return field==FIELD_SIZE?s.side:field==FIELD_FPS?s.fps:s.codec;
     }
     Settings proposal(Settings base,int field,int value){
         Settings next=new Settings(base);next.mode=CUSTOM;
         if(field==FIELD_SIZE)next.side=value;
         else if(field==FIELD_FPS)next.fps=value;
         else if(field==FIELD_CODEC)next.codec=value;
-        else next.mbps=value;
+        next.mbps=0;
         return next;
     }
-    String fieldLabel(Screen d,int field,int value){
-        if(field==FIELD_SIZE){
-            int edge=Math.min(d.width,d.height);double scale=value==0?1:Math.min(1.,value/(double)edge);
-            int w=Policy.aligned((int)Math.round(d.width*scale),2),h=Policy.aligned((int)Math.round(d.height*scale),2);
-            return value==0?"Native ("+edge+"p) · "+w+" × "+h:value+"p · "+w+" × "+h;
-        }
-        if(field==FIELD_FPS)return value==0?"Display maximum · "+d.maxHz+" fps target":value+" fps target";
-        if(field==FIELD_CODEC)return CODECS[value];
-        return value==0?"Adaptive · Recommended":value+" Mbps · ~"+Math.round(7.5*value)+" MB/min";
+    static final String[] FIELDS={"Resolution","Frame rate","Encoder"};
+    final TextView[] fields=new TextView[FIELDS.length];
+    void addField(int f){
+        LinearLayout r=row(customRow,52);
+        space(r,16);put(r,text(FIELDS[f],15,WHITE,true),0,-2,0,1);
+        fields[f]=value(r);space(r,5);icon(r,ARROW,DIM,20);space(r,12);
+        click(r,v->chooseField(f));line(customRow);
     }
-    void capabilityPicker(String title,int field,int[] inputValues){
-        if(tuning!=null||RecorderService.current!=null)return;
-        Settings original=new Settings(settings);
-        Screen display=new Screen(this);
-        // Show every in-range resolution/FPS candidate, even if the exact
-        // current tuple is not claimed by capability metadata. Selection
-        // remains transactional: verify before saving.
-        TreeSet<Integer> options=new TreeSet<>();
-        for(int value:inputValues){
-            if(field==FIELD_SIZE&&value>Math.min(display.width,display.height))continue;
-            if(field==FIELD_FPS&&value>display.maxHz)continue;
-            options.add(value);
+    String label(Screen d,int f,int n){
+        if(f==FIELD_SIZE)return n==0?"Native · "+Math.min(d.width,d.height)+"p":n+"p";
+        if(f==FIELD_FPS)return n==0?"Max · "+d.maxHz+" fps":n+" fps";
+        return CODECS[n];
+    }
+    void selectCustom(){
+        if(settings.mode==CUSTOM||requesting||waiting!=0||tuning!=null)return;
+        screen=new Screen(this);
+        settings.restoreCustom(this);
+        if(!prefs(this).contains("manual.side")){
+            settings.side=Math.min(screen.width,screen.height)>720?720:0;
+            settings.fps=screen.maxHz==60?0:60;
+            settings.codec=settings.mbps=0;
         }
-        if(field==FIELD_SIZE&&Math.min(display.width,display.height)<=2160)options.add(Math.min(display.width,display.height));
-        if(field==FIELD_FPS)options.add(display.maxHz);
-        final int[] values=new int[options.size()];int valueIndex=0;
-        for(int value:options)values[valueIndex++]=value;
-        String context=field==FIELD_FPS?"Display: "+display.hz+" Hz active / "+display.maxHz+" Hz maximum. Recording FPS is a target, not a display setting."
-                :field==FIELD_SIZE?"Native display: "+display.width+" × "+display.height+". 1080p on a tall screen is not the same shape as 1920 × 1080."
-                :"Checking current resolution, recording FPS, codec and bitrate.";
-        LinearLayout content=sheet(title,context+"\n\nUnlisted options can be tested; only an exact passed combination is applied. Other settings remain unchanged.");
-        TextView loading=put(content,text("Checking supported combinations…",14,RED,true),-1,-2,10,0);
-        Dialog dlg=panel;
-        java.util.concurrent.atomic.AtomicBoolean stopped=new java.util.concurrent.atomic.AtomicBoolean();
-        dlg.setOnDismissListener(d->stopped.set(true));
-        io.execute(()->{
-            int[] statuses=new int[values.length];
-            try{
-                for(int i=0;i<values.length;i++){
-                    if(stopped.get()||Thread.currentThread().isInterrupted())return;
-                    Settings candidate=proposal(original,field,values[i]);
-                    statuses[i]=Profiles.customStatus(getApplicationContext(),display,candidate);
-                }
-            }catch(RuntimeException ex){}
-            ui.post(()->{
-                if(isDestroyed()||panel!=dlg||!dlg.isShowing())return;
-                content.removeView(loading);
-                int count=0;
-                for(int i=0;i<values.length;i++){
-                    if(statuses[i]==0&&field!=FIELD_SIZE&&field!=FIELD_FPS)continue;
-                    final int n=i;count++;
-                    boolean selected=fieldValue(original,field)==values[i];
-                    LinearLayout row=row(content,60);
-                    LinearLayout texts=put(row,box(true),0,-2,0,1);texts.setGravity(Gravity.START);
-                    add(texts,text(fieldLabel(display,field,values[i]),16,selected?RED:WHITE,true),-1,-2);
-                    String label=statuses[i]==2?"Verified encoder":statuses[i]==1?"Device-listed · verify":statuses[i]==3?"Not advertised · test exact setting":statuses[i]==4?"Previous test failed · retry":"No exact advertised fit · test / see reason";
-                    put(texts,text(label,11,SUB,false),-1,-2,4,0);
-                    if(selected)icon(row,CHECK,RED,22);else icon(row,ARROW,DIM,20);
-                    click(row,v->{dlg.dismiss();verifyCustom(proposal(original,field,values[n]),false);});
-                    line(content);
-                }
-                if(count==0)add(content,text("No compatible values with the other selected settings. Choose a device profile or adjust another setting.",14,SUB,false),-1,-2);
-                if(field==FIELD_FPS){
-                    option(content,"Find maximum FPS profile","Up to "+display.maxHz+" fps",()->beginTune(false,true));
-                    option(content,"Display refresh settings","Android",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS));}catch(RuntimeException e){notice("Display settings unavailable.");}});
-                }
-                else option(content,"Find a working device profile","Test & tune",this::tune);
-                option(content,"Back to settings","",this::settingsSheet);
-            });
+        changed();
+        revealControls();
+    }
+    void revealControls(){
+        customRow.post(()->{
+            if(settings.mode!=CUSTOM||!customRow.isShown())return;
+            Rect bounds=new Rect(0,0,customRow.getWidth(),customRow.getHeight()+d(12));
+            customRow.requestRectangleOnScreen(bounds,false);
         });
     }
-    void verifyCustom(Settings candidate,boolean start){
-        if(tuning!=null||RecorderService.current!=null||requesting||waiting!=0)return;
+    // Serialize all setup checks on the existing worker. Never start a projection here.
+    volatile int scanGeneration;
+    Dialog optionScan;
+    int optionField=-1;
+    String setupState="Not checked";
+    Runnable pendingScan;
+    void cancelScan(){
+        scanGeneration++;
+        if(pendingScan!=null)ui.removeCallbacks(pendingScan);
+        pendingScan=null;
+    }
+    void paintSetup(String text){
+        boolean wasBlocked="Unavailable".equals(setupState);
+        setupState=text;
+        if(wasBlocked!="Unavailable".equals(text))lastScreen="";
+        if(settings.mode!=CUSTOM||RecorderService.current!=null||status==null||waiting!=0)return;
+        boolean ok=text.equals("Setup checked")||text.equals("Recorded well");
+        status.setText(customTooHot()?"Device too hot":text);
+        status.setTextColor(customTooHot()?0xffff985b:ok?GREEN:SUB);
+        status.setBackground(shape(ok&&!customTooHot()?0xff142e2b:PANEL,20));
+    }
+    String statusFor(int result){
+        if(CustomOptions949.confirmed(result))return "Setup checked";
+        return result==CustomCheck947.UNAVAILABLE?"Unavailable":"Not confirmed";
+    }
+    void scheduleSetup(){
+        cancelScan();
+        if(!active||settings.mode!=CUSTOM||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        if(optionScan!=null&&optionScan.isShowing()&&optionField>=0){
+            int f=optionField;optionScan.dismiss();chooseField(f);return;
+        }
+        Screen d=new Screen(this);
+        Settings current=new Settings(settings);
+        String id=CustomMatrix950.tuple(d,current).id();
+        int cached=CustomScan958.cached(CustomMatrix950.read(this,d,current).get(id),System.currentTimeMillis());
+        paintSetup(cached==CustomCheck947.UNCHECKED?"Checking setup…":statusFor(cached));
+        List<Settings> list=CustomScan958.queue(d,current);
+        int ticket=scanGeneration;
+        pendingScan=()->{if(ticket==scanGeneration)scan(d,list,null,null,null);};
+        ui.postDelayed(pendingScan,450);
+    }
+    void renderOption(TextView label,String state){
+        LinearLayout r=(LinearLayout)label.getParent();
+        boolean available=!"Unavailable".equals(state);
+        r.setEnabled(available);r.setClickable(available);r.setFocusable(available);
+        r.setAlpha(available?1f:.56f);
+        boolean confirmed="Setup checked".equals(state)||"Recorded well".equals(state);
+        label.setText("Setup checked".equals(state)?"Checked":state);
+        label.setTextColor(confirmed?GREEN:SUB);
+        ((TextView)r.getChildAt(0)).setTextColor(available&&r.isSelected()?RED:WHITE);
+    }
+    void scan(Screen d,List<Settings> list,Dialog owner,Map<String,TextView> labels,TextView progress){
+        cancelScan();
+        if(!active||settings.mode!=CUSTOM||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        int ticket=scanGeneration;
+        Settings base=new Settings(settings);
+        Context app=getApplicationContext();
+        String selected=CustomMatrix950.tuple(d,base).id();
+        String good=CustomEditor955.lastGood(this,d,base);
+        class CheckQueue implements Runnable{
+            long deadline=SystemClock.elapsedRealtime()+45000;
+            int remaining=132,index,retries,blocked,incomplete;
+            Map<String,CustomMatrix950.Entry> results=CustomMatrix950.read(app,d,base);
+            long firstExpiry=Long.MAX_VALUE;
+            boolean cancelled(){return ticket!=scanGeneration||RecorderService.current!=null;}
+            boolean stale(){return cancelled()||!active||requesting||waiting!=0||tuning!=null||
+                    (owner!=null&&(!owner.isShowing()||panel!=owner));}
+            void later(long delay){
+                pendingScan=this;ui.postDelayed(this,delay);
+            }
+            public void run(){
+                if(stale())return;
+                if(index>=list.size()){
+                    if(owner!=null)progress.setText(blocked>0?"Grey options failed with these settings. Change another setting to recheck.":
+                            incomplete>0?"Some options are unconfirmed. Record checks your selection again.":"Setup checked. Actual fps can vary.");
+                    if(firstExpiry<Long.MAX_VALUE){
+                        pendingScan=()->{
+                            if(stale())return;
+                            results=CustomMatrix950.read(app,d,base);
+                            index=0;retries=0;blocked=0;incomplete=0;remaining=48;firstExpiry=Long.MAX_VALUE;
+                            deadline=SystemClock.elapsedRealtime()+18000;allowExpiry=false;run();
+                        };
+                        ui.postDelayed(pendingScan,Math.max(1000,firstExpiry-System.currentTimeMillis()+100));
+                    }
+                    return;
+                }
+                Settings next=list.get(index);
+                String id=CustomMatrix950.tuple(d,next).id();
+                CustomMatrix950.Entry entry=results.get(id);
+                int cached=CustomScan958.cached(entry,System.currentTimeMillis());
+                if(cached!=CustomCheck947.UNCHECKED){finish(id,cached,entry.at);return;}
+                if(remaining<=0||SystemClock.elapsedRealtime()>=deadline||customTooHot()){
+                    finish(id,CustomCheck947.UNCHECKED,0);return;
+                }
+                String checking=retries>0?"Retrying…":"Checking…";
+                if(id.equals(selected))paintSetup(retries>0?"Retrying…":"Checking setup…");
+                if(owner!=null){
+                    progress.setText("Checking "+(index+1)+" of "+list.size()+"…");
+                    renderOption(labels.get(id),checking);
+                }
+                int limit=Math.min(remaining,id.equals(selected)?18:12);
+                io.execute(()->{
+                    if(cancelled())return;
+                    CustomCheck947.Budget b=new CustomCheck947.Budget(Math.min(5500,Math.max(0,deadline-SystemClock.elapsedRealtime())),limit);
+                    int result=CustomCheck947.UNCHECKED;
+                    try{
+                        if(ReadyPlan.load(app)!=2)
+                            result=CustomCheck947.complete(app,d,next,b,()->cancelled()||ReadyPlan.load(app)==2,new CustomCheck947.Trace());
+                        if(cancelled())return;
+                        if(result!=CustomCheck947.UNCHECKED)CustomMatrix950.remember(app,d,next,result);
+                    }catch(RuntimeException busy){result=CustomCheck947.UNCHECKED;}
+                    final int value=result;
+                    final boolean hot=ReadyPlan.load(app)==2;
+                    ui.post(()->{
+                        if(stale())return;
+                        if(!CustomMatrix950.key(d,base).equals(CustomMatrix950.key(new Screen(MainActivity.this),base))){
+                            if(owner!=null)owner.dismiss();
+                            scheduleSetup();return;
+                        }
+                        remaining-=limit-b.remaining;
+                        if(hot)remaining=0;
+                        long wait=CustomScan958.delay(value,retries);
+                        if(wait>=0&&remaining>0&&SystemClock.elapsedRealtime()+wait<deadline){
+                            retries++;later(wait);return;
+                        }
+                        finish(id,value,System.currentTimeMillis());
+                    });
+                });
+            }
+
+            boolean allowExpiry=true;
+            void finish(String id,int result,long at){
+                if(result==CustomCheck947.UNAVAILABLE){
+                    blocked++;
+                    if(allowExpiry&&(owner!=null||id.equals(selected)))firstExpiry=Math.min(firstExpiry,at+CustomCheck947.NEGATIVE_MS);
+                }else if(result==CustomCheck947.UNCHECKED)incomplete++;
+                String state=id.equals(good)&&CustomOptions949.confirmed(result)?"Recorded well":statusFor(result);
+                if(id.equals(selected))paintSetup(state);
+                if(owner!=null)renderOption(labels.get(id),state);
+                index++;retries=0;later(15);
+            }
+        }
+        new CheckQueue().run();
+    }
+    void chooseField(int f){
+        if(requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        Screen d=new Screen(this);
+        int current=fieldValue(settings,f),edge=Math.min(d.width,d.height);
+        List<Integer> values=CustomEditor955.choices(f,edge,d.maxHz,current,true);
+        if(f!=FIELD_CODEC)Collections.reverse(values);
+        LinearLayout body=sheet(FIELDS[f],"");
+        Dialog owner=panel;
+        TextView progress=add(body,text("Checking options…",13,SUB,false),-1,-2);
+        Map<String,TextView> labels=new HashMap<>();
+        List<Settings> queue=new ArrayList<>();
+        Map<String,CustomMatrix950.Entry> history=CustomMatrix950.read(this,d,settings);
+        String good=CustomEditor955.lastGood(this,d,settings);
+        for(int n:values){
+            Settings next=proposal(settings,f,n);
+            if(!basicCustom(next,d)&&((f==0&&n>edge)||(f==1&&n>d.maxHz)))continue;
+            CustomMatrix950.Entry key=CustomMatrix950.tuple(d,next);
+            String note=CustomEditor955.status(history.get(key.id()),good);
+            if(note.isEmpty())note=f==2?new String[]{"Let the phone choose","Wider playback support","Smaller files on many devices"}[n]:"Untested";
+            LinearLayout r=row(body,56);
+            put(r,text(label(d,f,n),16,n==current?RED:WHITE,true),0,-2,0,1);
+            TextView state=value(r);
+            state.setText(note.equals("Untested")?"—":note);
+            labels.put(key.id(),state);
+            if(n==current)queue.add(0,next);else queue.add(next);
+            if(n==current){space(r,8);icon(r,CHECK,RED,20);r.setSelected(true);}
+            click(r,v->applyCustom(next,d));line(body);
+            if(CustomScan958.cached(history.get(key.id()),System.currentTimeMillis())==CustomCheck947.UNAVAILABLE)
+                renderOption(state,"Unavailable");
+        }
+        if(!queue.isEmpty()){
+            optionScan=owner;optionField=f;
+            scan(d,queue,owner,labels,progress);
+            int token=scanGeneration;
+            owner.setOnDismissListener(x->{if(optionScan==owner)optionScan=null;if(token==scanGeneration)scheduleSetup();});
+        }
+    }
+    void applyCustom(Settings next,Screen d){
+        if(tuning!=null||requesting||waiting!=0||RecorderService.current!=null)return;
+        screen=new Screen(this);
+        if(panel!=null)panel.dismiss();
+        if(!CustomMatrix950.key(screen,next).equals(CustomMatrix950.key(d,next))){
+            notice("Display changed. Choose again.");return;
+        }
+        if(RecorderService.message.startsWith("Custom recording couldn’t start"))RecorderService.message="";
+        settings=next;changed();
+    }
+    void recover(Settings candidate,String reason,boolean alternatives){
+        Screen d=new Screen(this);
+        long at=prefs(this).getLong(CustomCheck947.resultKey(d,candidate)+".rejectedAt",0);
+        boolean cooling=CustomCheck947.fresh(System.currentTimeMillis(),at,CustomCheck947.NEGATIVE_MS);
+        if(cooling)reason="This combination didn’t work. Change a setting or wait two minutes before retrying.";
+        LinearLayout body=sheet("Review video settings",reason);
+        if(alternatives){
+            Collection<CustomMatrix950.Entry> list=CustomMatrix950.read(this,d,candidate).values();
+            CustomMatrix950.Entry best=CustomEditor955.alternative(CustomMatrix950.tuple(d,candidate),list,CustomEditor955.lastGood(this,d,candidate));
+            if(best!=null){
+                Settings next=new Settings(candidate);
+                CustomMatrix950.Entry a=CustomMatrix950.tuple(d,candidate);
+                for(int i=0;i<FIELDS.length;i++)if(a.field(i)!=best.field(i))next=proposal(next,i,best.field(i));
+                final Settings offer=next;
+                put(body,text("Previously checked",14,GREEN,true),-1,-2,10,0);
+                put(body,text(best.side+"p  ·  "+best.rate+" fps  ·  "+CODECS[best.codec],15,WHITE,true),-1,-2,8,0);
+                option(body,"Use these settings","",()->applyCustom(offer,d));
+            }
+        }
+        option(body,"Edit settings","",()->{panel.dismiss();revealControls();scheduleSetup();});
+        if(!cooling&&CustomScan958.cached(CustomMatrix950.read(this,d,candidate).get(CustomMatrix950.tuple(d,candidate).id()),System.currentTimeMillis())!=CustomCheck947.UNAVAILABLE)option(body,"Try again","",()->{panel.dismiss();tap();});
+    }
+    void verifyCustom(Settings candidate){
+        if(tuning!=null){notice("Finishing the previous check. Try again in a moment.");return;}
+        if(RecorderService.current!=null||requesting||waiting!=0)return;
         candidate.mode=CUSTOM;
         Screen display=new Screen(this);
-        EncoderTune test=new EncoderTune();tuning=test;
-        LinearLayout content=sheet("Verify Custom settings",fieldLabel(display,FIELD_SIZE,candidate.side)+" · "+
-                fieldLabel(display,FIELD_FPS,candidate.fps)+" · "+CODECS[candidate.codec]+" · "+fieldLabel(display,FIELD_BITS,candidate.mbps)+
-                "\nSettings are applied only after an exact encoder check. No screen or audio is captured.");
-        TextView progress=put(content,text("Checking encoder…",14,RED,true),-1,-2,10,0);
-        Dialog dlg=panel;dlg.setOnDismissListener(d->test.cancelled=true);
-        Runnable ticker=new Runnable(){public void run(){
-            if(tuning==test&&dlg.isShowing()){progress.setText(test.progress);ui.postDelayed(this,250);}
-        }};
-        ui.post(ticker);
+        if(!basicCustom(candidate,display)){
+            recover(candidate,"Choose up to "+Math.min(display.width,display.height)+"p and "+display.maxHz+" fps for this display.",true);return;
+        }
+        cancelScan();
+        EncoderTune test=new EncoderTune();tuning=test;customProbe=test;
+        LinearLayout content=sheet("Checking setup",CustomEditor955.preview(display,candidate));
+        Dialog dlg=panel;dlg.setOnDismissListener(d->{
+            test.cancelled=true;
+            if(customProbe==test&&active)paintSetup("Not confirmed");
+        });
+        option(content,"Cancel","",()->{test.cancelled=true;dlg.dismiss();});
+        CustomCheck947.Trace trace=new CustomCheck947.Trace();
         io.execute(()->{
-            boolean valid=false;
-            try{valid=test.validateCustom(getApplicationContext(),display,candidate);}
-            catch(RuntimeException e){test.lastFailure=e.getClass().getSimpleName()+": "+e.getMessage();}
-            final boolean passed=valid;
-            if(!test.cancelled)Profiles.markInvalid(getApplicationContext(),display,candidate,!passed);
+            int result;
+            try{
+                int load=ReadyPlan.load(getApplicationContext());
+                // Setup validation remains automatic and provides no false
+                // throughput guarantee. Severe thermal guard stays in service.
+                Context app=getApplicationContext();
+                CustomCheck947.Budget budget=new CustomCheck947.Budget(8000,load==2?0:30);
+                int retries=0;
+                do{
+                    int count=budget.remaining;
+                    result=CustomCheck947.complete(app,display,candidate,budget,
+                            ()->test.cancelled||RecorderService.current!=null||ReadyPlan.load(app)==2,trace);
+                    long delay=CustomScan958.delay(result,retries++);
+                    if(delay<0||budget.done()||test.cancelled||count==budget.remaining||ReadyPlan.load(app)==2)break;
+                    long end=SystemClock.elapsedRealtime()+delay;
+                    while(!test.cancelled&&!budget.done()&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(40);
+                }while(!test.cancelled&&!budget.done());
+            }catch(RuntimeException ex){result=CustomCheck947.UNCHECKED;}
+
+            final boolean passed=CustomOptions949.confirmed(result), rejected=result==CustomCheck947.UNAVAILABLE;
+            if(!test.cancelled)prefs(getApplicationContext()).edit().putString("check957",CustomEditor955.preview(display,candidate)+"\n"+statusFor(result)+"\n"+trace.summary()).apply();
+            if(!test.cancelled&&(passed||result==CustomCheck947.UNAVAILABLE))
+                try{CustomMatrix950.remember(getApplicationContext(),display,candidate,result);}catch(RuntimeException ignored){}
             ui.post(()->{
                 if(tuning==test)tuning=null;
-                if(isDestroyed()||isFinishing()||test.cancelled||!dlg.isShowing())return;
+                if(customProbe==test)customProbe=null;
+                if(isDestroyed()||isFinishing()||!active||test.cancelled||!dlg.isShowing()||panel!=dlg)return;
                 dlg.dismiss();
-                if(passed){
-                    settings=candidate;changed();
-                    if(start&&active&&!requesting){requesting=true;ask();}
-                    else settingsSheet();
-                }else{
-                    LinearLayout failed=sheet("Combination not verified","Settings unchanged. "+test.lastFailure+test.trialLog);
-                    option(failed,"Choose compatible settings","",this::settingsSheet);
-                    option(failed,"Find a working device profile","Test & tune",this::tune);
+                if(RecorderService.current!=null||requesting||waiting!=0)return;
+                Screen latest=new Screen(this);
+                screen=latest;
+                if(!CustomMatrix950.key(latest,candidate).equals(CustomMatrix950.key(display,candidate))){
+                    recover(candidate,"The display changed. Review your settings and try again.",false);return;
                 }
+                if(ReadyPlan.load(this)==2){
+                    notice("Let your phone cool down before recording.");return;
+                }
+                paintSetup(passed?"Setup checked":rejected?"Unavailable":"Not confirmed");
+                if(passed&&CustomGate951.mayRecord(CustomMatrix950.read(this,latest,candidate).values(),CustomMatrix950.tuple(latest,candidate))){
+                    requesting=true;ask();
+                }else recover(candidate,rejected?"This combination didn’t work. Your settings are unchanged.":
+                    trace.temporary>0?"The encoder was temporarily unavailable. Try again or change a setting.":"Setup is still unconfirmed. Try again to continue checking.",true);
             });
         });
     }
@@ -510,16 +907,16 @@ public final class MainActivity extends Activity {
         return -1;
     }
     void tune(){beginTune(false);}
-    void beginTune(boolean automatic){beginTune(automatic,false);}
-    void beginTune(boolean automatic,boolean maxFps){
+    void beginTune(boolean automatic){
         if(RecorderService.current!=null || requesting || waiting!=0)return;
         if(tuning!=null){notice("Previous test still finishing.");return;}
+        cancelScan();
         EncoderTune test=new EncoderTune();tuning=test;
         Settings snapshot=new Settings(this);
-        if(maxFps)snapshot.preset(SMOOTH);
+
         Screen display=new Screen(this);
         if(automatic)Profiles.prefs(this).edit().putLong(Profiles.smartKey(display,snapshot)+".time",System.currentTimeMillis()).apply();
-        LinearLayout content=sheet(automatic?"Smart device optimize":maxFps?"Find maximum FPS profile":"Test & tune",automatic?
+        LinearLayout content=sheet(automatic?"Checking video settings":"Test encoder",automatic?
                 "One-time quick hardware calibration before recording. No screen or audio captured. Close to cancel; the next tap can record normally.":
                 "Tests the real hardware encoder using moving synthetic bars. No screen, audio, or file is recorded. Close to cancel.");
         TextView progress=put(content,text("Starting hardware test…",14,RED,true),-1,-2,8,0);
@@ -533,9 +930,10 @@ public final class MainActivity extends Activity {
             try{test.run(getApplicationContext(),display,snapshot,automatic);}catch(RuntimeException ex){test.lastFailure="Hardware test failed: "+ex.getClass().getSimpleName();}
             ui.post(()->{
                 if(tuning==test)tuning=null;
+                if(!automatic&&active&&!isDestroyed()&&!isFinishing())preparePreset();
                 if(isDestroyed() || isFinishing() || test.cancelled || !dlg.isShowing())return;
                 if(automatic){
-                    if(test.result!=null){
+                    if(test.result!=null&&test.resultFullyPassed){
                         Choice p=test.result;
                         Profiles.prefs(this).edit().putString(Profiles.smartKey(display,settings)+".id",p.id(display))
                             .putString(Profiles.smartKey(display,settings)+".desc",p.edge()+"p · "+p.rate+" fps").apply();
@@ -552,71 +950,90 @@ public final class MainActivity extends Activity {
                 Choice p=test.result;
                 LinearLayout result=sheet(test.resultFullyPassed?"Tested target passed":"Working profile; below target",p.description()+"\n"+p.name+
                     String.format(Locale.US,"\nMeasured synthetic encoder throughput: %.1f fps (%d samples). Live game frames may be slower.",test.measured,test.received));
-                if(snapshot.mode==SMOOTH){
-                    put(result,text("Exact Smooth encoder results cached. Run Device performance check to measure foreground impact; synthetic throughput is not game FPS.",14,SUB,false),-1,-2,8,0);
+                if(snapshot.mode==AUTO){
+                    put(result,text("Exact Auto encoder results cached. Run Device performance check to measure foreground impact; synthetic throughput is not game FPS.",14,SUB,false),-1,-2,8,0);
                     if(test.trialLog.length()>0)put(result,text(test.trialLog.toString(),13,SUB,false),-1,-2,8,0);
                 }
                 if(!snapshot.direct()&&test.resultFullyPassed)option(result,"Use verified profile",p.nominalEdge+"p · "+p.rate+" fps",()->{
                     Settings next=new Settings(settings);next.mode=CUSTOM;
                     next.side=p.nominalEdge==Math.min(display.width,display.height)?0:p.nominalEdge;
                     next.fps=p.rate;next.codec=p.hevc()?2:1;next.mbps=0;
-                    panel.dismiss();verifyCustom(next,false);
+                    applyCustom(next,display);
                 });
                 option(result,"Keep settings","",()->panel.dismiss());
             });
         });
     }
-    void routeSheet(){
-        picker("Smooth capture","Smart direct-first prioritizes genuine FPS with minimal capture overhead. Direct only never adds GPU rotation or software encoding. Use up to 60 fps when foreground gaming load matters most. Resolution may adjust; actual FPS depends on the device and content.",
-            ROUTES,settings.route,index->settings.route=index);
+    void countdownSheet(){
+        int[] delays={0,3,5,10};
+        picker("Countdown","Time to switch apps before recording starts.",
+            new String[]{"Off","3 seconds","5 seconds","10 seconds"},
+            indexOf(delays,settings.delay),i->settings.delay=delays[i]);
     }
     void settingsSheet(){
-        LinearLayout content=sheet("Recording settings","Targets adapt to the screen and encoder. Keep the same orientation during a clip to avoid black bars.");
-        if(settings.mode==SMOOTH){
-            option(content,"Smooth capture",ROUTES[settings.route],this::routeSheet);
-            option(content,"Smooth codec",CODECS[settings.effectiveCodec()],()->picker("Smooth codec",
-                "Auto uses supported hardware profile evidence. Compare AVC and HEVC with Device performance check at matching actual dimensions and FPS. Explicit codec stays locked; unsupported choices show an error.",
-                CODECS,settings.smoothCodec,i->{settings.smoothCodec=i;}));
+        LinearLayout content=sheet("Settings","");
+        if(settings.mode==MAX)option(content,"Max priority",settings.nativeFirst?"Native first":"Balanced",
+            ()->picker("Max priority","Native first tries full resolution. Balanced weighs detail and frame rate together.",
+                new String[]{"Native first","Balanced"},settings.nativeFirst?0:1,i->settings.nativeFirst=i==0));
+        option(content,"Advanced","",this::advancedSheet);
+        option(content,"Diagnostics","",this::diagnosticsSheet);
+        option(content,"About","v0.2.26",()->sheet("1MB Recorder",
+            "Version 0.2.26  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+    }
+    void advancedSheet(){
+        LinearLayout content=sheet("Advanced","The default settings work for most recordings.");
+        if(settings.mode!=CUSTOM)option(content,"Smart optimize",settings.autoOptimize?"On":"Off",
+            ()->picker("Smart optimize","Use device checks and past recordings to choose settings for Auto, Quality and Max.",
+                new String[]{"On","Off"},settings.autoOptimize?0:1,i->settings.autoOptimize=i==0));
+        option(content,"Color",settings.color==0?"Natural":"Device default",()->picker("Color",
+            "Try the device default if recorded colors look different.",new String[]{"Natural","Device default"},settings.color,i->settings.color=i));
+        if(settings.mode==AUTO){
+            option(content,"Capture method",settings.route==0?"Automatic":ROUTES[settings.route],this::captureMethod);
+            option(content,"Codec",CODECS[settings.smoothCodec],()->picker("Auto codec",
+                "Automatic selects a compatible encoder.",CODECS,settings.smoothCodec,i->settings.smoothCodec=i));
+            option(content,"Frame rate limit",settings.smoothLimit==0?"Off":settings.smoothLimit+" fps",this::autoLimit);
         }
-        option(content,"Smart optimize",settings.autoOptimize?"Automatic":"Off",()->picker("Smart optimize",
-                "All presets learn from actual recordings. Auto and Quality can run a quick synthetic calibration. Smooth starts live without synthetic calibration; Test & tune is manual. Custom stays exact.",
-                new String[]{"Automatic","Off"},settings.autoOptimize?0:1,i->{settings.autoOptimize=i==0;settingsSheet();}));
-        option(content,"Test & tune","Run",this::tune);
-        option(content,"Device performance check","Real capture",()->{if(panel!=null)panel.dismiss();startActivity(new Intent(this,DeviceBenchmark.class));});
-        if(!prefs(this).getString("performanceReport","").isEmpty())option(content,"Last device performance check","Details",()->showReport("Device performance check",prefs(this).getString("performanceReport","")));
-        option(content,"Resolution",settings.side==0?"Full resolution":targetSide()+"p",
-                ()->capabilityPicker("Resolution",FIELD_SIZE,SIZES));
-        option(content,"Recording FPS",settings.fps==0?"Display max":target()+" fps",
-                ()->capabilityPicker("Recording FPS",FIELD_FPS,RATES));
-        Screen currentDisplay=new Screen(this);
-        option(content,"Display refresh",currentDisplay.hz+" / "+currentDisplay.maxHz+" Hz",()->{
-            LinearLayout details=sheet("Display refresh rate","Active: "+currentDisplay.hz+" Hz · Maximum: "+currentDisplay.maxHz+" Hz. Display refresh rate and encoded FPS are separate. Change system display settings on the device; the recorder does not force global refresh.");
-            option(details,"Open display settings","Android",()->{try{startActivity(new Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS));}catch(RuntimeException e){notice("Display settings unavailable.");}});
-        });
-        option(content,settings.mode==SMOOTH?"Custom video codec":"Video codec",CODECS[settings.codec],
-                ()->capabilityPicker("Video codec",FIELD_CODEC,new int[]{0,1,2}));
-        option(content,"Video bitrate",settings.mbps==0?"Adaptive":settings.mbps+" Mbps",
-                ()->capabilityPicker("Video bitrate",FIELD_BITS,MBPS));
-        option(content,"Color",settings.color==0?"Natural SDR":"Encoder default",()->picker("Color handling",
-                "Natural SDR requests standard BT.709 limited-range metadata. Encoder default leaves color handling to the driver. If colors look wrong, try the other setting.",
-                new String[]{"Natural SDR","Encoder default"},settings.color,i->{settings.color=i;settingsSheet();}));
-        option(content,"Countdown",settings.delay==0?"Off":settings.delay+" seconds",()->{
-            int[] delays={0,3,5,10};
-            picker("Countdown","Time to switch apps after granting permission.",new String[]{"Off","3 seconds","5 seconds","10 seconds"},
-                    indexOf(delays,settings.delay),i->{settings.delay=delays[i];settingsSheet();});
-        });
-        option(content,"Sound",SOUNDS[settings.audio],this::soundSheet);
-        if(!prefs(this).getString("report","").isEmpty())option(content,"Last session","Details",this::report);
-        if(!prefs(this).getString("crashReport","").isEmpty())option(content,"Last crash / interruption","Details",
-                ()->showReport("Crash / interruption",prefs(this).getString("crashReport","")));
-        option(content,"Reset tuning","Auto / Smooth",()->{
+    }
+    void captureMethod(){
+        int old=settings.route;
+        String[] choices=old>1?new String[]{"Automatic","Direct only",ROUTES[old]+" (saved)"}:
+            new String[]{"Automatic","Direct only"};
+        picker("Capture method","Automatic can switch to a compatible method. Direct only requires a hardware encoder.",
+            choices,Math.min(old,2),i->settings.route=i==2?old:i);
+    }
+    void autoLimit(){
+        int maximum=new Screen(this).maxHz;
+        List<Integer> rates=new ArrayList<>();rates.add(0);
+        for(int rate:new int[]{60,72,90,120,144,165,180,200,240})if(rate<maximum)rates.add(rate);
+        if(!rates.contains(settings.smoothLimit))rates.add(settings.smoothLimit);
+        String[] options=new String[rates.size()];
+        for(int i=0;i<options.length;i++)options[i]=i==0?"Off":rates.get(i)+" fps";
+        picker("Frame rate limit","Limits Auto recording when the encoder supports it.",options,
+            rates.indexOf(settings.smoothLimit),i->settings.smoothLimit=rates.get(i));
+    }
+    void diagnosticsSheet(){
+        LinearLayout content=sheet("Diagnostics","Optional tests and recording reports.");
+        SharedPreferences p=prefs(this);
+        if(!p.getString("report","").isEmpty())option(content,"Last recording","Report",this::report);
+        if(!p.getString("crashReport","").isEmpty())option(content,"Last interruption","Report",
+            ()->showReport("Last interruption",p.getString("crashReport","")));
+        String lastCheck=prefs(this).getString("check957","");
+        if(!lastCheck.isEmpty())option(content,"Last Custom check","",()->showReport("Custom setup",lastCheck));
+        option(content,"Test encoder","",this::tune);
+        option(content,"Test recording performance","",()->{panel.dismiss();startActivity(new Intent(this,DeviceBenchmark.class));});
+        if(!p.getString("performanceReport","").isEmpty())option(content,"Last performance test","Report",
+            ()->showReport("Performance test",p.getString("performanceReport","")));
+        option(content,"Reset tuning","",this::resetSheet);
+    }
+    void resetSheet(){
+        LinearLayout content=sheet("Reset tuning?","Clears learned performance data for all modes. Your recordings and saved settings stay on this device.");
+        option(content,"Cancel","",this::diagnosticsSheet);
+        option(content,"Reset tuning","",()->{
             SharedPreferences p=prefs(this);
             SharedPreferences.Editor edit=p.edit();
-            for(String key:p.getAll().keySet())if(key.startsWith("adaptive5.") || key.startsWith("adaptive52.") || key.startsWith("adaptive8.") || key.startsWith("adaptive81.") || key.startsWith("tested8.") || key.startsWith("smart9.") || key.startsWith("learn9.") || key.startsWith("adaptive9.") || key.startsWith("real96.")||key.startsWith("impact94.")||key.startsWith("custom93.")||key.startsWith("capture92.")||key.startsWith("adaptive10.") || key.startsWith("smart10.") || key.startsWith("learn10.") || key.startsWith("tested10.")||key.startsWith("pressure910.")||key.startsWith("real910.")||key.startsWith("impact910."))edit.remove(key);
-            edit.apply();changed();settingsSheet();notice("Performance tuning reset");
+            for(String key:p.getAll().keySet())if(key.equals("check957")||key.startsWith("good956.")||key.startsWith("adaptive5.") || key.startsWith("adaptive52.") || key.startsWith("adaptive8.") || key.startsWith("adaptive81.") || key.startsWith("tested8.") || key.startsWith("smart9.") || key.startsWith("learn9.") || key.startsWith("adaptive9.") || key.startsWith("real96.")||key.startsWith("impact94.")||key.startsWith("custom93.")||key.startsWith("capture92.")||key.startsWith("adaptive10.") || key.startsWith("smart10.") || key.startsWith("learn10.") || key.startsWith("tested10.")||key.startsWith("pressure910.")||key.startsWith("real910.")||key.startsWith("impact910.")||key.startsWith("customMatrix950.")||key.startsWith("customMatrix953."))edit.remove(key);
+            edit.apply();changed();panel.dismiss();notice("Performance tuning reset");
         });
-        option(content,"About","v0.2.25",()->sheet("1MB Recorder",
-                "Version 0.2.25   ·   Hakunaa Labs\n\nRecordings are stored on your device in Movies / 1MB Recorder. The app has no network permission.\n\nUse the notification or reopen the recorder to pause or stop. Keep the same orientation for best framing. Protected content may appear blank.\n\nAuto balances motion and detail on this device. Smooth prioritizes maximum sustainable real FPS, then quality. Quality prioritizes maximum supported detail, then FPS. Custom shows device-compatible choices and checks the exact combination before applying. Smooth starts with the low-overhead direct hardware path when suitable. Automatic calibration is optional in Auto and Quality; actual game frames can arrive slower than the target. Video is high-fidelity lossy compression, not lossless. Encoded FPS does not measure unique game frames."));
     }
     void soundSheet(){
         String[] options=Build.VERSION.SDK_INT>=29?SOUNDS:new String[]{"Off","Microphone"};
@@ -635,21 +1052,62 @@ public final class MainActivity extends Activity {
             if(Build.VERSION.SDK_INT<33)notice("Report copied");
         });
     }
+    void cancelClips(){
+        loadVersion++;
+        if(clipQuery!=null){clipQuery.cancel();clipQuery=null;}
+    }
     void loadClips(){
-        if(io.isShutdown() || RecorderService.current!=null)return;
-        boolean all=showAll;
-        int id=++loadVersion;
-        io.execute(()->{
+        cancelClips();
+        if(!active||requesting||waiting!=0||clipIo.isShutdown()||RecorderService.current!=null)return;
+        final int id=loadVersion,page=galleryPage;
+        final boolean all=showAll;
+        final CancellationSignal signal=new CancellationSignal();
+        clipQuery=signal;
+        Context app=getApplicationContext();
+        clipIo.execute(()->{
             try{
-                List<ClipStore.Clip> found=ClipStore.recent(getApplicationContext(),all);
-                ui.post(()->{if(!isDestroyed() && id==loadVersion){clips=found;renderClips();}});
-            }catch(RuntimeException ignored){}
+                ClipStore.Page found=ClipStore.recent(app,all,page,signal);
+                ui.post(()->{
+                    if(!active||isDestroyed()||id!=loadVersion||RecorderService.current!=null||waiting!=0)return;
+                    clipQuery=null;
+                    boolean same=gallery.total==found.total&&gallery.start==found.start&&gallery.rows.size()==found.rows.size()
+                            &&!"Recordings unavailable".contentEquals(historyTitle.getText());
+                    for(int i=0;same&&i<found.rows.size();i++){
+                        ClipStore.Clip a=gallery.rows.get(i),b=found.rows.get(i);
+                        same=a.uri.equals(b.uri)&&a.bytes==b.bytes&&a.date==b.date&&a.seconds==b.seconds&&a.name.equals(b.name);
+                    }
+                    if(same&&found.total>3&&all!=(gallery.rows.size()>3))same=false;
+                    gallery=found;galleryPage=all?found.start/ClipPage960.SIZE:0;
+                    if(found.total<=3)showAll=false;
+                    if(!same)renderClips();
+                });
+            }catch(OperationCanceledException cancelled){
+                // Replaced by a newer page or leaving the recorder.
+            }catch(RuntimeException unavailable){
+                ui.post(()->{if(active&&id==loadVersion){clipQuery=null;historyTitle.setText("Recordings unavailable");}});
+            }
         });
     }
+    void stepPage(int step){
+        galleryPage=Math.max(0,gallery.start/ClipPage960.SIZE+step);
+        loadClips();
+    }
     void renderClips(){
+        List<ClipStore.Clip> clips=gallery.rows;
         clipList.removeAllViews();
-        historyTitle.setText(clips.isEmpty()?"Recordings":"Recordings  ·  "+clips.size());
-        historyBox.findViewWithTag("more").setVisibility(clips.size()>3?View.VISIBLE:View.GONE);
+        historyTitle.setText(gallery.total==0?"Recordings":"Recordings  ·  "+gallery.total);
+        TextView more=(TextView)historyBox.findViewWithTag("more");
+        more.setVisibility(gallery.total>3?View.VISIBLE:View.GONE);
+        more.setText(showAll?"Show less":"View all");
+        if(showAll&&gallery.total>ClipPage960.SIZE){
+            LinearLayout nav=row(clipList,52);
+            TextView prev=put(nav,center("Previous",14,RED,true),0,48,0,1);
+            put(nav,center((gallery.start+1)+"–"+(gallery.start+clips.size()),14,SUB,false),0,48,0,1);
+            TextView next=put(nav,center("Next",14,RED,true),0,48,0,1);
+            click(prev,v->stepPage(-1));click(next,v->stepPage(1));
+            prev.setEnabled(gallery.start>0);next.setEnabled(gallery.start+clips.size()<gallery.total);
+            prev.setAlpha(prev.isEnabled()?1f:.35f);next.setAlpha(next.isEnabled()?1f:.35f);
+        }
         if(clips.isEmpty()){
             LinearLayout empty=add(clipList,box(false),-1,72);empty.setBackground(shape(PANEL,18));
             space(empty,17);icon(empty,FILES,DIM,26);space(empty,14);
@@ -664,12 +1122,13 @@ public final class MainActivity extends Activity {
             play.setPadding(d(11),0,d(11),0);
             space(row,13);
             LinearLayout meta=put(row,box(true),0,-2,0,1);
-            add(meta,text(fmt.format(new Date(clip.date)),15,WHITE,true),-1,-2);
+            String date=fmt.format(new Date(clip.date));
+            add(meta,text(date,15,WHITE,true),-1,-2);
             put(meta,text(RecorderService.time(clip.seconds)+"  ·  "+String.format(Locale.US,"%.1f MB",clip.bytes/1e6),
                     13,SUB,false),-1,-2,5,0);
             click(row,v->open(clip,false));
             Art options=icon(row,MORE,SUB,48);options.setPadding(d(12),0,d(12),0);
-            options.setContentDescription("Options for "+fmt.format(new Date(clip.date)));click(options,v->clipSheet(clip));
+            options.setContentDescription("Options for "+date);click(options,v->clipSheet(clip));
         }
     }
     void open(ClipStore.Clip clip,boolean share){

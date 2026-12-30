@@ -18,6 +18,9 @@ final class Writer extends Thread {
         boolean audio;
         long queuedAt;
     }
+    // Private marker wakes an idle poll without interrupting a live muxer write.
+    // Never enters the packet pool, track selection, sample counts or timestamps.
+    private final Packet wake=new Packet();
     final ClipStore store;
     final ArrayBlockingQueue<Packet> queue=new ArrayBlockingQueue<>(COUNT);
     final ArrayDeque<Packet> pending=new ArrayDeque<>();
@@ -38,10 +41,10 @@ final class Writer extends Thread {
     volatile MediaFormat videoFormat,audioFormat;
     volatile boolean wantAudio,videoOnly,ending,saved,started,overloaded;
     volatile String error="";
-    volatile long lastVideo=-1,lastAudio=-1,videoCount,audioCount,endUs,droppedNonKey;
-    volatile boolean dropNonKey; // Smooth only: never block encoder drain on storage
+    volatile long lastVideo=-1,lastAudio=-1,videoCount,audioCount,endUs;
     volatile int active,highWater,bytesInUse,peakBytes;
     volatile long writingSince;
+    volatile long congestionWaits944,congestionMaxMs944;
     long oldestMs(){
         long now=SystemClock.elapsedRealtime();
         Packet head=queue.peek();
@@ -49,6 +52,7 @@ final class Writer extends Thread {
         long start=writingSince;
         return Math.max(queued,start==0?0:Math.max(0,now-start));
     }
+    int waitingProducers;
     int allocated,videoTrack=-1,audioTrack=-1;
     long waitStart,slowStart,spaceCheck;
     volatile long videoBytes;
@@ -84,30 +88,34 @@ final class Writer extends Thread {
         int bytes=p.buffer.capacity();
         bytesInUse-=bytes;
         int i=bucket(bytes);p.next=pool[i];pool[i]=p;
-        notifyAll();
+        if(waitingProducers>0)notifyAll();
     }
     void put(boolean audio,ByteBuffer src,MediaCodec.BufferInfo info,long pts) throws IOException {
         if(audio && videoOnly)return;
         if(!error.isEmpty() || ending)throw new IOException("Video writer closed.");
         Packet p=borrow(info.size);
-        if(p==null && dropNonKey && !audio
-                && (info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0
-                && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0){
-            overloaded=true;droppedNonKey++;return;
-        }
         if(p==null) {
             overloaded=true;
             // A transient full pool is not a terminal storage failure. Wait
             // briefly for the muxer to return a buffer, only on congestion.
             // Keep the same byte/count bounds; never silently drop a frame.
-            long deadline=SystemClock.elapsedRealtime()+1200;
+            long waitBegan944=SystemClock.elapsedRealtime();
+            long deadline=waitBegan944+1200;
             synchronized(this){
-                while(p==null && isAlive() && !ending && error.isEmpty() && info.size<=MAX_BYTES){
-                    long remaining=deadline-SystemClock.elapsedRealtime();
-                    if(remaining<=0)break;
-                    try{wait(Math.min(remaining,100));}catch(InterruptedException e){Thread.currentThread().interrupt();break;}
-                    p=borrow(info.size);
-                }
+                // The writer could have recycled a packet between the first
+                // failed borrow and acquiring this monitor. Recheck before waiting.
+                waitingProducers++;
+                try{
+                    while(isAlive() && !ending && error.isEmpty() && info.size<=MAX_BYTES){
+                        p=borrow(info.size);
+                        if(p!=null)break;
+                        long remaining=deadline-SystemClock.elapsedRealtime();
+                        if(remaining<=0)break;
+                        try{wait(Math.min(remaining,100));}
+                        catch(InterruptedException e){Thread.currentThread().interrupt();break;}
+                    }
+                }finally{waitingProducers--;
+                    congestionWaits944++;congestionMaxMs944=Math.max(congestionMaxMs944,SystemClock.elapsedRealtime()-waitBegan944);}
             }
             if(p==null)throw new IOException("Storage queue remained full. Saved footage may be partial.");
         }
@@ -118,12 +126,7 @@ final class Writer extends Thread {
             src.limit(info.offset+info.size);src.position(info.offset);
             p.buffer.put(src);p.buffer.flip();
             p.info.set(0,info.size,pts,info.flags & ~MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-            boolean offered=!ending && error.isEmpty() && queue.offer(p);
-            if(!offered && dropNonKey && !audio && !ending && error.isEmpty()
-                    && (info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0){
-                overloaded=true;droppedNonKey++;return;
-            }
-            if(!offered)throw new IOException("Video queue closed or full.");
+            if(ending || !error.isEmpty() || !queue.offer(p))throw new IOException("Video queue closed or full.");
             queued=true;
         }finally{if(!queued)recycle(p);}
     }
@@ -175,6 +178,7 @@ final class Writer extends Thread {
     // The service can stop waiting without closing a descriptor still in use by a slow muxer.
     boolean finishWithin(long durationUs,long timeoutMs){
         endUs=durationUs;ending=true;
+        if(isAlive())queue.offer(wake); // A full queue already has work to drain.
         try{join(timeoutMs);}catch(InterruptedException e){Thread.currentThread().interrupt();}
         return !isAlive();
     }
@@ -185,6 +189,7 @@ final class Writer extends Thread {
             checkStorage();
             while(!ending || !queue.isEmpty()){
                 Packet p=queue.poll(started?250:20,TimeUnit.MILLISECONDS);
+                if(p==wake)continue;
                 if(p!=null) {
                     if(started)write(p);
                     else {

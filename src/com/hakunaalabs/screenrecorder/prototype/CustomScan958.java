@@ -1,0 +1,43 @@
+package com.hakunaalabs.screenrecorder.prototype;
+import java.util.*;
+import static com.hakunaalabs.screenrecorder.prototype.Profiles.*;
+import static com.hakunaalabs.screenrecorder.prototype.CustomCheck947.*;
+
+/** Exact combinations reachable by one control change, plus a conservative recovery candidate. */
+final class CustomScan958 {
+    static List<Settings> queue(Screen d,Settings base){
+        Map<String,Settings> out=new LinkedHashMap<>();
+        Settings copy=new Settings(base);
+        put(out,d,copy);
+        int edge=Math.min(d.width,d.height);
+        Settings safe=new Settings(base);
+        safe.side=Math.min(720,Math.min(edge,CustomMatrix950.tuple(d,base).side));if(basicCustom(safe,d))put(out,d,safe);
+        safe=new Settings(safe);safe.fps=60;
+        if(basicCustom(safe,d))put(out,d,safe);
+        safe=new Settings(safe);safe.codec=0;safe.mbps=0;
+        if(basicCustom(safe,d))put(out,d,safe);
+        for(int f:new int[]{2,0,1}){
+            List<Integer> values=CustomEditor955.choices(f,edge,d.maxHz,f==0?base.side:f==1?base.fps:base.codec,true);
+            if(f==0)Collections.reverse(values);
+            for(int v:values){
+                Settings s=new Settings(base);
+                if(f==0)s.side=v;else if(f==1)s.fps=v;else s.codec=v;
+                if(basicCustom(s,d))put(out,d,s);
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+    static void put(Map<String,Settings> out,Screen d,Settings s){
+        String id=CustomMatrix950.tuple(d,s).id();
+        if(!out.containsKey(id))out.put(id,s);
+    }
+    static int cached(CustomMatrix950.Entry e,long now){
+        if(e==null)return UNCHECKED;
+        if(e.confirmed()&&fresh(now,e.at,POSITIVE_MS))return e.state;
+        if(e.state==UNAVAILABLE&&fresh(now,e.at,NEGATIVE_MS))return UNAVAILABLE;
+        return UNCHECKED;
+    }
+    static long delay(int result,int retries){
+        return result!=UNCHECKED||retries>=2?-1:retries==0?500:1400;
+    }
+}

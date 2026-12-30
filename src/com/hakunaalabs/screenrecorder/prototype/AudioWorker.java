@@ -12,7 +12,6 @@ final class AudioWorker extends Thread {
     final MediaProjection projection;
     final Writer writer;
     final int mode;
-    final int aacBitrate;
     volatile boolean done;
     volatile String warning="";
     int missed;
@@ -23,10 +22,8 @@ final class AudioWorker extends Thread {
     MediaCodec aac;
     long outputPts=-1;
     final MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-    AudioWorker(RecorderService s,MediaProjection p,Writer w,int m){this(s,p,w,m,false);}
-    AudioWorker(RecorderService s,MediaProjection p,Writer w,int m,boolean smooth){
+    AudioWorker(RecorderService s,MediaProjection p,Writer w,int m){
         super("AAC input");service=s;projection=p;writer=w;mode=m;
-        aacBitrate=smooth?128000:192000; // Smooth: less AAC/storage load
     }
 
     static int bytes(int mask) {
@@ -119,7 +116,7 @@ final class AudioWorker extends Thread {
             if(done||writer.videoOnly)return;
             MediaFormat f=MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC,HZ,2);
             f.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC);
-            f.setInteger(MediaFormat.KEY_BIT_RATE,aacBitrate);
+            f.setInteger(MediaFormat.KEY_BIT_RATE,192000);
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,4*N);
             aac=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
             aac.configure(f,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);aac.start();

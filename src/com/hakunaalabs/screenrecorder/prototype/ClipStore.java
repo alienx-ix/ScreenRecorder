@@ -104,7 +104,12 @@ final class ClipStore {
             String rotation=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
             String b=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
             String duration=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            long actualBytes=old==null?-1:old.length();
+            if(uri!=null)try(ParcelFileDescriptor finalFd=context.getContentResolver().openFileDescriptor(uri,"r")){
+                if(finalFd!=null&&finalFd.getStatSize()>=0)actualBytes=finalFd.getStatSize();
+            }catch(Exception unavailable){}
             return "Final MP4 "+w+" × "+h+" · rotation "+(rotation==null?"0":rotation)+"°"+
+                    (actualBytes>=0?String.format(Locale.US," · %.2f MB",actualBytes/1000000.):"")+
                     (b==null?"":String.format(Locale.US," · %.1f Mbps total",Long.parseLong(b)/1000000.))+
                     (duration==null?"":" · "+duration+" ms");
         }catch(RuntimeException ex){return "MP4 metadata unavailable";}
@@ -169,30 +174,49 @@ final class ClipStore {
         String name;
         long bytes,seconds,date;
     }
-    static List<Clip> recent(Context c,boolean all) {
-        if(!mounted())return new ArrayList<>();
+    static final class Page {
+        final List<Clip> rows=new ArrayList<>();
+        int total,start;
+    }
+    static Page recent(Context c,boolean all,int page,CancellationSignal stop) {
+        Page out=new Page();
+        stop.throwIfCanceled();
+        if(!mounted())return out;
         retryPublish(c);
         boolean q=Build.VERSION.SDK_INT>=29;
         String selection=q?RELATIVE_PATH+"=? AND "+IS_PENDING+"=0 AND "+DISPLAY_NAME+" LIKE ?":
                 DATA+" LIKE ? AND "+DISPLAY_NAME+" LIKE ?";
         String where=q?FOLDER:new File(Environment.getExternalStorageDirectory(),FOLDER).getAbsolutePath()+"/%";
-        List<Clip> clips=new ArrayList<>();
+        ClipPage960 selectionPage=new ClipPage960(all,page);
+        stop.throwIfCanceled();
         try(Cursor cur=c.getContentResolver().query(COLLECTION,
                 new String[]{_ID,DISPLAY_NAME,SIZE,MediaStore.Video.Media.DURATION,DATE_ADDED},
-                selection,new String[]{where,"Studio_%.mp4"},DATE_ADDED+" DESC, "+_ID+" DESC")) {
+                selection,new String[]{where,"Studio_%.mp4"},DATE_ADDED+" DESC, "+_ID+" DESC",stop)) {
             if(cur!=null) while(cur.moveToNext()) {
+                stop.throwIfCanceled();
+                String name=cur.getString(1);
+                if(name==null||!NAME.matcher(name).matches())continue;
+                selectionPage.match(cur.getPosition());
+            }
+            out.start=selectionPage.start;out.total=selectionPage.total;
+            for(int i=0;i<selectionPage.count;i++){
+                stop.throwIfCanceled();
+                if(!cur.moveToPosition(selectionPage.positions[i]))continue;
+                String name=cur.getString(1);
+                if(name==null||!NAME.matcher(name).matches())continue;
                 Clip clip=new Clip();
                 clip.uri=ContentUris.withAppendedId(COLLECTION,cur.getLong(0));
-                clip.name=cur.getString(1); clip.bytes=cur.getLong(2);
-                clip.date=cur.getLong(4)*1000;
-                if(clip.name!=null && NAME.matcher(clip.name).matches()) {
-                    long duration=cur.getLong(3);
-                    if(duration<=0 && (all || clips.size()<3))duration=durationMs(c,clip.uri);
-                    clip.seconds=duration/1000;
-                    clips.add(clip);
-                }
+                clip.name=name;clip.bytes=cur.getLong(2);clip.date=cur.getLong(4)*1000;
+                clip.seconds=cur.getLong(3); // milliseconds until the cursor closes
+                out.rows.add(clip);
             }
         }
-        return clips;
+        // Close MediaStore before opening potentially slow MP4 metadata readers.
+        for(Clip clip:out.rows){
+            stop.throwIfCanceled();
+            if(clip.seconds<=0)clip.seconds=durationMs(c,clip.uri);
+            clip.seconds/=1000;
+        }
+        return out;
     }
 }

@@ -130,10 +130,6 @@ class Check {
         put(reordered,false,2,150);put(reordered,false,1,150);finish(reordered);
         if(!reordered.saved||reordered.videoCount!=3||reordered.lastVideo!=20000||reordered.mux.previous[0]!=36666)
             throw new AssertionError("preserve encoder-order PTS and max presentation end");
-        Writer drop=new Writer(null,false);drop.dropNonKey=true;
-        for(int i=0;i<Writer.COUNT;i++)put(drop,false,i,256);
-        put(drop,false,Writer.COUNT,256); // non-key, pool full: drop, no throw/block
-        if(drop.droppedNonKey!=1)throw new AssertionError("smooth drop non-key");
-        System.out.println("PASS 27 writer simulations");
+        System.out.println("PASS 26 writer simulations");
     }
 }

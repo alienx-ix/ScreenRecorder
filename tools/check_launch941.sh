@@ -1,0 +1,63 @@
+#!/bin/bash
+# Exercise production ReadyPlan against simulated Android lifecycle/environment.
+set -eu
+cd "$(dirname "$0")/.."
+o=$(mktemp -d)
+trap 'rm -rf "$o"' EXIT
+d=app/src/main/java/com/hakunaalabs/screenrecorder/studio
+cat >"$o/Context.java" <<'JAVA'
+package android.content;
+public class Context { public <T> T getSystemService(Class<T> c){try{return c.getDeclaredConstructor().newInstance();}catch(Exception e){throw new RuntimeException(e);}} }
+JAVA
+cat >"$o/ActivityManager.java" <<'JAVA'
+package android.app;
+public class ActivityManager{ public static class MemoryInfo{public boolean lowMemory;}public void getMemoryInfo(MemoryInfo m){} }
+JAVA
+cat >"$o/PowerManager.java" <<'JAVA'
+package android.os;
+public class PowerManager{public static int heat; public boolean isPowerSaveMode(){return false;}public int getCurrentThermalStatus(){return heat;}}
+JAVA
+echo 'package android.os; public class Build{public static class VERSION{public static int SDK_INT=35;}}' >"$o/Build.java"
+echo 'package android.os; public class Environment{public static java.io.File getExternalStorageDirectory(){return new java.io.File(".");}}' >"$o/Environment.java"
+echo 'package android.os; public class StatFs{public StatFs(String s){} public long getAvailableBytes(){return Long.MAX_VALUE;}}' >"$o/StatFs.java"
+echo 'package android.os; public class SystemClock{public static long t;public static long elapsedRealtime(){return t;}}' >"$o/SystemClock.java"
+cat >"$o/LaunchTest.java" <<'JAVA'
+package com.hakunaalabs.screenrecorder.prototype;
+import android.content.Context;
+import java.util.*;
+class ClipStore{static boolean mounted(){return true;}}
+class RecorderService{static Object current;static int finished;}
+class Profiles{
+ static class Settings{boolean autoOptimize,nativeFirst;int load;}
+ static class Screen{int hz=120,maxHz=120,dpi=400;}
+ static class Choice{boolean hardware=true;int rate=60;int edge(){return 864;}boolean hevc(){return false;}}
+ static class Plan{List<Choice> candidates=Collections.singletonList(new Choice());}
+ static String smartKey(Screen d,Settings s){return "a";}
+ static int requestedSide(Context c,Settings s,Screen d){return 1080;}
+ static int requested(Context c,Settings s,Screen d){return 120;}
+ static Plan list(Context c,Settings s,Screen d){return new Plan();}
+}
+class LaunchTest extends Profiles{
+ static int n;
+ static void test(boolean ok){if(!ok)throw new AssertionError(n);n++;}
+ public static void main(String[] a){
+    Context c=new Context();Screen d=new Screen();Settings s=new Settings();
+    long old=ReadyPlan.reset(),fresh=ReadyPlan.reset();
+    test(ReadyPlan.prepare(c,s,d,old)==null);
+    test(ReadyPlan.prepare(c,s,d,fresh).contains("864p"));
+    test(ReadyPlan.take(c,s,d)!=null);
+    test(ReadyPlan.take(c,s,d)==null);
+    ReadyPlan.prepare(c,s,d,ReadyPlan.reset());d.hz=60;test(ReadyPlan.take(c,s,d)==null);
+    ReadyPlan.prepare(c,s,d,ReadyPlan.reset());s.nativeFirst=true;test(ReadyPlan.take(c,s,d)==null);
+    ReadyPlan.prepare(c,s,d,ReadyPlan.reset());android.os.PowerManager.heat=3;s.load=ReadyPlan.load(c);
+    test(s.load==2&&ReadyPlan.take(c,s,d)==null);
+    test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset()).contains("Too hot"));android.os.PowerManager.heat=0;
+    ReadyPlan.prepare(c,s,d,ReadyPlan.reset());RecorderService.finished++;test(ReadyPlan.take(c,s,d)==null);
+    ReadyPlan.prepare(c,s,d,ReadyPlan.reset());android.os.SystemClock.t+=45000;test(ReadyPlan.take(c,s,d)==null);
+    RecorderService.current=new Object();test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset())==null);
+    System.out.println("PASS "+n+" background preparation lifecycle simulations");
+ }
+}
+JAVA
+javac -d "$o" "$o"/*.java "$d"/{ReadyPlan,Policy}.java
+java -cp "$o" com.hakunaalabs.screenrecorder.prototype.LaunchTest
