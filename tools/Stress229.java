@@ -23,7 +23,9 @@ class Stress229 {
                     total+=n;
                 }
                 writer.finish(10000000);
-                long size=f.length(),pos=writer.index.start,videoBytes=0,frames=0;
+                long size=f.length()-8;
+                f.seek(size);check(f.readInt()==8&&f.readInt()==0x66726565);
+                long pos=writer.index.start,videoBytes=0,frames=0;
                 while(pos<size){
                     f.seek(pos);int moof=f.readInt();check(f.readInt()==0x6d6f6f66);
                     f.seek(pos+moof);int mdat=f.readInt();check(f.readInt()==0x6d646174);
@@ -41,12 +43,16 @@ class Stress229 {
             Fragments writer=new Fragments(f.getChannel(),c,229);
             for(int i=0;i<180;i++)writer.sample(false,i%60==0,i*16667L,ByteBuffer.wrap(sample),i*17);
             writer.finish(3000000);
-            long length=f.length();
+            long length=f.length()-8;
             byte[] original=Files.readAllBytes(Paths.get("small.mp4"));
             for(int cut=writer.index.start;cut<length;cut+=19){
                 f.seek(0);f.write(original,0,cut);f.setLength(cut);
                 int recovered=Fragments.repair(f.getChannel(),f.getChannel(),229);
-                check(f.length()<=cut&&recovered<writer.sequence);
+                check(recovered<writer.sequence);
+                if(recovered>0){
+                    check(f.length()-8<=cut);
+                    f.seek(f.length()-8);check(f.readInt()==8&&f.readInt()==0x66726565);
+                }else check(f.length()<=cut);
                 if(recovered>0)check(Fragments.repair(f.getChannel(),f.getChannel(),229)==recovered);
             }
             System.out.println("PASS mixed 3/4 byte NAL prefixes, "+((length-writer.index.start+18)/19)+" truncation positions and repeat repairs");

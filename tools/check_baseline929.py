@@ -1,7 +1,7 @@
 """Validate narrow source-level ordering of the original media path."""
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-base=root/'app/src/main/java/com/hakunaalabs/screenrecorder/prototype'
+base=root/'app/src/main/java/com/hakunaalabs/screenrecorder/studio'
 s=(base/'RecorderService.java').read_text()
 drain=s[s.index('private void drainVideo()'):]
 copy=drain.index('writer.stageVideo(codec.getOutputBuffer(index),info,pts);')

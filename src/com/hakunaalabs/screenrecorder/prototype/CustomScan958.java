@@ -27,6 +27,18 @@ final class CustomScan958 {
         }
         return new ArrayList<>(out.values());
     }
+    // Home only verifies the selected exact tuple. One useful alternative
+    // is eligible if that tuple fails; the opened picker handles its own values.
+    static List<Settings> homeQueue(Screen d,Settings base){
+        Map<String,Settings> out=new LinkedHashMap<>();
+        put(out,d,new Settings(base));
+        Settings fallback=new Settings(base);
+        int edge=Math.min(d.width,d.height);
+        fallback.side=Math.min(720,edge);
+        fallback.fps=60;fallback.codec=0;fallback.mbps=0;
+        if(basicCustom(fallback,d))put(out,d,fallback);
+        return new ArrayList<>(out.values());
+    }
     static void put(Map<String,Settings> out,Screen d,Settings s){
         String id=CustomMatrix950.tuple(d,s).id();
         if(!out.containsKey(id))out.put(id,s);

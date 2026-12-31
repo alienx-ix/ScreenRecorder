@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
  public void queueInputBuffer(int i,int o,int n,long pts,int flags){
  if(flags==4)end=true;else{if(pts<=last)throw new AssertionError();last=pts;packets++;}}
  public MediaFormat getOutputFormat(){return null;}public void releaseOutputBuffer(int i,boolean b){} public java.nio.ByteBuffer getOutputBuffer(int i){return null;}""")
- (d/'Test.java').write_text('''package com.hakunaalabs.screenrecorder.prototype;
+ (d/'Test.java').write_text('''package com.hakunaalabs.screenrecorder.studio;
  import android.media.*;
  class Writer{volatile boolean videoOnly,wantAudio=true;String error="";MediaFormat audioFormat;void put(Object...o){}}
  class RecorderService{
@@ -90,4 +90,4 @@ with tempfile.TemporaryDirectory() as tmp:
  }
  }''')
  sp.run(['javac','-d',d,src/'AudioWorker.java',src/'Policy.java',*d.glob('*.java')],check=True)
- sp.run(['java','-cp',d,'com.hakunaalabs.screenrecorder.prototype.Test'],timeout=35,check=True)
+ sp.run(['java','-cp',d,'com.hakunaalabs.screenrecorder.studio.Test'],timeout=35,check=True)

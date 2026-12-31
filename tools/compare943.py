@@ -12,4 +12,4 @@ with tempfile.TemporaryDirectory() as tmp:
  s=s[:start]+'Screen(Context c){width=1080;height=2400;dpi=440;hz=maxHz=120;panel=null;}\n        '+s[end:]
  file=Path(tmp)/'Profiles.java';file.write_text(s)
  subprocess.run(['javac','-cp',cp,'-d',tmp,file,src/'Policy.java',*([src/'CustomCheck947.java'] if (src/'CustomCheck947.java').exists() else []),*sorted((base/'model943').glob('*.java'))],check=True)
- subprocess.run(['java','-Dfloor='+('true' if len(sys.argv)==1 else 'false'),'-cp',tmp+':'+cp,'com.hakunaalabs.screenrecorder.prototype.Compare'],check=True)
+ subprocess.run(['java','-Dfloor='+('true' if len(sys.argv)==1 else 'false'),'-cp',tmp+':'+cp,'com.hakunaalabs.screenrecorder.studio.Compare'],check=True)

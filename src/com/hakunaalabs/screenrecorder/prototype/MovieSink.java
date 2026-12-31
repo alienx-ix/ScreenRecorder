@@ -25,7 +25,7 @@ final class MovieSink {
     int rotation;
     FileOutputStream stream;
     Fragments movie;
-    long end;
+    long end,reorderHintUs;
     private Thread sync;
     private volatile boolean closing;
     private volatile int dirty;
@@ -67,6 +67,9 @@ final class MovieSink {
         if(data==null)return null;
         ByteBuffer view=data.duplicate();byte[] a=new byte[view.remaining()];view.get(a);return a;
     }
+    private static int optionalFormatInt(MediaFormat f,String key){
+        try{return f.containsKey(key)?f.getInteger(key):0;}catch(RuntimeException malformed){return 0;}
+    }
     void start()throws IOException{
         if(standard!=null){standard.start();return;}
         Fragments.Config c=new Fragments.Config();c.fps=Math.max(1,fps);c.angle=rotation;
@@ -74,6 +77,11 @@ final class MovieSink {
         if(video.containsKey("crop-left")&&video.containsKey("crop-right"))c.w=video.getInteger("crop-right")-video.getInteger("crop-left")+1;
         if(video.containsKey("crop-top")&&video.containsKey("crop-bottom"))c.h=video.getInteger("crop-bottom")-video.getInteger("crop-top")+1;
         c.hevc="video/hevc".equals(video.getString("mime"));
+        Fragments.color(c,optionalFormatInt(video,"color-standard"),optionalFormatInt(video,"color-transfer"),
+            optionalFormatInt(video,"color-range"));
+        int maxB=optionalFormatInt(video,"max-bframes");
+        c.reorderHintUs=Math.min(500000,Math.max(reorderHintUs,
+            maxB>0&&maxB<=32?maxB*1000000L/Math.max(1,fps):0L));
         c.video=Fragments.config(c.hevc,bytes(video,0),bytes(video,1),bytes(video,2));
         if(audio!=null){
             c.audio=bytes(audio,0);
@@ -100,6 +108,7 @@ final class MovieSink {
     void release(){if(standard!=null){standard.release();return;}closing=true;if(sync!=null)sync.interrupt();if(stream!=null)try{stream.close();}catch(IOException ignored){}}
     boolean keep(){return !store.temporary&&movie!=null&&movie.sequence>0;}
     void completed(boolean clear){
+        store.endSession();
         if(!registered)return;
         if(clear)Profiles.prefs(store.context).edit().remove(key).apply();
         active.remove(key);
@@ -126,19 +135,22 @@ final class MovieSink {
         ClipStore store=new ClipStore(c);store.name=name;
         int count;
         if(!address.isEmpty()&&Build.VERSION.SDK_INT>=29){
-            if(!address.startsWith(ClipStore.COLLECTION.toString()+"/"))throw new IOException("Invalid clip reference");
+            if(!ClipStore.validAddress(address))throw new IOException("Invalid clip reference");
             store.uri=Uri.parse(address);
-            try(Cursor cur=c.getContentResolver().query(store.uri,new String[]{IS_PENDING,OWNER_PACKAGE_NAME},null,null,null)){
-                if(cur==null)throw new IOException("Media provider unavailable");
-                if(!cur.moveToFirst()||cur.getInt(0)==0)return false;
-                if(!c.getPackageName().equals(cur.getString(1)))throw new IOException("Cannot verify recording owner");
-            }
+            int state=ClipStore.rowState(c,store.uri,name);
+            if(state==ClipStore.MISSING||state==ClipStore.OWN_PUBLISHED)return false;
+            if(state!=ClipStore.OWN_PENDING)throw new IOException("Cannot verify recording ownership and path");
+            // A finalized file awaiting publication must not be rewritten.
+            if(ClipStore.hasPublication(c,name,store.uri))throw new IOException("Publication pending");
             try(ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(store.uri,"rw")){
                 if(fd==null)throw new IOException("Cannot open recording");
                 try(FileInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(fd.getFileDescriptor()));
                     FileOutputStream out=new ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(fd.getFileDescriptor()))){
                     if(input.getChannel().size()<72){
-                        // Only the pending row with verified ownership may be removed.
+                        // Recheck the exact pending owner, name and path before removal.
+                        state=ClipStore.rowState(c,store.uri,name);
+                        if(state==ClipStore.MISSING||state==ClipStore.OWN_PUBLISHED)return false;
+                        if(state!=ClipStore.OWN_PENDING)throw new IOException("Pending row identity changed");
                         if(c.getContentResolver().delete(store.uri,null,null)<=0)
                             throw new IOException("Pending row cleanup deferred");
                         return false;
@@ -153,6 +165,11 @@ final class MovieSink {
             try(RandomAccessFile file=new RandomAccessFile(store.old,"rw")){
                 count=Fragments.repair(file.getChannel(),file.getChannel(),token,progress);
             }
+        }
+        if(store.uri!=null){
+            int state=ClipStore.rowState(c,store.uri,name);
+            if(state==ClipStore.MISSING||state==ClipStore.OWN_PUBLISHED)return false;
+            if(state!=ClipStore.OWN_PENDING)throw new IOException("Pending row identity changed");
         }
         if(count==0){store.discard();return false;}
         store.publish();return true;

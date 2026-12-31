@@ -14,7 +14,7 @@ public class Context {
 }
 JAVA
 cat > "$out/SettingsTest.java" <<'JAVA'
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import android.content.*;
 import java.lang.reflect.Proxy;
 import java.util.*;
@@ -61,4 +61,4 @@ public class SettingsTest{
 }
 JAVA
 javac -cp "$cp" -d "$out" "$out/"*.java
-java -cp "$out:$cp" com.hakunaalabs.screenrecorder.prototype.SettingsTest
+java -cp "$out:$cp" com.hakunaalabs.screenrecorder.studio.SettingsTest

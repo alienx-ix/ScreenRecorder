@@ -38,7 +38,7 @@ final class ReadyPlan {
     }
     private static String key(Context c,Settings s,Screen d){
         return smartKey(d,s)+"."+d.hz+"."+d.dpi+"."+s.load+"."+s.autoOptimize+"."+s.nativeFirst+
-            "."+requestedSide(c,s,d)+"."+requested(c,s,d)+"."+RecorderService.finished;
+            "."+requestedSide(c,s,d)+"."+requested(c,s,d)+"."+pressureStamp(c,s,d,System.currentTimeMillis())+"."+RecorderService.finished;
     }
     static synchronized long reset(){slot=null;return ++generation;}
     static String prepare(Context c,Settings s,Screen d,long token){

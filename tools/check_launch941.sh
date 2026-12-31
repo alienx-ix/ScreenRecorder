@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 o=$(mktemp -d)
 trap 'rm -rf "$o"' EXIT
-d=app/src/main/java/com/hakunaalabs/screenrecorder/prototype
+d=app/src/main/java/com/hakunaalabs/screenrecorder/studio
 cat >"$o/Context.java" <<'JAVA'
 package android.content;
 public class Context { public <T> T getSystemService(Class<T> c){try{return c.getDeclaredConstructor().newInstance();}catch(Exception e){throw new RuntimeException(e);}} }
@@ -22,7 +22,7 @@ echo 'package android.os; public class Environment{public static java.io.File ge
 echo 'package android.os; public class StatFs{public StatFs(String s){} public long getAvailableBytes(){return Long.MAX_VALUE;}}' >"$o/StatFs.java"
 echo 'package android.os; public class SystemClock{public static long t;public static long elapsedRealtime(){return t;}}' >"$o/SystemClock.java"
 cat >"$o/LaunchTest.java" <<'JAVA'
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import android.content.Context;
 import java.util.*;
 class ClipStore{static boolean mounted(){return true;}}
@@ -33,6 +33,7 @@ class Profiles{
  static class Choice{boolean hardware=true;int rate=60;int edge(){return 864;}boolean hevc(){return false;}}
  static class Plan{List<Choice> candidates=Collections.singletonList(new Choice());}
  static String smartKey(Screen d,Settings s){return "a";}
+ static long stamp; static long pressureStamp(Context c,Settings s,Screen d,long now){return stamp;}
  static int requestedSide(Context c,Settings s,Screen d){return 1080;}
  static int requested(Context c,Settings s,Screen d){return 120;}
  static Plan list(Context c,Settings s,Screen d){return new Plan();}
@@ -56,10 +57,12 @@ class LaunchTest extends Profiles{
     test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset()).contains("Too hot"));android.os.PowerManager.heat=0;
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());RecorderService.finished++;test(ReadyPlan.take(c,s,d)==null);
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());android.os.SystemClock.t+=45000;test(ReadyPlan.take(c,s,d)==null);
+    stamp=101;ReadyPlan.prepare(c,s,d,ReadyPlan.reset());stamp=0;test(ReadyPlan.take(c,s,d)==null);
+    ReadyPlan.prepare(c,s,d,ReadyPlan.reset());s.autoOptimize=true;test(ReadyPlan.take(c,s,d)==null);
     RecorderService.current=new Object();test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset())==null);
     System.out.println("PASS "+n+" background preparation lifecycle simulations");
  }
 }
 JAVA
 javac -d "$o" "$o"/*.java "$d"/{ReadyPlan,Policy}.java
-java -cp "$o" com.hakunaalabs.screenrecorder.prototype.LaunchTest
+java -cp "$o" com.hakunaalabs.screenrecorder.studio.LaunchTest

@@ -12,5 +12,5 @@ OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 CP="$JAR:$CLASSES"
 javac -encoding UTF-8 -cp "$CP" -d "$OUT" \
   "$ROOT/tools/benchmark-tests/BenchmarkStateTest.java" "$ROOT/tools/crash-tests/CrashLabels.java"
-java -cp "$OUT:$CP" com.hakunaalabs.screenrecorder.prototype.BenchmarkStateTest
-java -cp "$OUT:$CP" com.hakunaalabs.screenrecorder.prototype.CrashLabels
+java -cp "$OUT:$CP" com.hakunaalabs.screenrecorder.studio.BenchmarkStateTest
+java -cp "$OUT:$CP" com.hakunaalabs.screenrecorder.studio.CrashLabels

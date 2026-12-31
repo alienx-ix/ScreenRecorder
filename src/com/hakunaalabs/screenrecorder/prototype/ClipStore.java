@@ -20,7 +20,12 @@ final class ClipStore {
     static final Uri COLLECTION = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
     static final String FOLDER = Environment.DIRECTORY_MOVIES+"/1MB Recorder/";
     private static final Pattern NAME=Pattern.compile("Studio_[0-9]{8}_[0-9]{6}_[0-9]{3}\\.mp4");
-    private static final String RECOVERY="publish.";
+    private static final String RECOVERY="publish.", PENDING="pending240.";
+    // The service can stop while a slow writer is still finalizing. Keep its
+    // row protected until the writer actually exits.
+    private static final Map<String,String> activePending=Collections.synchronizedMap(new HashMap<String,String>());
+    String pendingKey;
+    boolean retryJournalFailed;
     final Context context;
     final boolean temporary;
     long testBytes;String testMetadata="";
@@ -43,7 +48,14 @@ final class ClipStore {
     void begin() throws IOException {
         if(temporary){old=File.createTempFile("recorder-benchmark-", ".mp4",context.getCacheDir());return;}
         if(!mounted())throw new IOException("Movies storage is unavailable. Wait for storage to mount and try again.");
+        // Persist intent before creating a row. A process death after insert
+        // but before the URI or fragment marker is saved can still be found
+        // by exact name, path and owner. No journal work on the capture loop.
         if(Build.VERSION.SDK_INT>=29) {
+            pendingKey=PENDING+UUID.randomUUID();
+            activePending.put(pendingKey,name);
+            if(!Profiles.prefs(context).edit().putString(pendingKey,name+"|").commit())
+                throw new IOException("Could not register recording storage.");
             ContentValues v=values();
             v.put(RELATIVE_PATH,FOLDER);
             v.put(IS_PENDING,1);
@@ -53,14 +65,20 @@ final class ClipStore {
                 throw new IOException("Android media storage is unavailable. Try again after it restarts.",unavailable);
             }
             if(uri==null)throw new IOException("Could not create a video in Movies.");
+            // Retain the pre-insert intent on failure; exact name remains a
+            // safe fallback for discovery. Stop before writing any video.
+            if(!Profiles.prefs(context).edit().putString(pendingKey,name+"|"+uri).commit())
+                throw new IOException("Could not register the new video.");
             fd=context.getContentResolver().openFileDescriptor(uri,"rw");
             if(fd==null)throw new IOException("Storage unavailable.");
             return;
         }
         File dir=new File(Environment.getExternalStorageDirectory(),FOLDER);
         if(!dir.isDirectory() && !dir.mkdirs())throw new IOException("Could not open Movies.");
-        old=new File(dir,name);
-        if(!old.createNewFile())throw new IOException("Recording already exists");
+        File target=new File(dir,name);
+        // Never give discard() a path we did not create (e.g. name collision).
+        if(!target.createNewFile())throw new IOException("Recording already exists");
+        old=target;
     }
     // Check on the writer only. Reserve room for buffered samples and MP4 metadata.
     boolean lowSpace() {
@@ -127,9 +145,14 @@ final class ClipStore {
         if(Build.VERSION.SDK_INT>=29) {
             // Only journal fully finalized files, never unfinished MP4s.
             SharedPreferences pref=Profiles.prefs(context);
-            pref.edit().putString(RECOVERY+name,uri.toString()).commit();
-            if(!complete(context,uri))throw new IOException("Could not publish the video.");
-            pref.edit().remove(RECOVERY+name).apply();
+            boolean journal= pref.edit().putString(RECOVERY+name,uri.toString()).commit();
+            // A direct publish can still succeed even if private preferences
+            // cannot be persisted. If both fail, never claim a retry is durable.
+            retryJournalFailed=!journal;
+            if(!complete(context,uri))throw new IOException(journal?"Could not publish the video.":"Could not register or publish the finalized video.");
+            clearPending(pref.edit().remove(RECOVERY+name));
+            retryJournalFailed=false;
+            endSession();
         } else {
             ContentValues v=values();
             v.put(DATA,old.getAbsolutePath()); v.put(SIZE,old.length());
@@ -147,31 +170,143 @@ final class ClipStore {
     String recoverLater() {
         if(temporary){discard();return "Benchmark file could not be finalized.";}
         if(Build.VERSION.SDK_INT>=29)
-            return "Video finalized. Reopen the recorder to retry saving to Movies.";
+            return retryJournalFailed?"Video finalized, but saving and the publication journal failed. The file was retained; reopening may not recover it.":
+                    "Video finalized. Reopen the recorder to retry saving to Movies.";
         try {
             MediaScannerConnection.scanFile(context,new String[]{old.getAbsolutePath()},
                     new String[]{"video/mp4"},null);
         }catch(RuntimeException ignored){}
         return "Video saved in Movies / 1MB Recorder. Gallery indexing failed.";
     }
+    // Query metadata on the storage worker. An unavailable provider or an
+    // ownership/path mismatch is NOT evidence that a file is safe to change.
+    static final int MISSING=0, OWN_PENDING=1, OWN_PUBLISHED=2, UNKNOWN=3;
+    static boolean validAddress(String value){
+        String prefix=COLLECTION.toString()+"/";
+        if(!value.startsWith(prefix))return false;
+        String id=value.substring(prefix.length());
+        return id.matches("[0-9]+");
+    }
+    static int rowState(Context c,Uri target,String expected){
+        // API 29+ explicit pending inclusion. Without it, some providers
+        // return an empty cursor for an existing, still-pending row.
+        try(Cursor cur=c.getContentResolver().query(MediaStore.setIncludePending(target),
+                new String[]{DISPLAY_NAME,RELATIVE_PATH,OWNER_PACKAGE_NAME,IS_PENDING},null,null,null)){
+            if(cur==null)return UNKNOWN;
+            if(!cur.moveToFirst())return MISSING;
+            if(!expected.equals(cur.getString(0))||!FOLDER.equals(cur.getString(1))||
+                    !c.getPackageName().equals(cur.getString(2))||cur.isNull(3))return UNKNOWN;
+            int pending=cur.getInt(3);
+            return pending==1?OWN_PENDING:pending==0?OWN_PUBLISHED:UNKNOWN;
+        }catch(RuntimeException unavailable){return UNKNOWN;}
+    }
     static void retryPublish(Context c) {
-        if(Build.VERSION.SDK_INT<29 || RecorderService.current!=null)return;
+        if(Build.VERSION.SDK_INT<29 || RecorderService.current!=null||!mounted())return;
         SharedPreferences pref=Profiles.prefs(c);
         for(Map.Entry<String,?> e:pref.getAll().entrySet()) {
-            if(!e.getKey().startsWith(RECOVERY))continue;
+            String k=e.getKey();
+            if(!k.startsWith(RECOVERY))continue;
+            String expected=k.substring(RECOVERY.length());
+            if(activePending.containsValue(expected))continue;
             try{
-                Uri target=Uri.parse((String)e.getValue());
-                if(target.toString().startsWith(COLLECTION.toString()+"/") && complete(c,target))
-                    pref.edit().remove(e.getKey()).apply();
+                String address=(String)e.getValue();
+                if(!NAME.matcher(expected).matches()||!validAddress(address))continue;
+                Uri target=Uri.parse(address);
+                int state=rowState(c,target,expected);
+                if(state==MISSING||state==OWN_PUBLISHED||state==OWN_PENDING&&complete(c,target))
+                    pref.edit().remove(k).apply();
             }catch(RuntimeException ignored){}
         }
+    }
+    // Row lookup for the interval immediately after insertion but before the
+    // URI commit. Never pick among ambiguous matching rows.
+    private static Uri findPending(Context c,String name)throws IOException{
+        try(Cursor cur=c.getContentResolver().query(MediaStore.setIncludePending(COLLECTION),
+                new String[]{_ID,OWNER_PACKAGE_NAME},
+                RELATIVE_PATH+"=? AND "+DISPLAY_NAME+"=? AND "+IS_PENDING+"=1",
+                new String[]{FOLDER,name},null)){
+            if(cur==null)throw new IOException("Media provider unavailable");
+            Uri target=null;
+            while(cur.moveToNext()){
+                String owner=cur.getString(1);
+                if(owner==null||owner.isEmpty())throw new IOException("Cannot verify recording owner");
+                if(!c.getPackageName().equals(owner))continue;
+                if(target!=null)throw new IOException("Ambiguous recording");
+                target=ContentUris.withAppendedId(COLLECTION,cur.getLong(0));
+            }
+            return target;
+        }
+    }
+    // Provider size metadata for pending rows can be stale; only an opened
+    // descriptor's verified zero length permits cleanup.
+    private static boolean definitelyEmpty(Context c,Uri target){
+        try(ParcelFileDescriptor read=c.getContentResolver().openFileDescriptor(target,"r")){
+            return read!=null&&read.getStatSize()==0;
+        }catch(IOException|RuntimeException unavailable){return false;}
+    }
+    static boolean hasPublication(Context c,String name,Uri target){
+        return target.toString().equals(Profiles.prefs(c).getString(RECOVERY+name,""));
+    }
+    private static boolean alreadyJournaled(SharedPreferences pref,String name,Uri target){
+        if(target.toString().equals(pref.getString(RECOVERY+name,"")))return true;
+        String value=name+"|"+target;
+        for(Map.Entry<String,?> e:pref.getAll().entrySet())
+            if(e.getKey().startsWith(MovieSink.PREFIX)&&value.equals(e.getValue()))return true;
+        return false;
+    }
+    // Called after fragment repair. Preserve any nonempty/unknown file rather
+    // than assuming standard MP4 or an unverified fragment is unrecoverable.
+    // Existing fragment/publication markers have their own retry paths.
+    static int reconcilePending(Context c){
+        if(Build.VERSION.SDK_INT<29||!mounted())return 0;
+        int waiting=0;
+        SharedPreferences pref=Profiles.prefs(c);
+        for(Map.Entry<String,?> e:pref.getAll().entrySet()){
+            String key=e.getKey();
+            if(!key.startsWith(PENDING)||activePending.containsKey(key))continue;
+            try{
+                String value=(String)e.getValue();int split=value.indexOf('|');
+                if(split<0)throw new IOException("Invalid storage journal");
+                String name=value.substring(0,split),address=value.substring(split+1);
+                if(!NAME.matcher(name).matches()||!address.isEmpty()&&!validAddress(address))
+                    throw new IOException("Invalid recording reference");
+                if(activePending.containsValue(name))continue;
+                Uri target=address.isEmpty()?findPending(c,name):Uri.parse(address);
+                if(target==null){pref.edit().remove(key).apply();continue;}
+                int state=rowState(c,target,name);
+                if(state==MISSING||state==OWN_PUBLISHED){pref.edit().remove(key).apply();continue;}
+                if(state!=OWN_PENDING){waiting++;continue;}
+                if(alreadyJournaled(pref,name,target))continue;
+                if(!definitelyEmpty(c,target)){waiting++;continue;}
+                // Revalidate identity just before removal, and do not touch a
+                // writer that became active since the preference snapshot.
+                if(activePending.containsKey(key)||activePending.containsValue(name)||rowState(c,target,name)!=OWN_PENDING){waiting++;continue;}
+                if(c.getContentResolver().delete(target,null,null)>0||rowState(c,target,name)==MISSING)
+                    pref.edit().remove(key).apply();
+                else waiting++;
+            }catch(IOException|RuntimeException unavailable){waiting++;}
+        }
+        return waiting;
+    }
+    private void clearPending(SharedPreferences.Editor edit){
+        if(pendingKey!=null)edit.remove(pendingKey);
+        edit.apply();
+    }
+    void endSession(){
+        if(pendingKey!=null)activePending.remove(pendingKey);
     }
     void discard() {
         close();
         try {
-            if(uri!=null)context.getContentResolver().delete(uri,null,null);
+            // The current writer created this row/file and has not published
+            // it. Do not remove the intent until deletion is confirmed.
+            if(uri!=null){
+                boolean removed=context.getContentResolver().delete(uri,null,null)>0;
+                if(removed&&pendingKey!=null)clearPending(Profiles.prefs(context).edit());
+            }
             if(old!=null)old.delete();
         }catch(RuntimeException ignored){}
+        finally{endSession();}
     }
     static final class Clip {
         Uri uri;

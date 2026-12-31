@@ -32,11 +32,16 @@ with tempfile.TemporaryDirectory() as wd:
  public static class AutoCloseOutputStream extends FileOutputStream{public AutoCloseOutputStream(ParcelFileDescriptor fd)throws IOException{super(fd.getFileDescriptor());}}
  public static class AutoCloseInputStream extends FileInputStream{public AutoCloseInputStream(ParcelFileDescriptor fd)throws IOException{super(fd.getFileDescriptor());}}
  }""")
- (d/'Integration.java').write_text("""package com.hakunaalabs.screenrecorder.prototype;
+ (d/'Integration.java').write_text("""package com.hakunaalabs.screenrecorder.studio;
  import android.content.*;import android.media.*;import android.os.*;import java.io.*;import java.nio.*;
  class Profiles { static SharedPreferences p=new SharedPreferences();static SharedPreferences prefs(Context c){return p;} }
  class Recovery {static boolean space(Context c,long n){return true;}}
- class ClipStore{
+ class ClipStore{ void endSession(){}
+ static final int MISSING=0,OWN_PENDING=1,OWN_PUBLISHED=2,UNKNOWN=3;
+ static int rowOverride=-1;static boolean publicationPending;
+ static boolean validAddress(String s){return s.matches("videos/[0-9]+");}
+ static int rowState(Context c,android.net.Uri u,String name){return rowOverride>=0?rowOverride:android.database.Cursor.pending==0?OWN_PUBLISHED:OWN_PENDING;}
+ static boolean hasPublication(Context c,String name,android.net.Uri u){return publicationPending;}
  Context context;File old;ParcelFileDescriptor fd;boolean temporary;static int published;
  String name="Studio_20261230_101010_123.mp4";android.net.Uri uri;static String FOLDER=".",COLLECTION="videos";
  ClipStore(Context c){context=c;}ClipStore(Context c,boolean t){context=c;temporary=t;}
@@ -64,7 +69,7 @@ with tempfile.TemporaryDirectory() as wd:
  test(MovieSink.recover(c,(pos,total)->{
    test(pos>=progress[0]&&pos<=total);progress[0]=pos;progress[1]++;
    if(pos==0)Profiles.p.putString("fragment229.9001","Studio_20261230_101011_123.mp4|videos/2");
- })[0]==1&&ClipStore.published==2&&new File("sample.mp4").length()==complete);
+ })[0]==1&&ClipStore.published==2&&new File("sample.mp4").length()==complete+8);
  test(progress[0]==complete&&progress[1]>=2&&Profiles.p.getAll().containsKey("fragment229.9001"));
  Profiles.p.remove("fragment229.9001");
  test(MovieSink.recover(c)[0]==0&&ClipStore.published==2);
@@ -74,6 +79,14 @@ with tempfile.TemporaryDirectory() as wd:
  Profiles.p.putString(sink.key,sink.store.name+"|videos/1");
  test(MovieSink.recover(c)[0]==0&&c.removed==0);
  android.database.Cursor.pending=1;
+ // Pending but unverified owner/name/path or provider unavailable: retain the
+ // marker and never delete. A finalized row awaiting publish must also remain.
+ Profiles.p.putString(sink.key,sink.store.name+"|videos/1");
+ ClipStore.rowOverride=ClipStore.UNKNOWN;
+ test(MovieSink.recover(c)[1]==1&&c.removed==0&&Profiles.p.getAll().containsKey(sink.key));
+ ClipStore.rowOverride=ClipStore.OWN_PENDING;ClipStore.publicationPending=true;
+ test(MovieSink.recover(c)[1]==1&&c.removed==0&&Profiles.p.getAll().containsKey(sink.key));
+ ClipStore.publicationPending=false;ClipStore.rowOverride=-1;
  Profiles.p.putString(sink.key,sink.store.name+"|videos/1");
  test(MovieSink.recover(c)[0]==0&&c.removed==1&&Profiles.p.getAll().size()==1);
  System.out.println("PASS repair snapshot excludes new sessions, reports progress, preserves published rows and removes owned pending short file");
@@ -99,4 +112,4 @@ with tempfile.TemporaryDirectory() as wd:
  System.out.println("PASS production Writer and MovieSink with stub Android storage, 120 packets, marker cleanup, damaged tail repair, duplicate prevention");
  }}""")
  sp.run(['javac','-d','.',*map(str,d.glob('*.java'))],check=True,cwd=wd)
- sp.run(['java','com.hakunaalabs.screenrecorder.prototype.Integration'],check=True,cwd=wd)
+ sp.run(['java','com.hakunaalabs.screenrecorder.studio.Integration'],check=True,cwd=wd)

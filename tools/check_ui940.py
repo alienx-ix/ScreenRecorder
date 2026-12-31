@@ -1,7 +1,7 @@
 """Source-level Custom gate and navigation checks; physical UI not simulated."""
 from pathlib import Path
 import re
-src=Path(__file__).resolve().parents[1]/"app/src/main/java/com/hakunaalabs/screenrecorder/prototype"
+src=Path(__file__).resolve().parents[1]/"app/src/main/java/com/hakunaalabs/screenrecorder/studio"
 ui=(src/"MainActivity.java").read_text()
 def method(name):
     return ui.split(('LinearLayout ' if name=='chooseTestedAlternative' else 'void ')+name+"(",1)[1].split("\n    }",1)[0]
@@ -27,7 +27,7 @@ assert "customTooHot()" in method("refresh")
 assert 'key.startsWith("customMatrix950.")' in method('resetSheet')
 assert 'this::resetSheet' in method('diagnosticsSheet')
 assert 'v->countdownSheet()' in ui and 'v->soundSheet()' in ui
-assert '0.2.35 / 39' in (src/'RecorderService.java').read_text()
+assert '0.2.44 / 48' in (src/'RecorderService.java').read_text()
 print("PASS source checks for inline controls and recovery, heat, cancellation, scope and capture gate")
 assert 'ui.postDelayed(pendingScan,450)' in method('scheduleSetup')
 assert 'scan(d,queue,owner,labels,progress)' in method('chooseField')
@@ -36,7 +36,7 @@ assert 'RecorderService.current!=null' in method('scan')
 assert 'cancelScan()' in method('onPause') and 'cancelScan()' in method('tap')
 assert 'paintSetup(setupState)' in method('refresh')
 print("PASS Custom live checks, scan cancellation, and setup status source checks")
-assert 'CustomScan958.queue' in method('scheduleSetup')
+assert 'CustomScan958.homeQueue' in method('scheduleSetup')
 assert 'r.setEnabled(available)' in method('renderOption')
 assert 'CustomScan958.delay' in method('scan') and 'CustomScan958.delay' in method('verifyCustom')
 assert 'CustomScan958.cached' in method('tap')
@@ -66,3 +66,12 @@ assert 'criticalOnce=lightOnce&&intent.getBooleanExtra("critical232",false)' in 
 assert 'if(running)requestStop(heatStopReason())' in service and 'Policy.stop232(thermal,criticalOnce)' in service
 assert 'criticalOnce?250' in service and 'thermalGuard944.stop' not in service
 print('PASS explicit critical confirmation, consent recheck, callback stop and fallback polling wiring')
+assert 'owner==null&&id.equals(selected)&&CustomOptions949.confirmed(result)' in method('scan')
+assert 'remaining=owner==null?24:48' in method('scan')
+assert 'new CustomCheck947.Budget(8000,load==2?0:30)' in method('verifyCustom')
+assert 'writer.mux.movie!=null&&writer.mux.movie.negativeVideoOffsets>0' in (src/'RecorderService.java').read_text()
+print("PASS selected-first scan budget, exact record recheck and report-only timing notice")
+
+assert "RecorderService.savingLate()" in method("tap") and "RecorderService.savingLate()" in method("launch")
+assert "RecorderService.savingLate()" in method("refresh")
+print("PASS late-save UI and launch guards")

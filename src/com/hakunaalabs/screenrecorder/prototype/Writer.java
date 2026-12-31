@@ -58,6 +58,7 @@ final class Writer extends Thread {
     volatile long videoBytes;
     boolean hasVideo,hasAudio;
     int frameRate=30,orientation;
+    long reorderHintUs;
     MovieSink mux;
     Writer(Context c,boolean audio){this(c,audio,false);}
     Writer(Context c,boolean audio,boolean temporary){super("MP4 writer");store=new ClipStore(c,temporary);wantAudio=audio;}
@@ -216,6 +217,7 @@ final class Writer extends Thread {
         boolean valid=false;
         try {
             mux=store.output(frameRate);
+            mux.reorderHintUs=reorderHintUs;
             checkStorage();
             boolean idleFlushed=false;
             while(!ending || !queue.isEmpty()){

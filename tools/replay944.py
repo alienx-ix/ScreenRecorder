@@ -14,4 +14,4 @@ with tempfile.TemporaryDirectory() as tmp:
  file=Path(tmp)/'Profiles.java';file.write_text(s)
  subprocess.run(['javac','-cp',cp,'-d',tmp,file,src/'Policy.java',*([src/'CustomCheck947.java'] if (src/'CustomCheck947.java').exists() else []),*sorted((base/'model943').glob('*.java')),base/'replay944/Replay944.java'],check=True)
  for hz in [120,144]:
-  subprocess.run(['java','-DmodelHz='+str(hz),'-cp',tmp+':'+cp,'com.hakunaalabs.screenrecorder.prototype.Replay944'],check=True)
+  subprocess.run(['java','-DmodelHz='+str(hz),'-cp',tmp+':'+cp,'com.hakunaalabs.screenrecorder.studio.Replay944'],check=True)

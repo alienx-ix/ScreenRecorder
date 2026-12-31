@@ -257,6 +257,9 @@ final class Policy {
     static boolean customCooldown946(long now,long at){return at>0&&now>=at&&now-at<1800000L;}
     // A recent overload should protect the immediate retry, not govern
     // an entire play session after the device has recovered.
+    static long activePressure(boolean enabled,long now,long at){
+        return enabled && recent942(now,at) ? at : 0;
+    }
     static boolean recent942(long now,long at){return at>0&&now>=at&&now-at<120000L;}
     static int cap942(int hz,int load,boolean quality,int learned){
         int top=quality?Math.min(hz,60):hz;
@@ -682,6 +685,87 @@ final class Policy {
         }
         return best;
     }
+    // Only score after stop. A screen pause and a capture stall can look identical.
+    static boolean uncertainMotion(Motion motion,Pacing pacing){
+        // Short observations can reach the temporary Auto cache before ready().
+        // With two long gaps, leave prior evidence intact even in that path.
+        if(pacing.over100>=2&&(!motion.ready()||pacing.fps()<motion.fps()*.85||
+                pacing.over100*1000>=pacing.intervals*3))return true;
+        // Reuse the histogram after stop. Count gaps spanning at least four
+        // target frames, with a 50 ms floor. A single gap is inconclusive.
+        if(pacing.gaps<2||pacing.fps()<pacing.fps*.50)return false;
+        int first=Math.max(500,(40000+pacing.fps-1)/Math.max(1,pacing.fps));
+        long stalls=0;
+        for(int i=first;i<pacing.distribution.bins.length;i++)
+            stalls+=pacing.distribution.bins[i];
+        // Skip ambiguous evidence rather than treating still content as overload.
+        return stalls>=2 && stalls*5000000L>=pacing.totalUs;
+    }
+
+    // Newest first, scoped to one exact encoder setup. No frame-path allocations.
+    static final class History {
+        final long[] at=new long[3];
+        final double[] fps=new double[3],p95=new double[3],p99=new double[3];
+        int count;
+        boolean add(long now,long stamp,double f,double a,double b,int target){
+            if(count==3||stamp<=0||stamp>now||now-stamp>=1800000L||
+                    (count>0 && stamp>=at[count-1])||!(f>=target*.65&&f<=target*1.15)||
+                    !(a>0&&b>=a&&b<=100))return false;
+            at[count]=stamp;fps[count]=Math.min(f,target);p95[count]=a;p99[count]=b;count++;
+            return true;
+        }
+        static History read(String raw,long now,int target){
+            History h=new History();
+            if(raw==null||raw.isEmpty()||raw.length()>512)return h;
+            try{
+                String[] rows=raw.split(";",-1);
+                if(rows.length>3)return h;
+                for(String row:rows){
+                    String[] v=row.split(",",-1);
+                    if(v.length!=4||!h.add(now,Long.parseLong(v[0]),Double.parseDouble(v[1]),
+                        Double.parseDouble(v[2]),Double.parseDouble(v[3]),target))break;
+                }
+            }catch(NumberFormatException ignored){return new History();}
+            return h;
+        }
+        String prepend(long now,double f,double a,double b,int target){
+            History next=new History();
+            if(!next.add(now,now,f,a,b,target))return "";
+            for(int i=0;i<count;i++)if(!next.add(now,at[i],fps[i],p95[i],p99[i],target))break;
+            StringBuilder out=new StringBuilder();
+            for(int i=0;i<next.count;i++){
+                if(i!=0)out.append(';');
+                out.append(next.at[i]).append(',').append(next.fps[i]).append(',').append(next.p95[i]).append(',').append(next.p99[i]);
+            }
+            return out.toString();
+        }
+        static double median(double[] v){
+            return Math.max(Math.min(v[0],v[1]),Math.min(Math.max(v[0],v[1]),v[2]));
+        }
+        static boolean improves(History q,History base){
+            if(q.count!=3||base.count!=3)return false;
+            double f=median(q.fps),a=median(q.p95),b=median(q.p99);
+            double old=median(base.fps),oa=median(base.p95),ob=median(base.p99);
+            return f>=old&&a<=oa&&b<=ob && q.fps[0]>=base.fps[0] &&
+                q.p95[0]<=base.p95[0]&&q.p99[0]<=base.p99[0] &&
+                (f>=old*1.03 || a<=oa*.90 || b<=ob*.90);
+        }
+    }
+    static boolean repeatEligible(Candidate p){
+        return safeDirect944(p,p.rate)&&p.tailMeasured()&&p.blockedMask==0&&
+            !p.detailCooldown931&&!p.detailRejected931&&!p.probe&&p.configured>=0&&
+            p.liveStability>=.90&&p.liveFactor>=.95&&p.bits>0;
+    }
+    static boolean repeatPeer(Candidate q,Candidate base){
+        return repeatEligible(base)&&repeatEligible(q)&&!Objects.equals(q.name,base.name)&&
+            q.rate==base.rate&&q.w==base.w&&q.h==base.h&&q.hevc()==base.hevc()&&
+            q.bits==base.bits&&q.qualityRatio>=base.qualityRatio&&
+            q.liveFactor>=base.liveFactor&&q.liveStability>=base.liveStability&&
+            q.liveMeasured>=base.liveMeasured&&q.motion95<=base.motion95&&q.motion99<=base.motion99&&
+            sustainableRate(q)>=sustainableRate(base)&&
+            (!base.benchKnown||q.benchKnown&&q.benchRetention>=base.benchRetention&&
+            q.benchJank<=base.benchJank&&q.benchFps>=base.benchFps);
+    }
     static boolean orientationChanged(int w,int h,int newW,int newH){
         return w>0&&h>0&&newW>0&&newH>0&&w!=h&&newW!=newH&&(w>h)!=(newW>newH);
     }
@@ -699,6 +783,12 @@ final class Policy {
     }
     static boolean recent(long now,long at){
         return at>0&&now>=at&&now-at<900000L;
+    }
+    static String outputSizeNotice(boolean enabled,int w,int h,int actualW,int actualH){
+        if(!enabled)return "";
+        if(actualW<=0||actualH<=0)return "Encoder output size unavailable";
+        if(actualW==w&&actualH==h)return "";
+        return "Encoder output "+actualW+" × "+actualH+" · planned "+w+" × "+h;
     }
     static String mismatch(int rate,int fixed,double actual,double bits){
         if(actual>0&&Math.abs(actual-rate)>.5)return "Encoder reports "+actual+" fps instead of "+rate;
@@ -1891,6 +1981,17 @@ final class Policy {
         final Times timing=new Times();
         final int[] gaps=new int[320];
         int n,windows,streak,longest;
+        int observed,highRefresh,startupLow;
+        // Ignore at most two low startup seconds. Count later low or missing
+        // refresh samples even if the motion window itself will be rejected.
+        void observeRefresh(int target,int hz){
+            observed++;
+            if(hz>=target*.95)highRefresh++;
+            else if(observed<=2 && highRefresh==0)startupLow++;
+        }
+        boolean sustainedRefresh(){
+            return highRefresh>=8 && (long)highRefresh*10>=Math.max(1,observed-startupLow)*9L;
+        }
         long us,total,count;
         void gap(long delta){
             if(delta<=0 || delta>=100000 || n==gaps.length){reset();return;}

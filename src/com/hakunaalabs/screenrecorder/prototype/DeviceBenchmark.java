@@ -81,7 +81,7 @@ public final class DeviceBenchmark extends Activity {
     private void begin(){
         if(Recovery.busy){state.setText("Wait for recording recovery to finish.");return;}
         if(ReadyPlan.heat(this)>=3){state.setText("Let the phone cool before testing.");return;}
-        if(RecorderService.current!=null){state.setText("Stop the current recording before testing.");return;}
+        if(RecorderService.current!=null||RecorderService.savingLate()){state.setText("Stop the current recording and wait for saving before testing.");return;}
         Profiles.Settings s=new Profiles.Settings(this);Profiles.Screen screen=new Profiles.Screen(this);
         run=new Run(s.mode==Profiles.CUSTOM?Profiles.AUTO:s.mode,screen.hz);active=run;serviceRequested=false;pendingConsent=null;shownPhase=-1;
         start.setEnabled(false);copy.setEnabled(false);cancel.setEnabled(true);report.setText("");

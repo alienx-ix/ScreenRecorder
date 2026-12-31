@@ -32,6 +32,7 @@ with TemporaryDirectory() as td:
  p=d/'Cursor.java';p.write_text(p.read_text().replace('class Cursor{','class Cursor implements AutoCloseable{'))
  mock('os','Build','public static class VERSION {public static int SDK_INT=36;}')
  mock('os','StatFs','public StatFs(String path){}public static long free=1000000000L;public long getAvailableBytes(){return free;}')
+ mock('os','SystemClock','public static long elapsedRealtime(){return System.currentTimeMillis();}')
  mock('os','Environment','public static java.io.File getExternalStorageDirectory(){return new java.io.File(".");}')
  mock('net','Uri','public String toString(){return "mock/42";}public static Uri parse(String s){return new Uri();}')
  mock('util','Log','public static int w(String t,String s,Throwable e){return 0;}')
@@ -40,13 +41,21 @@ with TemporaryDirectory() as td:
  public android.database.Cursor query(Object... o){return new android.database.Cursor();}
  public Context openFileDescriptor(Object...o){return this;}
  public java.io.FileDescriptor getFileDescriptor(){return null;}''')
- (d/'Restore.java').write_text("""package com.hakunaalabs.screenrecorder.prototype;
+ (d/'Restore.java').write_text("""package com.hakunaalabs.screenrecorder.studio;
  import android.content.*;import android.os.*;import android.media.*;import java.io.*;import java.nio.*;
- class MovieSink { static int[] recover(Context c){return new int[2];} }
- class RecorderService { static Object current; }
+ class Fragments {interface Progress {void scanned(long bytes,long total)throws IOException;}}
+ class MovieSink { static int[] recover(Context c,Fragments.Progress p){return new int[2];} }
+ class RecorderService { static Object current; static boolean savingLate(){return false;} }
  class Profiles { static String prefs(Context c){return "";} }
  class ClipStore {
  static String COLLECTION="mock"; static boolean mounted(){return true;}static void retryPublish(Context c){}
+ static final int MISSING=0, OWN_PENDING=1, OWN_PUBLISHED=2, UNKNOWN=3;
+ static boolean unknown,publication;
+ static boolean validAddress(String s){return s.equals("mock/42");}
+ static int rowState(Context c,android.net.Uri u,String n){return unknown?UNKNOWN:android.database.Cursor.pending==1?OWN_PENDING:OWN_PUBLISHED;}
+ static boolean hasPublication(Context c,String n,android.net.Uri u){return publication;}
+ static int reconcilePending(Context c){return 0;}
+ void endSession(){}
  android.net.Uri uri;Context fd,context; String name="example.mp4";static MediaMuxer mux;static boolean fail,published;
  ClipStore(Context c){context=c;} MediaMuxer open(){return mux=new MediaMuxer();}
  void close(){}void discard(){}void publish()throws IOException{if(fail)throw new IOException("publish");published=true;}
@@ -74,6 +83,13 @@ with TemporaryDirectory() as td:
  ClipStore pending=new ClipStore(c);pending.uri=new android.net.Uri();
  Recovery.Session retry=new Recovery.Session(pending,video,null,0);
  retry.log.append(packet,false,1,12345,1);retry.finish(false);
+ ClipStore.unknown=true;
+ try{Recovery.restore(c,retry.path);throw new AssertionError();}catch(IOException expected){}
+ if(!retry.path.exists())throw new AssertionError("unknown row must retain legacy log");
+ ClipStore.unknown=false;ClipStore.publication=true;
+ try{Recovery.restore(c,retry.path);throw new AssertionError();}catch(IOException expected){}
+ if(!retry.path.exists())throw new AssertionError("publication pending must retain legacy log");
+ ClipStore.publication=false;
  if(!Recovery.restore(c,retry.path)||retry.path.exists()||MediaMuxer.last.frames[0]!=1||MediaMuxer.last.tracks!=1)throw new AssertionError();
  android.database.Cursor.pending=0;
  MediaMuxer before=MediaMuxer.last;
@@ -84,4 +100,4 @@ with TemporaryDirectory() as td:
  System.out.println("PASS Recovery.Session and restore, mocked Android APIs, CSD, 25+25 samples, timestamps, rotation, low storage and failed publish retries, cleanup");
  }}""")
  sp.run(['javac','-d','.',*map(str,d.glob('*.java'))],cwd=d,check=True)
- sp.run(['java','com.hakunaalabs.screenrecorder.prototype.Restore'],cwd=d,check=True)
+ sp.run(['java','com.hakunaalabs.screenrecorder.studio.Restore'],cwd=d,check=True)

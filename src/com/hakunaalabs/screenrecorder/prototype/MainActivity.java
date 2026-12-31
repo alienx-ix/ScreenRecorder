@@ -214,7 +214,7 @@ public final class MainActivity extends Activity {
     View deviceDot;
     String decision="";
     DeviceStatus device;
-    long lastRead,lastPlan;
+    long lastRead,previewPressureAt;
     boolean reading;
     void createDeviceCard(){
         deviceCard=put(setup,box(true),-1,-2,0,0);
@@ -252,7 +252,7 @@ public final class MainActivity extends Activity {
                 if(snapshot.thermal>=5)Policy.emergencyGate.ready(snapshot.thermal,SystemClock.elapsedRealtime());
                 if(rescan)scheduleSetup();
                 if(settings.mode!=CUSTOM&&tuning==null&&(changed||
-                    decision.startsWith("Recent recording")&&SystemClock.elapsedRealtime()-lastPlan>=30000))preparePreset();
+                    previewPressureAt!=0&&!Policy.recent942(System.currentTimeMillis(),previewPressureAt)))preparePreset();
                 updateDevice();
             });
         });
@@ -330,9 +330,9 @@ public final class MainActivity extends Activity {
     void preparePreset(){
         // Android resumes us for consent/permission results. The capture thread
         // still needs its single-use plan until the countdown has completed.
-        if(waiting!=0||requesting||RecorderService.current!=null)return;
+        if(waiting!=0||requesting||RecorderService.current!=null||RecorderService.savingLate())return;
         int id=++requestId;
-        prepared=null;decision="";lastPlan=SystemClock.elapsedRealtime();updateDevice();
+        prepared=null;decision="";previewPressureAt=0;updateDevice();
         long token=ReadyPlan.reset();
         if(preparation!=null)preparation.cancel(false);
         if(!active||settings.mode==CUSTOM||tuning!=null)return;
@@ -340,6 +340,7 @@ public final class MainActivity extends Activity {
         Screen display=screen;
         preparation=io.submit(()->{
             String result;
+            long pressure=Profiles.pressureStamp(getApplicationContext(),snapshot,display,System.currentTimeMillis());
             try{result=ReadyPlan.prepare(getApplicationContext(),snapshot,display,token);}
             catch(RuntimeException unavailable){result="Will check at start";}
             final String text=result;
@@ -347,7 +348,7 @@ public final class MainActivity extends Activity {
             String reason=selected==null?result:Profiles.targetReason(getApplicationContext(),snapshot,display,selected);
             ui.post(()->{
                 if(active&&id==requestId&&RecorderService.current==null&&waiting==0&&text!=null){
-                    settings.load=snapshot.load;prepared=text;decision=reason;updateDevice();lastScreen="";refresh();
+                    previewPressureAt=pressure;settings.load=snapshot.load;prepared=text;decision=reason;updateDevice();lastScreen="";refresh();
                 }
             });
         });
@@ -415,8 +416,8 @@ public final class MainActivity extends Activity {
         if(lastFinished!=RecorderService.finished){lastFinished=RecorderService.finished;if(active){galleryPage=0;preparePreset();scheduleSetup();loadClips();}}
         if(waiting>0 && SystemClock.elapsedRealtime()-waiting>5000){waiting=0;preparePreset();}
         if(s!=null)waiting=0;
-        String key=s==null?("idle"+Recovery.busy+Recovery.generation+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
-                ("record"+s.countdown+s.running+s.paused+s.stopping+s.liveFps+s.activeUs()/1000000+s.details+s.warning);
+        String key=s==null?("idle"+Recovery.busy+Recovery.generation+RecorderService.savingLate()+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
+                ("record"+s.countdown+s.running+s.paused+s.stopping+s.liveFps+s.activeUs()/1000000+s.details+s.warning+s.outputNotice);
         if(key.equals(lastScreen) && !minimize)return;
         lastScreen=key;
         boolean idle=s==null;
@@ -441,7 +442,7 @@ public final class MainActivity extends Activity {
             updateCustomHome();
             boolean hot=customTooHot()||device!=null&&device.thermal>=3;
             boolean critical=device!=null&&device.thermal>=5;
-            record.setEnabled(waiting==0&&!Recovery.blocking());
+            record.setEnabled(waiting==0&&!Recovery.blocking()&&!RecorderService.savingLate());
             record.state=0;record.setContentDescription(hot?"Review temperature warning":"Start recording");
             status.setText(hot?(critical?"Too hot":"Phone hot"):getString(R.string.ready));
             status.setTextColor(hot?0xffff985b:GREEN);status.setBackground(shape(hot?PANEL:0xff142e2b,20));
@@ -449,12 +450,16 @@ public final class MainActivity extends Activity {
             boolean unavailable=settings.mode==CUSTOM&&"Unavailable".equals(setupState);
             heading.setText(waiting>0?"Starting…":hot?(critical?"Cooling needed":"Review & record"):unavailable?"Review settings":"Tap to record");
             if(unavailable&&!hot)record.setContentDescription("Review unavailable settings");
-            if(waiting==0&&Recovery.blocking()){
+            if(waiting==0&&RecorderService.savingLate()){
+                status.setText("Saving");status.setTextColor(SUB);status.setBackground(shape(PANEL,20));
+                heading.setText("Previous video still saving");
+                record.setContentDescription("Wait for previous video to save");
+            }else if(waiting==0&&Recovery.blocking()){
                 status.setText("Recovering");status.setTextColor(SUB);status.setBackground(shape(PANEL,20));
                 heading.setText("Checking recordings");
                 record.setContentDescription("Checking recordings");
             }
-            setLabel(hint,Recovery.busy?Recovery.status:targetDescription());
+            setLabel(hint,RecorderService.savingLate()?"Please wait for storage to finish.":Recovery.busy?Recovery.status:targetDescription());
         } else {
             record.setEnabled(!s.stopping);
             boolean preparing=!s.running && !s.stopping;
@@ -467,7 +472,8 @@ public final class MainActivity extends Activity {
             setLabel(pause,s.paused?"Resume":"Pause");
             setLabel(hint,preparing?"Switch to the app you want to record":s.details+
                     (s.running && !s.paused?"\n"+s.liveFps+" encoded fps":"")+
-                    (s.warning.isEmpty()?"":"\n"+s.warning));
+                    (s.warning.isEmpty()?"":"\n"+s.warning)+
+                    (s.outputNotice.isEmpty()?"":"\n"+s.outputNotice));
             if(minimize && !s.stopping && (!s.lightOnce||s.running)){
                 minimize=false;
                 if(getSystemService(NotificationManager.class).areNotificationsEnabled())moveTaskToBack(true);
@@ -604,6 +610,7 @@ public final class MainActivity extends Activity {
         RecorderService s=RecorderService.current;
         if(s!=null){s.requestStop();return;}
         if(requesting || waiting!=0)return;
+        if(RecorderService.savingLate()){notice("Previous video is still saving. Please wait.");return;}
         cancelScan();
         screen=new Screen(this);
         if(screen.maxHz<Policy.MIN_CAPTURE){notice("A 60 Hz or faster display is required.");return;}
@@ -663,6 +670,7 @@ public final class MainActivity extends Activity {
         if(active)launch();
     }
     void launch(){
+        if(RecorderService.savingLate()){granted=null;lightOnce=false;criticalOnce=false;requesting=false;notice("Previous video is still saving.");return;}
         int heat=startHeat();
         if(heat>=5||lightOnce&&heat<0){heatBlocked();return;}
         if(heat==4&&!criticalOnce||heat==3&&!lightOnce||Policy.emergencyGate.pending()){heatPrompt(true);return;}
@@ -801,7 +809,7 @@ public final class MainActivity extends Activity {
     }
     void scheduleSetup(){
         cancelScan();
-        if(!active||settings.mode!=CUSTOM||customTooHot()||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        if(!active||settings.mode!=CUSTOM||customTooHot()||requesting||waiting!=0||tuning!=null||RecorderService.current!=null||RecorderService.savingLate())return;
         if(optionScan!=null&&optionScan.isShowing()&&optionField>=0){
             int f=optionField;optionScan.dismiss();chooseField(f);return;
         }
@@ -810,7 +818,7 @@ public final class MainActivity extends Activity {
         String id=CustomMatrix950.tuple(d,current).id();
         int cached=CustomScan958.cached(CustomMatrix950.read(this,d,current).get(id),System.currentTimeMillis());
         paintSetup(cached==CustomCheck947.UNCHECKED?"Checking setup…":statusFor(cached));
-        List<Settings> list=CustomScan958.queue(d,current);
+        List<Settings> list=CustomScan958.homeQueue(d,current);
         int ticket=scanGeneration;
         pendingScan=()->{if(ticket==scanGeneration)scan(d,list,null,null,null);};
         ui.postDelayed(pendingScan,450);
@@ -827,18 +835,18 @@ public final class MainActivity extends Activity {
     }
     void scan(Screen d,List<Settings> list,Dialog owner,Map<String,TextView> labels,TextView progress){
         cancelScan();
-        if(!active||settings.mode!=CUSTOM||customTooHot()||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        if(!active||settings.mode!=CUSTOM||customTooHot()||requesting||waiting!=0||tuning!=null||RecorderService.current!=null||RecorderService.savingLate())return;
         int ticket=scanGeneration;
         Settings base=new Settings(settings);
         Context app=getApplicationContext();
         String selected=CustomMatrix950.tuple(d,base).id();
         String good=CustomEditor955.lastGood(this,d,base);
         class CheckQueue implements Runnable{
-            long deadline=SystemClock.elapsedRealtime()+45000;
-            int remaining=132,index,retries,blocked,incomplete;
+            long deadline=SystemClock.elapsedRealtime()+(owner==null?15000:24000);
+            int remaining=owner==null?24:48,index,retries,blocked,incomplete;
             Map<String,CustomMatrix950.Entry> results=CustomMatrix950.read(app,d,base);
             long firstExpiry=Long.MAX_VALUE;
-            boolean cancelled(){return ticket!=scanGeneration||RecorderService.current!=null;}
+            boolean cancelled(){return ticket!=scanGeneration||RecorderService.current!=null||RecorderService.savingLate();}
             boolean stale(){return cancelled()||!active||requesting||waiting!=0||tuning!=null||
                     (owner!=null&&(!owner.isShowing()||panel!=owner));}
             void later(long delay){
@@ -853,8 +861,8 @@ public final class MainActivity extends Activity {
                         pendingScan=()->{
                             if(stale())return;
                             results=CustomMatrix950.read(app,d,base);
-                            index=0;retries=0;blocked=0;incomplete=0;remaining=48;firstExpiry=Long.MAX_VALUE;
-                            deadline=SystemClock.elapsedRealtime()+18000;allowExpiry=false;run();
+                            index=0;retries=0;blocked=0;incomplete=0;remaining=owner==null?24:48;firstExpiry=Long.MAX_VALUE;
+                            deadline=SystemClock.elapsedRealtime()+(owner==null?15000:18000);allowExpiry=false;run();
                         };
                         ui.postDelayed(pendingScan,Math.max(1000,firstExpiry-System.currentTimeMillis()+100));
                     }
@@ -913,7 +921,11 @@ public final class MainActivity extends Activity {
                 String state=id.equals(good)&&CustomOptions949.confirmed(result)?"Recorded well":statusFor(result);
                 if(id.equals(selected))paintSetup(state);
                 if(owner!=null)renderOption(labels.get(id),state);
-                index++;retries=0;later(15);
+                // Once the home selection is known-good, never probe alternatives.
+                // Failed/unconfirmed selection may earn just one checked suggestion.
+                if(owner==null&&id.equals(selected)&&CustomOptions949.confirmed(result))index=list.size();
+                else index++;
+                retries=0;later(15);
             }
         }
         new CheckQueue().run();
@@ -990,7 +1002,7 @@ public final class MainActivity extends Activity {
     }
     void verifyCustom(Settings candidate){
         if(tuning!=null){notice("Finishing the previous check. Try again in a moment.");return;}
-        if(RecorderService.current!=null||requesting||waiting!=0)return;
+        if(RecorderService.current!=null||requesting||waiting!=0||RecorderService.savingLate())return;
         candidate.mode=CUSTOM;
         Screen display=new Screen(this);
         if(!basicCustom(candidate,display)){
@@ -1058,7 +1070,7 @@ public final class MainActivity extends Activity {
     void tune(){beginTune(false);}
     void beginTune(boolean automatic){
         if(startHeat()>=3){notice("Let your phone cool before testing.");return;}
-        if(RecorderService.current!=null || requesting || waiting!=0)return;
+        if(RecorderService.current!=null || requesting || waiting!=0||RecorderService.savingLate())return;
         if(tuning!=null){notice("Previous test still finishing.");return;}
         cancelScan();
         EncoderTune test=new EncoderTune();tuning=test;
@@ -1134,8 +1146,8 @@ public final class MainActivity extends Activity {
                 new String[]{"Native first","Balanced"},settings.nativeFirst?0:1,i->settings.nativeFirst=i==0));
         option(content,"Advanced","",this::advancedSheet);
         option(content,"Diagnostics","",this::diagnosticsSheet);
-        option(content,"About","v0.2.36",()->sheet("1MB Recorder",
-            "Version 0.2.36  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+        option(content,"About","v0.2.45",()->sheet("1MB Recorder",
+            "Version 0.2.45  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
     }
     String recoveryLabel(){
         return MovieSink.enabled(this)?"Crash recovery on  ·  Fragmented MP4":"Crash recovery off  ·  Standard MP4";
@@ -1173,7 +1185,7 @@ public final class MainActivity extends Activity {
         LinearLayout content=sheet("Advanced","");
         recoveryControl(content);
         if(settings.mode!=CUSTOM)option(content,"Smart optimize",settings.autoOptimize?"On":"Off",
-            ()->picker("Smart optimize","Use device checks and past recordings to choose settings for Auto, Quality and Max.",
+            ()->picker("Smart optimize","On uses measured performance to choose settings. Off keeps hardware compatibility checks, but ignores past performance. Live safety limits always apply.",
                 new String[]{"On","Off"},settings.autoOptimize?0:1,i->settings.autoOptimize=i==0));
         option(content,"Color",settings.color==0?"Natural":"Device default",()->picker("Color",
             "Try the device default if recorded colors look different.",new String[]{"Natural","Device default"},settings.color,i->settings.color=i));

@@ -18,7 +18,7 @@ final class Recovery {
     static boolean blocking(){return busy&&!yielding;}
     static synchronized void resumeScan(){Recovery.class.notifyAll();}
     private static synchronized void waitForRecorder()throws IOException{
-        while(RecorderService.current!=null){
+        while(RecorderService.current!=null||RecorderService.savingLate()){
             try{Recovery.class.wait(2000);}catch(InterruptedException e){
                 Thread.currentThread().interrupt();throw new IOException("Recovery interrupted");
             }
@@ -80,7 +80,7 @@ final class Recovery {
         }
     }
     static synchronized void scan(Context c){
-        if(busy||RecorderService.current!=null)return;
+        if(busy||RecorderService.current!=null||RecorderService.savingLate())return;
         yielding=false;busy=true;status="Checking interrupted clips…";generation++;
         new Thread(()->{
             int count=0,waiting=0;
@@ -104,6 +104,9 @@ final class Recovery {
                     }
                 });
                 count+=repaired[0];waiting+=repaired[1];
+                // Retire only exact app-owned empty pending destinations or
+                // journals whose rows are already missing/published.
+                waiting+=ClipStore.reconcilePending(c);
                 File[] files=c.getNoBackupFilesDir().listFiles((dir,n)->n.startsWith("capture-")&&n.endsWith(".rec"));
                 if(files!=null&&files.length>0){
                     yielding=false;
@@ -118,7 +121,7 @@ final class Recovery {
                 }
             }catch(IOException|RuntimeException e){waiting++;}
             finally{
-                status=(count>0?count+" recovered in Movies. ":"")+(waiting>0?waiting+" pending. Check free space and reopen to retry.":"");
+                status=(count>0?count+" recovered in Movies. ":"")+(waiting>0?waiting+" pending. Files were retained. Check free space and reopen to retry.":"");
                 busy=false;yielding=false;generation++;
             }
         },"Clip recovery").start();
@@ -130,15 +133,15 @@ final class Recovery {
             String name=in.readUTF(),uri=in.readUTF();int angle=in.readInt();
             MediaFormat video=format(in),audio=in.readBoolean()?format(in):null;
             ClipStore out=new ClipStore(c);
-            if(Build.VERSION.SDK_INT>=29&&uri.startsWith(ClipStore.COLLECTION.toString()+"/")){
+            if(Build.VERSION.SDK_INT>=29&&!uri.isEmpty()){
+                if(!ClipStore.validAddress(uri))throw new IOException("Invalid recovery reference");
                 Uri original=Uri.parse(uri);
-                try(Cursor cur=c.getContentResolver().query(original,new String[]{DISPLAY_NAME,IS_PENDING,OWNER_PACKAGE_NAME},null,null,null)){
-                    if(cur!=null&&cur.moveToFirst()&&name.equals(cur.getString(0))&&c.getPackageName().equals(cur.getString(2))){
-                        if(cur.getInt(1)==0){f.delete();return false;}
-                        if(Profiles.prefs(c).contains("publish."+name))throw new IOException("Publication pending");
-                        out.uri=original;out.name=name;
-                    }
-                }
+                int state=ClipStore.rowState(c,original,name);
+                if(state==ClipStore.OWN_PUBLISHED){f.delete();return false;}
+                if(state==ClipStore.OWN_PENDING){
+                    if(ClipStore.hasPublication(c,name,original))throw new IOException("Publication pending");
+                    out.uri=original;out.name=name;
+                }else if(state!=ClipStore.MISSING)throw new IOException("Cannot verify recovery row");
             }
             if(!space(c,out.uri==null?f.length():0))throw new IOException("Free space needed");
             MediaMuxer mux=null;boolean good=false;
@@ -164,7 +167,7 @@ final class Recovery {
                 if(mux!=null)try{mux.release();}catch(RuntimeException ignored){}
                 if(!good){if(name.equals(out.name))out.close();else out.discard();}
             }
-            out.publish();f.delete();return true;
+            try{out.publish();f.delete();return true;}finally{out.endSession();}
         }
     }
 }

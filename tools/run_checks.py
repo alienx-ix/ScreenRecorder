@@ -4,7 +4,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parent.parent
-package = "com.hakunaalabs.screenrecorder.prototype"
+package = "com.hakunaalabs.screenrecorder.studio"
 relative = Path(*package.split("."))
 main = root / "app/src/main/java" / relative
 test = root / "app/src/test/java" / relative

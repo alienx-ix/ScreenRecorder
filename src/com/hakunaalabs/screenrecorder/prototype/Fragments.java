@@ -27,8 +27,30 @@ final class Fragments {
     }
     static final class Config {
         int w,h,angle,fps;
+        int primaries,transfer,matrix,range;
+        long reorderHintUs;
         boolean hevc;
         byte[] video,audio;
+    }
+    // Android public MediaFormat -> ISO/IEC 14496-12 nclx values. Do not
+    // guess an unspecified or vendor-specific value. nclx has no unknown-range
+    // flag, so require a complete recognized triple before writing the box.
+    static void color(Config c,int standard,int transfer,int range){
+        switch(standard){
+            case 1: c.primaries=1;c.matrix=1;break;      // BT.709
+            case 2: c.primaries=5;c.matrix=6;break;      // BT.601 PAL
+            case 4: c.primaries=6;c.matrix=6;break;      // BT.601 NTSC
+            case 6: c.primaries=9;c.matrix=9;break;      // BT.2020 nonconstant
+            default: c.primaries=c.matrix=0;
+        }
+        switch(transfer){
+            case 1: c.transfer=8;break;                 // Linear
+            case 3: c.transfer=1;break;                 // SDR video, AOSP ISO mapping
+            case 6: c.transfer=16;break;                // ST2084
+            case 7: c.transfer=18;break;                // HLG
+            default: c.transfer=0;
+        }
+        c.range=range==1||range==2?range:0;
     }
     static int start(byte[] a,int p,int n){
         for(int i=p+2;i<n;){
@@ -88,13 +110,164 @@ final class Fragments {
         }
         return Arrays.copyOf(d.array(),d.position());
     }
+    // Inspect the decoder configuration once. An explicit zero leaves the
+    // normal path unchanged. A valid AVC SPS without an explicit restriction
+    // can allow reorder; use a bounded conservative DPB allowance. Invalid
+    // or unsupported SPS syntax is not proof of zero. A structurally usable
+    // configuration with a real SPS NAL but unknown depth gets the same
+    // conservative guard; a broken record is left to existing validation.
+    // No parsing error can fail a recording setup.
+    static int configReorderDepth(boolean hevc,byte[] config){
+        if(config==null||config.length<(hevc?23:7)||config.length>262144||config[0]!=1||
+                (config[hevc?21:4]&3)!=3)return -1;
+        try{
+            int p=hevc?23:6,groups=hevc?config[22]&255:1,best=-1;
+            for(int g=0;g<groups;g++){
+                int count;
+                boolean sps;
+                if(hevc){sps=(config[p++]&63)==33;count=u16(config,p);p+=2;}
+                else {sps=true;count=config[5]&31;}
+                if(count>256)return -1;
+                for(int i=0;i<count;i++){
+                    int n=u16(config,p);p+=2;
+                    if(n<=0||n>config.length-p)return -1;
+                    if(sps){
+                        if(hevc?(n<13||((config[p]>>>1)&63)!=33):(n<4||(config[p]&31)!=7))return -1;
+                        int order;
+                        try{order=hevc?hevcOrder(config,p,n):avcOrder(config,p,n);}
+                        catch(RuntimeException malformed){order=-1;}
+                        // An unknown SPS may be the active one in a multi-SPS
+                        // record. Never treat missing evidence as low-delay.
+                        best=Math.max(best,order<0?16:order);
+                    }
+                    p+=n;
+                }
+            }
+            return best;
+        }catch(RuntimeException invalid){return -1;}
+    }
+    private static int u16(byte[] a,int p){
+        return ((a[p]&255)<<8)|(a[p+1]&255);
+    }
+    private static final class SpsBits {
+        final byte[] rbsp;int bit,limit;
+        SpsBits(byte[] a,int p,int n,int header){
+            if(n<=header||n>65535||p<0||n>a.length-p)throw new IllegalArgumentException();
+            rbsp=new byte[n-header];int zeros=0,k=0;
+            for(int i=p+header;i<p+n;i++){
+                int b=a[i]&255;
+                if(zeros>=2&&b==3){
+                    if(i+1>=p+n||(a[i+1]&255)>3)throw new IllegalArgumentException();
+                    zeros=0;continue;
+                }
+                rbsp[k++]=a[i];zeros=b==0?zeros+1:0;
+            }
+            limit=k*8;
+        }
+        int bits(int n){
+            if(n<0||n>30||n>limit-bit)throw new IllegalArgumentException();
+            int v=0;while(n-->0){v=(v<<1)|((rbsp[bit>>>3]>>>(7-(bit&7)))&1);bit++;}return v;
+        }
+        void skip(int n){if(n<0||n>limit-bit)throw new IllegalArgumentException();bit+=n;}
+        boolean flag(){return bits(1)!=0;}
+        int ue(){
+            int zeros=0;
+            while(!flag()){if(++zeros>29)throw new IllegalArgumentException();}
+            return ((1<<zeros)-1)+bits(zeros);
+        }
+        int bounded(int max){int value=ue();if(value>max)throw new IllegalArgumentException();return value;}
+        int se(){int v=ue();return (v&1)==0?-(v/2):(v+1)/2;}
+        void trailing(){
+            if(!flag())throw new IllegalArgumentException();
+            while(bit<limit)if(flag())throw new IllegalArgumentException();
+        }
+    }
+    private static int avcOrder(byte[] a,int p,int n){
+        if((a[p]&31)!=7)return -1;
+        SpsBits b=new SpsBits(a,p,n,1);
+        int profile=b.bits(8);int constraints=b.bits(8);b.skip(8);b.bounded(31);
+        switch(profile){
+            case 100:case 110:case 122:case 244:case 44:case 83:case 86:
+            case 118:case 128:case 134:case 135:case 138:case 139:case 144:
+                int chroma=b.bounded(3);if(chroma==3)b.skip(1);
+                b.bounded(6);b.bounded(6);b.skip(1);
+                if(b.flag())for(int j=0;j<(chroma==3?12:8);j++){
+                    if(b.flag()){
+                        int last=8,next=8;
+                        for(int k=0;k<(j<6?16:64);k++){
+                            if(next!=0)next=(last+b.se())&255;
+                            if(next!=0)last=next;
+                        }
+                    }
+                }
+                break;
+            case 66:case 77:case 88:break;
+            default:return -1;
+        }
+        b.bounded(12);int poc=b.bounded(2);
+        if(poc==0)b.bounded(12);
+        else if(poc==1){
+            b.skip(1);b.se();b.se();int cycle=b.bounded(255);
+            while(cycle-->0)b.se();
+        }
+        b.bounded(32);b.skip(1);b.ue();b.ue();
+        if(!b.flag())b.skip(1);b.skip(1);
+        if(b.flag())for(int j=0;j<4;j++)b.ue();
+        if(!b.flag()){b.trailing();return avcUnspecifiedDepth(profile,constraints);}
+        if(b.flag()&&b.bits(8)==255)b.skip(32);
+        if(b.flag())b.skip(1);
+        if(b.flag()){b.skip(4);if(b.flag())b.skip(24);}
+        if(b.flag()){b.ue();b.ue();}
+        if(b.flag())b.skip(65);
+        boolean nal=b.flag();if(nal)avcHrd(b);
+        boolean vcl=b.flag();if(vcl)avcHrd(b);
+        if(nal||vcl)b.skip(1);
+        b.skip(1);
+        if(!b.flag()){b.trailing();return avcUnspecifiedDepth(profile,constraints);}
+        b.skip(1);for(int j=0;j<4;j++)b.ue();
+        int order=b.bounded(16),buffer=b.bounded(16);b.trailing();
+        return order<=buffer?order:-1;
+    }
+    private static int avcUnspecifiedDepth(int profile,int constraints){
+        // AVC Annex E infers zero for these constraint-set-3 profiles.
+        // Otherwise the inferred limit is MaxDpbFrames (at most sixteen).
+        if((constraints&16)!=0&&(profile==44||profile==86||profile==100||
+                profile==110||profile==122||profile==244))return 0;
+        return 16;
+    }
+    private static void avcHrd(SpsBits b){
+        int cpb=b.bounded(31)+1;b.skip(8);
+        while(cpb-->0){b.ue();b.ue();b.skip(1);}
+        b.skip(20);
+    }
+    private static int hevcOrder(byte[] a,int p,int n){
+        if(n<3||((a[p]>>>1)&63)!=33)return -1;
+        SpsBits b=new SpsBits(a,p,n,2);
+        b.skip(4);int layers=b.bits(3);if(layers>6)return -1;
+        b.skip(1);b.skip(96);
+        int profiles=0,levels=0;
+        for(int i=0;i<layers;i++){if(b.flag())profiles|=1<<i;if(b.flag())levels|=1<<i;}
+        if(layers>0)b.skip((8-layers)*2);
+        for(int i=0;i<layers;i++){if((profiles&(1<<i))!=0)b.skip(88);if((levels&(1<<i))!=0)b.skip(8);}
+        b.bounded(15);int chroma=b.bounded(3);if(chroma==3)b.skip(1);
+        b.ue();b.ue();
+        if(b.flag())for(int j=0;j<4;j++)b.ue();
+        b.bounded(8);b.bounded(8);b.bounded(12);
+        int first=b.flag()?0:layers,best=0;
+        for(int i=first;i<=layers;i++){
+            int buffer=b.bounded(15),order=b.bounded(15);b.ue();
+            if(order>buffer)return -1;
+            best=Math.max(best,order);
+        }
+        return best;
+    }
     final Boxes boxes=new Boxes();
     final ByteBuffer b=boxes.b;
     final FileChannel file;
     final Config c;
     final Index index=new Index();
     int sequence;
-    long firstAt=-1,validEnd;
+    long firstAt=-1,validEnd,negativeVideoOffsets;
     final CRC32 crc=new CRC32();
     final ByteBuffer[] group=new ByteBuffer[3];
     boolean gather=true;
@@ -126,6 +299,17 @@ final class Fragments {
     boolean broken;
     Fragments(FileChannel file,Config c,long token)throws IOException{
         this.file=file;this.c=c;
+        // A reported or previously observed exact-profile reorder condition
+        // lets us start the bounded decode lead before any frame is written.
+        long hint=c.reorderHintUs;
+        if(hint<=0){
+            int depth=configReorderDepth(c.hevc,c.video);
+            if(depth>0)hint=Math.max(100000,depth*1000000L/Math.max(1,c.fps));
+        }
+        if(hint>0){
+            video.streamReorder=true;
+            video.backward=Math.min(500000,hint);
+        }
         int f=boxes.box("ftyp");b.putInt(type("iso6")).putInt(0).putInt(type("iso6")).putInt(type("isom")).putInt(type("mp41")).putInt(type("dash"));boxes.end(f);
         int tag=boxes.box("free");b.putLong(MAGIC).putLong(token);boxes.zero(16);boxes.end(tag);
         int moov=boxes.box("moov"),mvhd=boxes.box("mvhd");
@@ -171,6 +355,12 @@ final class Fragments {
             boxes.zero(16);b.putShort((short)c.w).putShort((short)c.h).putInt(72<<16).putInt(72<<16).putInt(0).putShort((short)1);
             boxes.zero(32);b.putShort((short)24).putShort((short)-1);
             int extra=boxes.box(c.hevc?"hvcC":"avcC");b.put(c.video);boxes.end(extra);
+            if(c.primaries>0&&c.transfer>0&&c.matrix>0&&c.range>0){
+                int colr=boxes.box("colr");
+                b.putInt(type("nclx")).putShort((short)c.primaries).putShort((short)c.transfer)
+                    .putShort((short)c.matrix).put((byte)(c.range==1?0x80:0));
+                boxes.end(colr);
+            }
         }
         boxes.end(entry);boxes.end(stsd);
         for(String name:new String[]{"stts","stsc","stsz","stco"}){
@@ -192,10 +382,35 @@ final class Fragments {
         int used,count;
         final long[] pts=new long[MAX],dts=new long[MAX];
         final int[] sizes=new int[MAX],flags=new int[MAX];
-        long end,previous=-1;
-        boolean reorder;
+        long end,previous=-1,maxInput=-1,backward=0;
+        boolean reorder,streamReorder;
         private int[] shortPrefixes;
-        Track(boolean sound){this.sound=sound;data=new byte[sound?16384:262144];view=ByteBuffer.wrap(data);}
+        long keyAnchor=-1;
+        // Decode-only fence. A future reference can cross an arbitrary idle
+        // interval while older B pictures are still outstanding. Keep only
+        // timestamps here, never a queue of compressed frames. This state
+        // spans flushes, unlike the sample arrays.
+        long[] history;
+        int cursor,available,fenceLeft;
+        boolean fencedFragment;
+        long decodeInput(long time){
+            if(sound||!streamReorder)return time;
+            if(keyAnchor==time){available=fenceLeft=0;return time;} // closed random access
+            if(maxInput>=0 && time-maxInput>400000)fenceLeft=16;
+            if(fenceLeft==0)return time;
+            // A rolling window also bounds the lead on repeated stalls.
+            if(available==0)cursor=0;
+            long fence=available<16?(available==0?maxInput:history[0]):history[cursor];
+            history[cursor]=maxInput;
+            cursor=(cursor+1)&15;
+            if(available<16)available++;
+            if(--fenceLeft==0)available=0;
+            fencedFragment=true;
+            // Stay inside signed trun composition range even on very long
+            // static screens. Only the decode schedule moves, never the PTS.
+            return Math.max(time-(Integer.MAX_VALUE-500000L),Math.min(time,fence));
+        }
+        Track(boolean sound){this.sound=sound;if(!sound)history=new long[16];data=new byte[sound?16384:262144];view=ByteBuffer.wrap(data);}
         void ensure(int n)throws IOException{
             if(n>LIMIT+131072)throw new IOException("Encoded packet exceeds buffer limit");
             if(n>data.length){
@@ -252,34 +467,96 @@ final class Fragments {
                     }
                 }
             }
+            if(!sound&&count==0&&key&&streamReorder){
+                // Avoid scheduling an actual random-access point hundreds of ms
+                // before its presentation position. Closed points cannot have
+                // leading pictures. Open IRAPs can: keep the full earlier decode
+                // schedule unless a prior presentation boundary is available.
+                // Scan only key packets after normalization; ordinary capture
+                // (without evidence of reordering) remains byte-identical.
+                for(int at=from;at+4<to;){
+                    int length=get(data,at);
+                    if(length<=0||length>to-at-4)break;
+                    int nal=c.hevc?(data[at+4]>>>1)&63:data[at+4]&31;
+                    if(!c.hevc&&nal==5){keyAnchor=time;break;}
+                    if(c.hevc&&(nal==18||nal==20)){keyAnchor=time;break;}
+                    if(c.hevc&&nal>=16&&nal<=21&&maxInput>=0&&maxInput<time){
+                        // Previous GOP's highest input PTS, rather than the
+                        // IRAP PTS, bounds the start without assuming no RASL/RADL.
+                        keyAnchor=maxInput+1;break;
+                    }
+                    // Don't infer random access from a later NAL after an ordinary VCL.
+                    if(c.hevc?nal<32:nal>=1&&nal<=5)break;
+                    at+=4+length;
+                }
+            }
             if(count>0&&time<pts[count-1])reorder=true;
-            pts[count]=dts[count]=time;sizes[count]=to-from;
+            dts[count]=decodeInput(time);
+            maxInput=Math.max(maxInput,time);
+            pts[count]=time;sizes[count]=to-from;
             flags[count++]=key||sound?0x02000000:0x01010000;used=to;
         }
-        int traf(long next){
+        int traf(long next)throws IOException{
             if(count==0)return -1;
             if(reorder)Arrays.sort(dts,0,count);
-            for(int i=0;i<count;i++){dts[i]=Math.max(dts[i],previous+1);previous=dts[i];}
+            // Only reordered video receives an earlier decode schedule. The
+            // encoded presentation timestamps are retained in composition offsets.
+            // Use a limited lead to absorb reorder across fragment boundaries.
+            long step=Math.max(1,SCALE/Math.max(1,c.fps));
+            long lead=!sound&&streamReorder?Math.min(500000,Math.max(Math.max(100000,12*step),backward+4*step)):0;
+            for(int i=0;i<count;i++){
+                long stamp=Math.max(0,dts[i]-lead);
+                if(i==0&&count==1&&keyAnchor>=0)stamp=Math.max(stamp,keyAnchor);
+                dts[i]=Math.max(stamp,previous+1);previous=dts[i];
+            }
             int traf=boxes.box("traf"),head=boxes.box("tfhd");
             b.putInt(0x020000).putInt(sound?2:1);boxes.end(head);
             int tfdt=boxes.box("tfdt");b.putInt(1<<24).putLong(dts[0]);boxes.end(tfdt);
             int trun=boxes.box("trun");b.putInt(0x01000f01).putInt(count);int offset=b.position();b.putInt(0);
             for(int i=0;i<count;i++){
-                long delta=(i+1<count?dts[i+1]:next)-dts[i];
+                // At a fragment edge, next is a presentation timestamp,
+                // not a decode timestamp. Account for the same lead so a
+                // reordered final sample does not artificially extend duration.
+                long nextDecode=next<0?next:Math.max(0,next-lead);
+                // Flush can precede decodeInput for the first post-stall picture.
+                // Do not give its gap to the previous fragment as decode duration.
+                if(i+1==count && !sound && streamReorder &&
+                   ((fencedFragment && fenceLeft>0) || next-maxInput>400000))nextDecode=dts[i]+1;
+                long delta=(i+1<count?dts[i+1]:nextDecode)-dts[i];
                 if(delta<=0)delta=sound?21333:Math.max(1,SCALE/c.fps);
                 delta=Math.min(Integer.MAX_VALUE,delta);
-                b.putInt((int)delta).putInt(sizes[i]).putInt(flags[i]).putInt((int)(pts[i]-dts[i]));
-                end=Math.max(end,pts[i]+delta);
+                long composition=pts[i]-dts[i];
+                if(composition<Integer.MIN_VALUE||composition>Integer.MAX_VALUE)
+                    throw new IOException("Encoder timestamp order exceeds MP4 composition range. Saving complete fragments.");
+                if(!sound&&composition<0)negativeVideoOffsets++;
+                b.putInt((int)delta).putInt(sizes[i]).putInt(flags[i]).putInt((int)composition);
+                // A catch-up jump in decode time is not extra presentation
+                // duration. The movie end also includes the actual stop time.
+                end=Math.max(end,pts[i]+(fencedFragment?Math.min(delta,step):delta));
             }
             boxes.end(trun);boxes.end(traf);return offset;
         }
-        void clear(){count=used=0;reorder=false;}
+        void clear(){count=used=0;reorder=false;keyAnchor=-1;fencedFragment=false;}
     }
     void sample(boolean sound,boolean key,long time,ByteBuffer packet,long now)throws IOException{
         if(broken)throw new IOException("Fragment stream closed");
         if(time<0||packet.remaining()==0||packet.remaining()>LIMIT)throw new IOException("Invalid encoded packet");
         if(sound&&c.audio==null)return;
         if(!sound&&sequence==0&&video.count==0&&!key)throw new IOException("First frame must be sync");
+        // Recognize a backwards presentation sample before the existing
+        // fragment flush, including reordering across the boundary.
+        // A reordered-capable stream can emit a future reference picture
+        // across a sudden presentation gap before its earlier B pictures.
+        // Reserve the bounded lead before this packet can be flushed, not
+        // only after a backwards timestamp appears. No effect on a stream
+        // whose configuration says zero reorder and has not reordered.
+        if(!sound&&video.streamReorder&&video.maxInput>=0&&time>video.maxInput){
+            video.backward=Math.max(video.backward,Math.min(500000,time-video.maxInput));
+        }
+        if(!sound&&video.maxInput>=0&&time<video.maxInput){
+            video.streamReorder=true;
+            video.backward=Math.max(video.backward,video.maxInput-time);
+        }
         if((video.count>0||audio.count>0)&&(sequence>0||video.count>0)&&
             ((!sound&&key&&video.count>0)||video.count>=MAX||audio.count>=MAX||
             video.used+audio.used+packet.remaining()>(2<<20)||now-firstAt>=110||
@@ -333,6 +610,32 @@ final class Fragments {
             }
             end=finish;
         }
+        // A clean stop can hold a static last frame past the last flushed mdat.
+        // Trust that extra time only when all duration copies AND the original
+        // seek table describe exactly the CRC-verified media prefix.
+        void restoreHold(FileChannel in,ByteBuffer h,long mediaEnd)throws IOException{
+            if(count==0||pos[0]!=start||trackFields[0]==0||trackFields[1]==0)return;
+            long saved=readDuration(in,h,movie);
+            if(saved<=end||saved<=pts[count-1]||saved-pts[count-1]>0xffffffffL||
+                    readDuration(in,h,duration)!=saved)return;
+            for(int offset:trackFields)
+                if(offset!=0&&readDuration(in,h,offset)!=saved)return;
+            int bytes=40+12*count;
+            in.position(start-bytes);h.clear();h.limit(bytes);read(in,h);
+            if(h.getInt()!=bytes||h.getInt()!=type("sidx")||h.getInt()!=(1<<24)||
+               h.getInt()!=1||h.getInt()!=SCALE||h.getLong()!=pts[0]||
+               h.getLong()!=0||h.getInt()!=count)return;
+            for(int i=0;i<count;i++){
+                long size=(i+1<count?pos[i+1]:mediaEnd)-pos[i];
+                long span=(i+1<count?pts[i+1]:saved)-pts[i];
+                if(size<=0||span<=0||h.getInt()!=size||(h.getInt()&0xffffffffL)!=span||
+                        h.getInt()!=0x90000000)return;
+            }
+            end=saved;
+        }
+        private static long readDuration(FileChannel in,ByteBuffer h,int offset)throws IOException{
+            in.position(offset);h.clear();h.limit(8);read(in,h);return h.getLong();
+        }
         void finish(FileChannel file,long size)throws IOException{
             ByteBuffer header=ByteBuffer.allocate(INDEX);
             header.putLong(end);header.flip();file.position(movie);write(file,header);
@@ -351,6 +654,14 @@ final class Fragments {
                 if(fits){
                     header.flip();file.position(start-bytes);write(file,header);
                     header.clear();header.putInt(INDEX-bytes);header.flip();file.position(start-INDEX);write(file,header);
+                    // Each sidx entry spans multiple moofs. Leave a legal empty
+                    // box outside the indexed media so readers such as FFmpeg
+                    // 7.1 can discover the intervening fragments on seek.
+                    // Repair truncates to the last CRC-verified mdat before
+                    // rebuilding this footer. Never discard media on ENOSPC.
+                    header.clear();header.putInt(8).putInt(type("free"));header.flip();
+                    try{file.position(size);write(file,header);}
+                    catch(IOException noSpace){file.truncate(size);}
                 }
             }
             file.force(true);
@@ -404,8 +715,21 @@ final class Fragments {
             if((int)crc.getValue()!=expected||(count==0&&key<0))break;
             idx.add(pos,key,end);count++;pos+=m+8+length;
         }
-        if(progress!=null)progress.scanned(pos,size);
-        if(count>0){output.truncate(pos);idx.finish(output,pos);}
+        if(progress!=null){
+            // A verified trailing free box counts as scanned, never as media.
+            boolean trailer=false;
+            if(count>0&&size-pos==8){
+                input.position(pos);h.clear();h.limit(8);read(input,h);
+                trailer=h.getInt()==8&&h.getInt()==type("free");
+            }
+            progress.scanned(trailer?size:pos,size);
+        }
+        if(count>0){
+            // Skip the hint on a torn media tail. The sidx length also excludes
+            // a cut exactly on a prior fragment boundary.
+            if(size-pos<=8)idx.restoreHold(input,h,pos);
+            output.truncate(pos);idx.finish(output,pos);
+        }
         return count;
     }
 }

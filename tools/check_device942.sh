@@ -3,9 +3,9 @@ set -eu
 cd "$(dirname "$0")/.."
 o=$(mktemp -d)
 trap 'rm -rf "$o"' EXIT
-d=app/src/main/java/com/hakunaalabs/screenrecorder/prototype
+d=app/src/main/java/com/hakunaalabs/screenrecorder/studio
 cat >"$o/StatusTest.java" <<'JAVA'
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 class StatusTest {
  static int checks;
  static void verify(boolean b){if(!b)throw new AssertionError(checks); checks++;}
@@ -30,4 +30,4 @@ class StatusTest {
 JAVA
 cp="$ANDROID_HOME/platforms/android-36/android.jar"
 javac -cp "$cp" -d "$o" "$o"/StatusTest.java "$d"/{DeviceStatus,Policy}.java
-java -cp "$o:$cp" com.hakunaalabs.screenrecorder.prototype.StatusTest
+java -cp "$o:$cp" com.hakunaalabs.screenrecorder.studio.StatusTest

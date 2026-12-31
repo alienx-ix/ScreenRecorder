@@ -1,3 +1,17 @@
+# v0.2.44 (48)
+- Protect reordered video timestamps across long stalls in the recovery writer. See V0244-VALIDATION.md.
+
+# v0.2.41 (45)
+- Bounded reordered-video decode schedule, unchanged genuine PTS, exact-profile compatibility hint, signed-offset fallback report.
+- Late-writer ownership guard and completion reporting.
+- Added reordered-media, no-B comparison, fallback and lifecycle regressions.
+
+# v0.2.40 (44)
+- Smart optimize OFF ignores historical performance and passive learning; preserve compatibility and safety.
+- Selected-first automatic Custom verification with one fallback and bounded opened-picker checks.
+- Recovery MP4 preserves known complete color metadata; pending-storage lifecycle and publication guards.
+- Report-only reordered timestamp compatibility warning; experimental muxer timing rewrite withheld to preserve known-good seeking.
+
 # v0.2.35 • See [current validation and package instructions](V0235-VALIDATION.md). Entries below are historical.
 
 # 1MB Recorder v0.9.60 / 160
