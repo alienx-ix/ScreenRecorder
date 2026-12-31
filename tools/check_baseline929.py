@@ -12,8 +12,8 @@ stats=drain.index('pacing.add(sourcePts,arrivalUs);frames++;',apply)
 assert copy<defer<release<drain.index("writer.commitStaged();")<apply<stats
 assert drain.count('writer.stageVideo(codec.getOutputBuffer(index),info,pts);')==1
 assert drain.count('codec.releaseOutputBuffer(index,false);')==1
-assert 'settings.mode==Profiles.AUTO && !choice.rotated||settings.mode==Profiles.MAX||settings.mode==Profiles.QUALITY' in drain
-assert 'pacing.add(info.presentationTimeUs,dequeued);frames++;' in drain
+assert "pacing.add(" not in drain[:release]
+assert drain.count("pacing.add(")==1 and "motion.gap(" not in drain[:release]
 assert 'sourcePts-pacing.prev' in drain
 assert 'boolean deferredStats=false;' in drain
 assert 'if(end){videoEnded=true' in drain

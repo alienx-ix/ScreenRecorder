@@ -1,3 +1,5 @@
+v0.2.36: v0.2.35 complete-source exact copy UI/algorithm/measured-route/foreground-impact/rotation-recheck/thermal/crash-recovery/settings/custom/report; only package prototype (install-over v0.2.34), version 0.2.36/40, label 1MB Recorder, prefs/action prototype, manual build/signing ours. No Compress-with-Femilaa button added. Source docs in docs/, tests in tools/. Phone test owed; not claimed smooth/perfect.
+
 v0.2.34: v0.2.33 complete-source exact copy UI/algorithm/thermal-consent/crash-recovery/fragmented-MP4/settings/custom/report; only package prototype (install-over v0.2.26), version 0.2.34/38, label 1MB Recorder, prefs/action prototype, manual build/signing ours. No Compress-with-Femilaa button added. Source docs in docs/, tests in tools/. Phone test owed; not claimed smooth/perfect.
 
 v0.2.26: ChatGPT v0.9.60 exact copy UI/algorithm/modes/settings/custom/report; only package prototype (install-over v0.2.25), version 0.2.26/30, prefs/action rename, manual build/signing ours. Auto/Quality/Max/Custom, minimum-60 hardware-only. Phone test owed; not claimed smooth.

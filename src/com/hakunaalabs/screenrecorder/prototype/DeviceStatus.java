@@ -49,9 +49,9 @@ final class DeviceStatus {
         return String.format(Locale.getDefault(),"%.1f GiB",bytes/1073741824.);
     }
     String warning(){
-        if(storage())return "Low storage. Free space before recording.";
         if(thermal>=5)return "Emergency heat. Recording is blocked until the phone cools.";
-        if(thermal==4)return "Critical heat. Cooling is recommended. Tap Record to review 480p at 30 fps.";
+        if(thermal==4)return "Critical heat. Let your phone cool or review the 30 fps option.";
+        if(storage())return "Low storage. Free space before recording.";
         if(thermal==3)return "High heat. Tap Record to review a lighter one-time setup.";
         if(saver)return "Battery saver may limit refresh rate and recording FPS.";
         if(thermal==2)return "Thermal pressure may reduce FPS during recording.";

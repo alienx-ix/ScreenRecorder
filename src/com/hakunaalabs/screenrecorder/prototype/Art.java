@@ -15,10 +15,23 @@ final class Art extends View {
     String number="";
     int state;
     Shader glow,button;
+    private float[] majorTicks,minorTicks;
     Art(Context c,int kind,int color) {
         super(c);this.kind=kind;this.color=color;
         p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
         if(kind==RECORD){
+            majorTicks=new float[12*4];minorTicks=new float[60*4];
+            int a=0,b=0;
+            for(int i=0;i<72;i++){
+                boolean major=i%6==0;
+                float[] points=major?majorTicks:minorTicks;
+                int j=major?a:b;
+                double angle=Math.toRadians(5*i);
+                float x=(float)Math.sin(angle),y=-(float)Math.cos(angle);
+                points[j]=100+x*89;points[j+1]=100+y*89;
+                points[j+2]=100+x*(major?81:85);points[j+3]=100+y*(major?81:85);
+                if(major)a+=4;else b+=4;
+            }
             glow=new RadialGradient(100,100,99,new int[]{0x70ff463a,0x30fa5349,0x00ff5745},new float[]{0,.58f,1},Shader.TileMode.CLAMP);
             button=new LinearGradient(80,38,115,161,0xffff7967,0xffee3f3d,Shader.TileMode.CLAMP);
         }
@@ -83,11 +96,8 @@ final class Art extends View {
             case CHECK: stroke(color,2.3f);line(canvas,4,12,10,18);line(canvas,10,18,20,6);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
-                for(int i=0;i<72;i++) {
-                    boolean major=i%6==0;
-                    stroke(major?0xff945452:0xff553639,major?1.9f:1.35f);
-                    line(canvas,100,11,100,major?19:15);canvas.rotate(5,100,100);
-                }
+                stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);
+                stroke(0xff945452,1.9f);canvas.drawLines(majorTicks,p);
                 stroke(0xffb04842,1.3f);canvas.drawCircle(100,100,70,p);
                 if(state==2 && progress>0) {
                     stroke(0xffffad9d,4);

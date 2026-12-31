@@ -18,6 +18,8 @@ final class AudioWorker extends Thread {
     volatile boolean signal;
     final Policy.AudioClock clock=new Policy.AudioClock();
     final byte[] mixed=new byte[N*4];
+    final ShortBuffer pcm=ByteBuffer.wrap(mixed).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+    int inputWaits;
     AudioRecord mic,system;
     MediaCodec aac;
     long outputPts=-1;
@@ -91,17 +93,29 @@ final class AudioWorker extends Thread {
         }
         ByteBuffer b=aac.getInputBuffer(index);
         b.clear();
-        int peaks=0;
-        for(int i=0;i<2*frames;i++){
-            int voice=i/2<m?mono[i/2]:0;
-            int sound=i<d?stereo[i]:0;
-            // 5/9 + 4/9 provides headroom without clipping two loud inputs.
-            int sample=(m>0 && d>0)?(voice*5+sound*4)/9:voice+sound;
-            mixed[2*i]=(byte)sample;
-            mixed[2*i+1]=(byte)(sample>>8);
-            peaks|=sample;
+        if(m==0&&d==2*frames){
+            // Stereo playback already has the AAC channel layout.
+            pcm.clear();pcm.put(stereo,0,d);
+            if(!signal)for(int i=0;i<d;i++)if(stereo[i]!=0){signal=true;break;}
+        }else if(d==0&&m==frames){
+            for(int i=0;i<m;i++){
+                int v=mono[i],k=i*4;
+                mixed[k]=mixed[k+2]=(byte)v;mixed[k+1]=mixed[k+3]=(byte)(v>>8);
+                if(v!=0)signal=true;
+            }
+        }else{
+            int peaks=0;
+            for(int i=0;i<2*frames;i++){
+                int voice=i/2<m?mono[i/2]:0;
+                int sound=i<d?stereo[i]:0;
+                // 5/9 + 4/9 provides headroom without clipping two loud inputs.
+                int sample=(m>0 && d>0)?(voice*5+sound*4)/9:voice+sound;
+                mixed[2*i]=(byte)sample;
+                mixed[2*i+1]=(byte)(sample>>8);
+                peaks|=sample;
+            }
+            if(peaks!=0)signal=true;
         }
-        if(peaks!=0)signal=true;
         b.put(mixed,0,4*frames);
         aac.queueInputBuffer(index,0,frames*4,pts,0);
     }
@@ -172,7 +186,8 @@ final class AudioWorker extends Thread {
                     if(now-lastRead<28 || (gotMic<N && gotDevice<2*N)){
                         if(service.paused||seen!=service.segment)continue;
                         if(now-lastRead>1200)throw new IOException("Audio timeout");
-                        SystemClock.sleep(7);continue;
+                        inputWaits++;
+                        SystemClock.sleep(Policy.pcmWait(gotMic,gotDevice,mic!=null,system!=null,now-lastRead));continue;
                     }
                 }
                 // Bound the time one stalled input can hold back a healthy

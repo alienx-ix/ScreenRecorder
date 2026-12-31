@@ -486,7 +486,30 @@ final class Policy {
         return result;
     }
 
+    // A forecast can defer exploratory work, never rate-limit or deny capture.
+    static volatile long forecastAt;
+    static final class Forecast {
+        int near;
+        boolean watch;
+        float peak=-1;
+        boolean sample(float value){
+            if(!Float.isFinite(value)||value<0){near=0;return watch=false;}
+            peak=Math.max(value,peak);
+            near=value>=.85f?Math.min(2,near+1):0;
+            if(value>=1||near>=2)watch=true;
+            else if(value<.75f)watch=false;
+            return watch;
+        }
+    }
+    static boolean recentForecast(long now,long then){
+        return then>0&&then<=now&&now-then<120000;
+    }
     static class Candidate {
+        double motion95,motion99;
+        boolean tailMeasured(){
+            return actualTail944&&liveLong931&&liveMeasured>0&&liveMeasured<=rate*1.15&&
+                motion95>0&&motion99>=motion95&&Double.isFinite(motion99);
+        }
         int w,h,rate,level,bits,minBits,nominalEdge;
         double qualityRatio=1.;
         boolean hardware,rotated,probe,shapeListed939;
@@ -639,6 +662,35 @@ final class Policy {
                 actual944(p,current.rate)>=current.rate*.98&&p.autoStability934>=.98)return p;
         }
         return current;
+    }
+    // Preserve the previous leader unless comparable moving clips show
+    // equal or faster cadence with less jitter, or an equivalent direct path.
+    static <T extends Candidate> T measuredRoute(List<T> routes,T prior,boolean codecAuto){
+        if(prior==null||!prior.tailMeasured()||!prior.hardware)return prior;
+        T best=prior;
+        for(T q:routes){
+            if(q==prior||!q.tailMeasured()||!safeDirect944(q,prior.rate)||
+               q.rate!=prior.rate||q.w!=prior.w||q.h!=prior.h||
+               q.blockedMask!=0||q.detailCooldown931||q.configured<0&&q.preferred<0||
+               q.bits<prior.bits||q.qualityRatio<prior.qualityRatio||
+               !codecAuto&&q.hevc()!=prior.hevc()||
+               q.liveMeasured<best.liveMeasured||q.liveStability<best.liveStability||
+               q.motion95>best.motion95||q.motion99>best.motion99||
+               best.benchKnown&&(!q.benchKnown||q.benchRetention<best.benchRetention||q.benchJank>best.benchJank))continue;
+            if(best.rotated||q.motion99<=best.motion99*.92||q.liveMeasured>=best.liveMeasured*1.03||
+               lowerImpact(q,best))best=q;
+        }
+        return best;
+    }
+    static boolean orientationChanged(int w,int h,int newW,int newH){
+        return w>0&&h>0&&newW>0&&newH>0&&w!=h&&newW!=newH&&(w>h)!=(newW>newH);
+    }
+    // Only compare foreground benchmark evidence at the SAME capture target.
+    // Do not infer energy use from codec type or a capability declaration.
+    static boolean lowerImpact(Candidate p,Candidate base){
+        return p.benchKnown&&base.benchKnown&&p.benchFps>=base.benchFps&&
+            p.benchRetention>=base.benchRetention&&p.benchJank<=base.benchJank&&
+            (p.benchJank+.015<=base.benchJank||p.benchRetention>=base.benchRetention+.03);
     }
     static boolean preferDirect(Candidate proposed,Candidate top){
         return top.rotated&&proposed.hardware&&!proposed.rotated&&!proposed.benchImpact&&trusted(proposed)&&
@@ -1772,6 +1824,14 @@ final class Policy {
         return Math.max(last<0?0:last+19333L,proposed);
     }
 
+    // At 48 kHz a 1024-frame AAC block spans 21.33 ms. Wake early for
+    // partially filled buffers, and never extend the mixed-source timeout.
+    static int pcmWait(int mic,int stereo,boolean hasMic,boolean hasDevice,long elapsed){
+        int missing=Math.max(hasMic?1024-mic:0,hasDevice?1024-stereo/2:0);
+        if(elapsed<0||elapsed>=21||missing<=0)return 7;
+        int wait=Math.min(14,Math.max(3,missing/48-2));
+        return (int)Math.min(wait,Math.max(3,21-elapsed));
+    }
     static final class AudioClock {
         long anchor=-1, samples, last=-1;
         int corrections;

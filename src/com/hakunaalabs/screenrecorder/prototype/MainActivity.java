@@ -134,7 +134,7 @@ public final class MainActivity extends Activity {
         record=put(root,new Art(this,RECORD,RED),diameter,diameter,3,0);
         record.setContentDescription("Start recording");record.setFocusable(true);record.setOnClickListener(v->tap());
         heading=put(root,center("Tap to record",24,WHITE,true),-1,-2,0,0);
-        heading.setLetterSpacing(-.025f);
+        heading.setLetterSpacing(-.025f);heading.setFontFeatureSettings("tnum");
         hint=put(root,center("",13,SUB,false),-1,-2,7,0);
         banner=put(root,center("",13,GREEN,false),-1,-2,12,0);
         banner.setPadding(d(10),d(10),d(10),d(10));banner.setBackground(shape(PANEL,12));
@@ -191,7 +191,7 @@ public final class MainActivity extends Activity {
         historyBox=put(root,box(true),-1,-2,16,0);
         LinearLayout recent=row(historyBox,48);
         historyTitle=put(recent,text("Recordings",18,WHITE,true),0,-2,0,1);
-        TextView more=add(recent,center("View all",13,RED,true),78,44);
+        TextView more=add(recent,center("View all",13,RED,true),78,48);
         click(more,v->{showAll=!showAll;galleryPage=0;more.setText(showAll?"Show less":"View all");loadClips();});
         more.setTag("more");
         clipList=add(historyBox,box(true),-1,-2);
@@ -249,6 +249,7 @@ public final class MainActivity extends Activity {
                 changed|=settings.mode==MAX&&settings.nativeFirst&&snapshot.load()==3&&current.hz!=screen.hz;
                 boolean rescan=settings.mode==CUSTOM&&(current.maxHz!=screen.maxHz||current.width!=screen.width||current.height!=screen.height||customTooHot()&&snapshot.thermal<3);
                 screen=current;device=snapshot;
+                if(snapshot.thermal>=5)Policy.emergencyGate.ready(snapshot.thermal,SystemClock.elapsedRealtime());
                 if(rescan)scheduleSetup();
                 if(settings.mode!=CUSTOM&&tuning==null&&(changed||
                     decision.startsWith("Recent recording")&&SystemClock.elapsedRealtime()-lastPlan>=30000))preparePreset();
@@ -266,15 +267,20 @@ public final class MainActivity extends Activity {
         boolean constrained=!warning.isEmpty();
         int color=s.thermal>=4||s.storage()?RED:s.thermal>=3?0xffff985b:
             constrained||s.thermal>0?0xffffca74:s.thermal<0?SUB:GREEN;
-        String title=s.storage()?"Storage low":s.thermal>=5?"Cooling required":s.thermal==4?"Critical heat":s.thermal>=3?"High thermal pressure":
+        String title=s.thermal>=5?"Cooling required":s.thermal==4?"Critical heat":s.storage()?"Storage low":s.thermal>=3?"High thermal pressure":
             s.saver?"Battery saver":s.low?"Memory pressure":s.thermal==2?"Moderate heat":
             constrained?"Recording target limited":s.thermal==1?"Device warm":s.thermal<0?"Device status":settings.mode==CUSTOM?"Device status":"Device ready";
         String metrics=(s.temp==Integer.MIN_VALUE?"":"Battery "+s.battery()+"   ·   ")+
             (s.thermal<0?"Thermal N/A":s.heat()+" thermal");
-        deviceTitle.setText(title);deviceTitle.setTextColor(color);deviceDot.setBackground(shape(color,5));
-        GradientDrawable g=shape(PANEL,17);g.setStroke(d(1),(color&0xffffff)|0x38000000);
-        deviceCard.setBackground(g);deviceLine.setText(metrics);
-        deviceWarning.setText(warning);deviceWarning.setVisibility(constrained?View.VISIBLE:View.GONE);
+        setLabel(deviceTitle,title);
+        if(paintedCardColor!=color){
+            paintedCardColor=color;
+            deviceTitle.setTextColor(color);deviceDot.setBackground(shape(color,5));
+            GradientDrawable g=shape(PANEL,17);g.setStroke(d(1),(color&0xffffff)|0x38000000);
+            deviceCard.setBackground(g);
+        }
+        setLabel(deviceLine,metrics);
+        setLabel(deviceWarning,warning);deviceWarning.setVisibility(constrained?View.VISIBLE:View.GONE);
         refreshDisplayStatus();
         deviceCard.setContentDescription(title+". "+metrics+". "+displayLine.getText()+". "+warning+" Tap for device details.");
     }
@@ -358,7 +364,7 @@ public final class MainActivity extends Activity {
     }
     String targetDescription() {
         if(device!=null&&device.thermal>=5)return "Let your phone cool down before recording";
-        if(device!=null&&device.thermal==4)return "480p · 30 fps only with your approval";
+        if(device!=null&&device.thermal==4)return Policy.lightSide227(Math.min(screen.width,screen.height))+"p · 30 fps with your approval";
         if(device!=null&&device.thermal==3)return "Lighter recording available with confirmation";
         if(settings.mode!=CUSTOM&&prepared!=null)return prepared;
         int edge=Math.min(screen.width,screen.height);
@@ -392,6 +398,14 @@ public final class MainActivity extends Activity {
         refresh();
     }
     int recoverySeen=-1;
+    String paintedBanner;
+    int paintedCardColor;
+    boolean recordStyle;
+    int drawnState=-1;
+    String drawnNumber="";
+    private void setLabel(TextView view,String value){
+        if(!value.contentEquals(view.getText()))view.setText(value);
+    }
     void refresh(){
         if(recoverySeen!=Recovery.generation){
             recoverySeen=Recovery.generation;
@@ -412,12 +426,16 @@ public final class MainActivity extends Activity {
         historyBox.setVisibility(idle?View.VISIBLE:View.GONE);
         String msg=RecorderService.message;
         banner.setVisibility(idle && !msg.isEmpty()?View.VISIBLE:View.GONE);
-        boolean saved=msg.startsWith("Saved");
-        if(saved){
-            String[] parts=msg.split("\n",3);
-            banner.setText(parts[0]+"  ›"+(parts.length>1?"\n"+parts[1]:"")+(parts.length>2&&!parts[2].startsWith("Auto motion")&&!parts[2].startsWith("Max motion")?"\n"+parts[2].split("\n",2)[0]:""));
-        }else banner.setText(msg);
-        banner.setBackground(shape(msg.startsWith("Saved  ")?0xff142e2b:0xff382027,14));banner.setTextColor(msg.startsWith("Saved  ")?GREEN:msg.isEmpty()?SUB:RED);
+        if(idle&&!msg.equals(paintedBanner)){
+            paintedBanner=msg;
+            boolean saved=msg.startsWith("Saved");
+            if(saved){
+                String[] parts=msg.split("\n",3);
+                banner.setText(parts[0]+"  ›"+(parts.length>1?"\n"+parts[1]:"")+(parts.length>2&&!parts[2].startsWith("Auto motion")&&!parts[2].startsWith("Max motion")?"\n"+parts[2].split("\n",2)[0]:""));
+            }else banner.setText(msg);
+            banner.setBackground(shape(msg.startsWith("Saved  ")?0xff142e2b:0xff382027,14));banner.setTextColor(msg.startsWith("Saved  ")?GREEN:msg.isEmpty()?SUB:RED);
+        }
+        if(idle)recordStyle=false;
         if(idle){
             if(waiting==0)minimize=false;
             updateCustomHome();
@@ -431,18 +449,23 @@ public final class MainActivity extends Activity {
             boolean unavailable=settings.mode==CUSTOM&&"Unavailable".equals(setupState);
             heading.setText(waiting>0?"Starting…":hot?(critical?"Cooling needed":"Review & record"):unavailable?"Review settings":"Tap to record");
             if(unavailable&&!hot)record.setContentDescription("Review unavailable settings");
-            hint.setText(Recovery.busy?Recovery.status:targetDescription());
+            if(waiting==0&&Recovery.blocking()){
+                status.setText("Recovering");status.setTextColor(SUB);status.setBackground(shape(PANEL,20));
+                heading.setText("Checking recordings");
+                record.setContentDescription("Checking recordings");
+            }
+            setLabel(hint,Recovery.busy?Recovery.status:targetDescription());
         } else {
-            record.setEnabled(true);
+            record.setEnabled(!s.stopping);
             boolean preparing=!s.running && !s.stopping;
             record.state=preparing && s.countdown>0?1:2;record.number=""+s.countdown;
-            record.setContentDescription(preparing?"Cancel countdown":"Stop recording");
-            status.setText(s.stopping?"Finishing":s.paused?"Paused":preparing?"Preparing":"●   Recording");
-            status.setBackground(shape(0xff382027,20));status.setTextColor(RED);
-            heading.setText(s.stopping?(s.began>0?"Saving video…":"Cancelling…"):preparing?"Tap to cancel":
+            record.setContentDescription(s.stopping?"Saving recording":preparing?"Cancel countdown":"Stop recording");
+            setLabel(status,s.stopping?"Finishing":s.paused?"Paused":preparing?"Preparing":"●   Recording");
+            if(!recordStyle){status.setBackground(shape(0xff382027,20));status.setTextColor(RED);recordStyle=true;}
+            setLabel(heading,s.stopping?(s.began>0?"Saving video…":"Cancelling…"):preparing?"Tap to cancel":
                     RecorderService.time(s.activeUs()/1000000));
-            pause.setText(s.paused?"Resume":"Pause");
-            hint.setText(preparing?"Switch to the app you want to record":s.details+
+            setLabel(pause,s.paused?"Resume":"Pause");
+            setLabel(hint,preparing?"Switch to the app you want to record":s.details+
                     (s.running && !s.paused?"\n"+s.liveFps+" encoded fps":"")+
                     (s.warning.isEmpty()?"":"\n"+s.warning));
             if(minimize && !s.stopping && (!s.lightOnce||s.running)){
@@ -450,8 +473,11 @@ public final class MainActivity extends Activity {
                 if(getSystemService(NotificationManager.class).areNotificationsEnabled())moveTaskToBack(true);
             }
         }
-        record.progress=idle || !s.running ? 0 : (s.activeUs()/1000000)%60;
-        record.invalidate();
+        long progress=idle || !s.running ? 0 : (s.activeUs()/1000000)%60;
+        if(record.progress!=progress||drawnState!=record.state||record.state==1&&!record.number.equals(drawnNumber)){
+            drawnState=record.state;drawnNumber=record.number;record.progress=progress;
+            record.invalidate();
+        }
     }
     @Override protected void onResume(){
         super.onResume();active=true;lastRead=0;
@@ -1108,8 +1134,8 @@ public final class MainActivity extends Activity {
                 new String[]{"Native first","Balanced"},settings.nativeFirst?0:1,i->settings.nativeFirst=i==0));
         option(content,"Advanced","",this::advancedSheet);
         option(content,"Diagnostics","",this::diagnosticsSheet);
-        option(content,"About","v0.2.34",()->sheet("1MB Recorder",
-            "Version 0.2.34  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+        option(content,"About","v0.2.36",()->sheet("1MB Recorder",
+            "Version 0.2.36  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
     }
     String recoveryLabel(){
         return MovieSink.enabled(this)?"Crash recovery on  ·  Fragmented MP4":"Crash recovery off  ·  Standard MP4";
@@ -1290,7 +1316,8 @@ public final class MainActivity extends Activity {
         SimpleDateFormat fmt=new SimpleDateFormat("d MMM, h:mm a",Locale.getDefault());
         for(int i=0;i<lim;i++){
             ClipStore.Clip clip=clips.get(i);
-            LinearLayout row=put(clipList,box(false),-1,76,i==0?0:9,0);row.setBackground(shape(PANEL,18));
+            LinearLayout row=put(clipList,box(false),-1,-2,i==0?0:9,0);
+            row.setMinimumHeight(d(76));row.setPadding(0,d(10),0,d(10));row.setBackground(shape(PANEL,18));
             space(row,13);Art play=icon(row,PLAY,RED,45);play.setBackground(shape(0xff3a242b,14));
             play.setPadding(d(11),0,d(11),0);
             space(row,13);

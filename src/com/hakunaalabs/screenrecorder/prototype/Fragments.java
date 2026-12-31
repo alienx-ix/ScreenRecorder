@@ -96,6 +96,32 @@ final class Fragments {
     int sequence;
     long firstAt=-1,validEnd;
     final CRC32 crc=new CRC32();
+    final ByteBuffer[] group=new ByteBuffer[3];
+    boolean gather=true;
+    int batches;
+    // The three buffers already contain the complete checksummed fragment.
+    // A short gather advances their positions. Finish only the unsent bytes.
+    private void sendFragment(long start)throws IOException{
+        int n=0;group[n++]=b;
+        if(video.used>0){video.view.clear();video.view.limit(video.used);group[n++]=video.view;}
+        if(audio.used>0){audio.view.clear();audio.view.limit(audio.used);group[n++]=audio.view;}
+        if(gather){
+            try{
+                if(file.write(group,0,n)>0)batches++;
+                else gather=false;
+            }catch(UnsupportedOperationException|IOException unsupported){
+                // Retry only if no bytes reached the file. Never append a duplicate prefix.
+                if(file.position()!=start)throw new IOException("Partial fragment write",unsupported);
+                for(int i=0;i<n;i++)group[i].rewind();
+                gather=false;
+            }
+        }
+        for(int i=0;i<n;i++){
+            if(group[i].hasRemaining())write(file,group[i]);
+            group[i]=null;
+        }
+        video.clear();audio.clear();
+    }
     final Track video=new Track(false),audio=new Track(true);
     boolean broken;
     Fragments(FileChannel file,Config c,long token)throws IOException{
@@ -168,6 +194,7 @@ final class Fragments {
         final int[] sizes=new int[MAX],flags=new int[MAX];
         long end,previous=-1;
         boolean reorder;
+        private int[] shortPrefixes;
         Track(boolean sound){this.sound=sound;data=new byte[sound?16384:262144];view=ByteBuffer.wrap(data);}
         void ensure(int n)throws IOException{
             if(n>LIMIT+131072)throw new IOException("Encoded packet exceeds buffer limit");
@@ -190,13 +217,38 @@ final class Fragments {
                 if(pos!=to){
                     pos=start(data,from,to);
                     if(pos!=from)throw new IOException("Unsupported NAL framing");
+                    // Expand 3-byte Annex B prefixes in one backwards pass.
+                    // Store only short prefix positions. Each payload byte moves at most once.
+                    int shortCount=0;
                     while(pos<to){
-                        if(data[pos+2]==1){
-                            ensure(to+1);System.arraycopy(data,pos+3,data,pos+4,to-pos-3);to++;
+                        int prefix=data[pos+2]==1?3:4;
+                        int payload=pos+prefix;
+                        if(payload>=to)throw new IOException("Empty NAL");
+                        int next=start(data,payload,to);
+                        if(next<=payload)throw new IOException("Empty NAL");
+                        if(prefix==3){
+                            if(shortCount>=131072)throw new IOException("Too many NAL units");
+                            if(shortPrefixes==null)shortPrefixes=new int[16];
+                            if(shortCount==shortPrefixes.length)shortPrefixes=Arrays.copyOf(shortPrefixes,shortCount*2);
+                            int len=next-payload;
+                            if(len>0xffffff)throw new IOException("Invalid NAL length");
+                            data[pos]=(byte)(len>>>16);data[pos+1]=(byte)(len>>>8);data[pos+2]=(byte)len;
+                            shortPrefixes[shortCount++]=pos;
+                        }else put(data,pos,next-payload);
+                        pos=next;
+                    }
+                    if(shortCount>0){
+                        ensure(to+shortCount);
+                        int end=to;
+                        // Short NAL lengths must exclude subsequent 4-byte units.
+                        // Their first three prefix bytes can hold a temporary length.
+                        for(int i=shortCount-1;i>=0;i--){
+                            int at=shortPrefixes[i],length=((data[at]&255)<<16)|((data[at+1]&255)<<8)|(data[at+2]&255);
+                            System.arraycopy(data,at+3,data,at+4+i,end-at-3);
+                            put(data,at+i,length);
+                            end=at;
                         }
-                        int next=start(data,pos+4,to);
-                        if(next<=pos+4)throw new IOException("Empty NAL");
-                        put(data,pos,next-pos-4);pos=next;
+                        to+=shortCount;
                     }
                 }
             }
@@ -221,10 +273,7 @@ final class Fragments {
             }
             boxes.end(trun);boxes.end(traf);return offset;
         }
-        void send()throws IOException{
-            if(used>0){view.clear();view.limit(used);write(file,view);}
-            count=used=0;reorder=false;
-        }
+        void clear(){count=used=0;reorder=false;}
     }
     void sample(boolean sound,boolean key,long time,ByteBuffer packet,long now)throws IOException{
         if(broken)throw new IOException("Fragment stream closed");
@@ -261,7 +310,7 @@ final class Fragments {
         crc.update(video.data,0,video.used);crc.update(audio.data,0,audio.used);
         b.putInt(off-12,(int)crc.getValue());
         b.putInt(8+video.used+audio.used).putInt(type("mdat"));
-        b.flip();write(file,b);video.send();audio.send();
+        b.flip();sendFragment(pos);
         validEnd=file.position();sequence++;index.add(pos,key,Math.max(video.end,audio.end));
         firstAt=-1;broken=false;
 

@@ -56,6 +56,25 @@ with tempfile.TemporaryDirectory() as tmp:
  static void await(java.util.function.BooleanSupplier ok)throws Exception{
  for(int i=0;i<1000&&!ok.getAsBoolean();i++)Thread.sleep(2);check(ok.getAsBoolean());}
  public static void main(String[]args)throws Exception{
+ AudioWorker pcmTest=new AudioWorker(new RecorderService(),null,new Writer(),3);
+ pcmTest.aac=new MediaCodec();
+ java.lang.reflect.Method encode=AudioWorker.class.getDeclaredMethod("encode",short[].class,int.class,short[].class,int.class,int.class);
+ encode.setAccessible(true);
+ java.util.Random rng=new java.util.Random(235);
+ short[] mono=new short[1024],stereo=new short[2048];
+ for(int call=0;call<600;call++){
+   for(int j=0;j<2048;j++){stereo[j]=(short)rng.nextInt();if(j<1024)mono[j]=(short)rng.nextInt();}
+   int frames=1+rng.nextInt(1024);
+   int m=call%4==0?0:call%4==3?frames/2:frames;
+   int dev=call%4==1?0:2*frames;
+   encode.invoke(pcmTest,mono,m,stereo,dev,frames);
+   for(int i=0;i<frames*2;i++){
+     int mic=i/2<m?mono[i/2]:0,sys=i<dev?stereo[i]:0;
+     int expected=m>0&&dev>0?(mic*5+sys*4)/9:mic+sys;
+     check(pcmTest.mixed[2*i]==(byte)expected&&pcmTest.mixed[2*i+1]==(byte)(expected>>8));
+   }
+ }
+ System.out.println("PASS 600 PCM blocks byte-identical to previous mixer, including partial and negative samples");
  for(int mode=1;mode<=3;mode++){
  RecorderService s=new RecorderService();AudioWorker w=new AudioWorker(s,null,new Writer(),mode);w.setDaemon(true);w.start();
  for(int i=0;i<50;i++){

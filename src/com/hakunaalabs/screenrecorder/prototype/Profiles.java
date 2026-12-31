@@ -226,9 +226,13 @@ final class Profiles {
         prefs(c).edit().putFloat(key+".fps",(float)fps).remove(key+".stability").putLong(key+".at",System.currentTimeMillis()).apply();
     }
     static void rememberSmoothMotion(Context c,Screen screen,Settings s,Choice p,double average,double stability){
+        rememberSmoothMotion(c,screen,s,p,average,stability,0,0);
+    }
+    static void rememberSmoothMotion(Context c,Screen screen,Settings s,Choice p,double average,double stability,double p95,double p99){
         if(s.mode==CUSTOM||!p.hardware||average<=0)return;
         String key=realKey(screen,s,p);
         prefs(c).edit().putFloat(key+".fps",(float)average).putFloat(key+".stability",(float)stability)
+                .putFloat(key+".motion95",(float)p95).putFloat(key+".motion99",(float)p99)
                 .putLong(key+".at",System.currentTimeMillis()).putBoolean(key+".short919",false).apply();
     }
     static void rememberShortMotion(Context c,Screen screen,Settings s,Choice p,double fps,double stability){
@@ -444,6 +448,10 @@ final class Profiles {
                     liveStability=Math.max(.60,Math.min(1.,pref.getFloat(real+".stability",1f)));
                     liveLong931=!pref.getBoolean(real+".short919",false);
                     actualTail944=liveLong931&&pref.contains(real+".stability");
+                    if(actualTail944){
+                        motion95=pref.getFloat(real+".motion95",0);
+                        motion99=pref.getFloat(real+".motion99",0);
+                    }
                 }
             }
             if(s.mode==AUTO){
@@ -672,7 +680,15 @@ final class Profiles {
     }
     static Plan list(Context c, Settings s, Screen screen){return list(c,s,screen,false);}
     static Plan list(Context c, Settings s, Screen screen,boolean tuning) {
-        return list(c,s,screen,tuning,s.mode==AUTO);
+        Plan base=list(c,s,screen,tuning,s.mode==AUTO);
+        if(tuning||s.mode==CUSTOM||!s.autoOptimize||base.candidates.isEmpty())return base;
+        Choice lead=base.candidates.get(0);
+        if(lead==base.discovery||lead==base.detailTrial)return base;
+        Choice measured=Policy.measuredRoute(base.candidates,lead,s.effectiveCodec()==0);
+        if(measured==lead)return base;
+        List<Choice> order=new ArrayList<>(base.candidates);
+        order.remove(measured);order.add(0,measured);
+        return new Plan(order,base.all,base.diagnostics+"\nMeasured Direct · same dimensions and target, prior route retained. "+measured.description(),base.discovery,base.detailTrial);
     }
     static Plan list(Context c,Settings s,Screen screen,boolean tuning,boolean enforceSmooth) {
         boolean impact=lowImpact(c,screen,s);
@@ -842,6 +858,8 @@ final class Profiles {
                 balanced=all.isEmpty()?null:all.get(0);
             }
             boolean recentPressure=Policy.recent942(System.currentTimeMillis(),prefs(c).getLong(screen.key(s)+".pressureAt",0));
+            boolean forecast=Policy.recentForecast(now942,Policy.forecastAt);
+            if(forecast)diagnostic.append("\nRecent thermal forecast · Auto trials deferred.");
             boolean adaptive=!tuning&&s.autoOptimize&&Policy.adaptiveRoute921(s.route)&&s.load==0&&!recentPressure;
             Choice winner=adaptive?Policy.autoLeader944(all,balanced,target):balanced;
             if(!tuning&&s.autoOptimize&&Policy.adaptiveRoute921(s.route))
@@ -857,7 +875,7 @@ final class Profiles {
             diagnostic.append("\nAuto unified plan · ").append(measured).append(" qualifying local Direct measurements.");
             if(winner!=null)diagnostic.append("\nSelected ").append(winner.description()).append(Policy.actual944(winner,target)>0?" · measured cadence and detail":" · capability/fallback estimate");
             long lastTrial=prefs(c).getLong(autoTrialSession934(screen,s),0),now=System.currentTimeMillis();
-            if(adaptive&&winner!=null&&Policy.actual944(winner,target)>0){
+            if(!forecast&&adaptive&&winner!=null&&Policy.actual944(winner,target)>0){
                 if(lastTrial>0&&now>=lastTrial&&now-lastTrial<180000L)
                     diagnostic.append("\nNext profile checks temporarily cooled down.");
                 else{
@@ -866,10 +884,10 @@ final class Profiles {
                         diagnostic.append("\nOne bounded automatic Direct trial: ").append(detailTrial.description()).append("; selected profile remains fallback.");}
                     else diagnostic.append("\nNo eligible improvement trial (fresh motion, exact codec, prior results or capability constraints).");
                 }
-            }else if(fresh942&&winner!=null&&Policy.adaptiveRoute921(s.route)){
+            }else if(!forecast&&fresh942&&winner!=null&&Policy.adaptiveRoute921(s.route)){
                 discovery=Policy.retry942(discover,winner,target,false);
             }
-            if(discovery==null&&detailTrial==null&&Policy.actual944(winner,target)==0&&
+            if(!forecast&&discovery==null&&detailTrial==null&&Policy.actual944(winner,target)==0&&
                !tuning&&s.autoOptimize&&s.load==0&&!recentPressure&&
                (prefs(c).getLong(smartKey(screen,s)+".discovery921",0)<=0||
                 now-prefs(c).getLong(smartKey(screen,s)+".discovery921",0)>=300000L))
