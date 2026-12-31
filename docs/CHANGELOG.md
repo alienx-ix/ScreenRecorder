@@ -1,3 +1,27 @@
+# v0.2.49 (53) — Honest live estimates and reliable first-open Custom checks
+
+- Separate estimated setup from previous and last saved targets.
+- Preserve open Custom picker on same-scope refresh; reconcile committed statuses, bounded continuation and same-sheet retry.
+- No recording engine, codec/rate ranking, MP4, recovery, or permission change.
+
+# v0.2.48 (52) — Optional background reliability
+
+- Advanced background reliability sheet: read-only app battery optimization, Android background restriction and Battery Saver statuses.
+- Optional system settings shortcuts with safe fallback, no additional permission or automated exemption, unavailable during recording/saving.
+- No capture engine, FPS, profile, bitrate, format, storage or thermal changes.
+
+# v0.2.47 (51) — interrupted finalization and resume guards
+
+- Preserve verified static idle checkpoint on unknown encoder/storage failure; defer a broken fragment with an outstanding hold to safe recovery.
+- Reject old pre-resume sync pictures in known monotonic clock domain; preserve relative clock and confirmed reset handling.
+- Keep capture engine, codec, resolution, quality, bitrate, and background foreground-service architecture unchanged.
+
+# v0.2.46 (50)
+- Preserve externally stopped recordings, idle resumes and crash checkpoints. Longer static holds use a 100 kHz video clock. See V0246-VALIDATION.md.
+
+# v0.2.45 (49)
+- Resolve idle video sample durations from the next decode clock or the verified stop time. See V0245-VALIDATION.md.
+
 # v0.2.44 (48)
 - Protect reordered video timestamps across long stalls in the recovery writer. See V0244-VALIDATION.md.
 

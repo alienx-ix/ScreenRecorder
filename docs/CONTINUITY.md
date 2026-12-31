@@ -1,4 +1,4 @@
-# v0.2.43 • See [current validation and package instructions](V0243-VALIDATION.md). Entries below are historical.
+# v0.2.49 • See [current validation and package instructions](V0249-VALIDATION.md). Entries below are historical.
 
 # 0.9.1 — continuity fixes and device feedback
 

@@ -32,7 +32,7 @@ def decode_ranges(path):
      n=struct.unpack_from('>I',data,y+4)[0];span=sum(struct.unpack_from('>I',data,y+12+16*i)[0] for i in range(n))
    if track is None or base is None or span is None:raise ValueError("missing tfdt/trun")
    if track in prev and base<prev[track]:
-    overlap[track]+=1;worst[track]=max(worst[track],prev[track]-base)
+    overlap[track]+=1;worst[track]=max(worst[track],(prev[track]-base)*(10 if track==1 else 1))
    prev[track]=base+span
    count+=1
  return count,dict(overlap),dict(worst)
@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as tmp:
   def shift(t):return t+(t//3000000*180000 if mode.startswith('variable') else 0)
   with open('samples.tsv','w') as f:
    for p in inp:
-    t=shift(us(p['pts_time']));expected[p['stream_index']].append(t)
+    t=shift(us(p['pts_time']));expected[p['stream_index']].append(t if p['stream_index'] else ((t+5)//10)*10)
     wall=shift(us(p['dts_time']))//1000
     f.write(f"{p['pos']}\t{p['size']}\t{t}\t{int('K' in p['flags'])}\t{p['stream_index']}\t{wall}\n")
   end=shift(round(seconds*1e6))

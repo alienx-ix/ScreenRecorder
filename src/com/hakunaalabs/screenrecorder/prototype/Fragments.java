@@ -9,6 +9,10 @@ import java.util.zip.CRC32;
 /** One sequential payload stream. Only the writer thread touches this class. */
 final class Fragments {
     static final int SCALE=1000000, INDEX=65536, LIMIT=16<<20, MAX=256;
+    // Movie and audio clocks stay in microseconds. Absolute video rounding
+    // avoids cumulative drift and gives a 32-bit duration nearly 12 hours.
+    static final int UNIT=10;
+    static long ticks(long us,int unit){return (us+unit/2)/unit;}
     static final long MAGIC=0x314d425245433239L;
     private static int type(String t){
         return t.charAt(0)<<24|t.charAt(1)<<16|t.charAt(2)<<8|t.charAt(3);
@@ -264,6 +268,35 @@ final class Fragments {
     final Boxes boxes=new Boxes();
     final ByteBuffer b=boxes.b;
     final FileChannel file;
+    final long session;
+    private final ByteBuffer mark=ByteBuffer.allocate(40);
+    private long markedAt,markedEnd;
+    private int markedSequence;
+    private int markSlot;
+    // Two checksummed slots in reserved free space, outside the duration
+    // map and largest possible sidx. Only the writer moves the file cursor.
+    boolean checkpoint(long activeUs)throws IOException{
+        if(broken||sequence==0||hold.pos<0||activeUs<=index.end||
+           activeUs-markedAt<2000000L||activeUs-video.maxInput<1000000L)return false;
+        mark.clear();mark.putInt(0x484c4432).putLong(session).putLong(validEnd)
+            .putInt(sequence).putLong(activeUs).putInt(0);
+        crc.reset();crc.update(mark.array(),0,36);mark.putInt((int)crc.getValue());mark.flip();
+        long old=file.position();
+        try{file.position(index.start-INDEX+32+40*markSlot);write(file,mark);}
+        finally{file.position(old);}
+        markSlot^=1;markedAt=activeUs;markedEnd=validEnd;markedSequence=sequence;return true;
+    }
+    static long checkpointEnd(FileChannel input,ByteBuffer h,Index idx,long token,long pos,int count,CRC32 crc)throws IOException{
+        input.position(idx.start-INDEX+32);h.clear();h.limit(80);read(input,h);
+        long best=idx.end;
+        for(int off=0;off<=40;off+=40){
+            crc.reset();crc.update(h.array(),off,36);
+            if(h.getInt(off)==0x484c4432 && h.getLong(off+4)==token &&
+               h.getLong(off+12)==pos && h.getInt(off+20)==count &&
+               h.getInt(off+36)==(int)crc.getValue())best=Math.max(best,h.getLong(off+24));
+        }
+        return best;
+    }
     final Config c;
     final Index index=new Index();
     int sequence;
@@ -296,9 +329,35 @@ final class Fragments {
         video.clear();audio.clear();
     }
     final Track video=new Track(false),audio=new Track(true);
+    // The final video sample of an idle flush is already durable before
+    // its successor exists. Resolve just its four-byte duration on the
+    // writer thread. Keep the immutable fallback under the fragment CRC.
+    static final int HOLD=0x484f4c44;
+    static final class Hold {
+        final ByteBuffer word=ByteBuffer.allocate(4);
+        long pos=-1,stamp;
+        int unit=UNIT;
+        int current,fallback;
+        void set(long at,long dts,int value,int original){
+            pos=at;stamp=dts;current=value;fallback=original;
+        }
+        void resolve(FileChannel ch,long next)throws IOException{
+            if(pos<0)return;
+            long span=ticks(next,unit)-ticks(stamp,unit);
+            int value=span>0?(int)Math.min(0xffffffffL,span):fallback;
+            if(value!=current){
+                long restore=ch.position();
+                word.clear();word.putInt(value);word.flip();
+                try{ch.position(pos);write(ch,word);}
+                finally{ch.position(restore);}
+            }
+            pos=-1;
+        }
+    }
+    final Hold hold=new Hold();
     boolean broken;
     Fragments(FileChannel file,Config c,long token)throws IOException{
-        this.file=file;this.c=c;
+        this.file=file;this.c=c;session=token;
         // A reported or previously observed exact-profile reorder condition
         // lets us start the bounded decode lead before any frame is written.
         long hint=c.reorderHintUs;
@@ -338,7 +397,7 @@ final class Fragments {
         b.putInt(sound?0:c.w<<16).putInt(sound?0:c.h<<16);boxes.end(tkhd);
         int mdia=boxes.box("mdia"),mdhd=boxes.box("mdhd");
         index.trackFields[sound?3:1]=b.position()+24;
-        b.putInt(1<<24).putLong(0).putLong(0).putInt(SCALE).putLong(0).putShort((short)0x55c4).putShort((short)0);boxes.end(mdhd);
+        b.putInt(1<<24).putLong(0).putLong(0).putInt(sound?SCALE:SCALE/UNIT).putLong(0).putShort((short)0x55c4).putShort((short)0);boxes.end(mdhd);
         int hdlr=boxes.box("hdlr");b.putLong(0).putInt(type(sound?"soun":"vide"));boxes.zero(13);boxes.end(hdlr);
         int minf=boxes.box("minf"),mh=boxes.box(sound?"smhd":"vmhd");b.putInt(sound?0:1);boxes.zero(sound?4:8);boxes.end(mh);
         int dinf=boxes.box("dinf"),dref=boxes.box("dref");b.putInt(0).putInt(1);
@@ -408,7 +467,7 @@ final class Fragments {
             fencedFragment=true;
             // Stay inside signed trun composition range even on very long
             // static screens. Only the decode schedule moves, never the PTS.
-            return Math.max(time-(Integer.MAX_VALUE-500000L),Math.min(time,fence));
+            return Math.max(time-(Integer.MAX_VALUE*(long)UNIT-500000L),Math.min(time,fence));
         }
         Track(boolean sound){this.sound=sound;if(!sound)history=new long[16];data=new byte[sound?16384:262144];view=ByteBuffer.wrap(data);}
         void ensure(int n)throws IOException{
@@ -483,7 +542,7 @@ final class Fragments {
                     if(c.hevc&&nal>=16&&nal<=21&&maxInput>=0&&maxInput<time){
                         // Previous GOP's highest input PTS, rather than the
                         // IRAP PTS, bounds the start without assuming no RASL/RADL.
-                        keyAnchor=maxInput+1;break;
+                        keyAnchor=ticks(maxInput,UNIT)*UNIT+UNIT;break;
                     }
                     // Don't infer random access from a later NAL after an ordinary VCL.
                     if(c.hevc?nal<32:nal>=1&&nal<=5)break;
@@ -507,11 +566,11 @@ final class Fragments {
             for(int i=0;i<count;i++){
                 long stamp=Math.max(0,dts[i]-lead);
                 if(i==0&&count==1&&keyAnchor>=0)stamp=Math.max(stamp,keyAnchor);
-                dts[i]=Math.max(stamp,previous+1);previous=dts[i];
+                dts[i]=sound?Math.max(stamp,previous+1):Math.max(ticks(stamp,UNIT)*UNIT,previous<0?0:previous+UNIT);previous=dts[i];
             }
             int traf=boxes.box("traf"),head=boxes.box("tfhd");
             b.putInt(0x020000).putInt(sound?2:1);boxes.end(head);
-            int tfdt=boxes.box("tfdt");b.putInt(1<<24).putLong(dts[0]);boxes.end(tfdt);
+            int tfdt=boxes.box("tfdt");b.putInt(1<<24).putLong(sound?dts[0]:dts[0]/UNIT);boxes.end(tfdt);
             int trun=boxes.box("trun");b.putInt(0x01000f01).putInt(count);int offset=b.position();b.putInt(0);
             for(int i=0;i<count;i++){
                 // At a fragment edge, next is a presentation timestamp,
@@ -521,15 +580,16 @@ final class Fragments {
                 // Flush can precede decodeInput for the first post-stall picture.
                 // Do not give its gap to the previous fragment as decode duration.
                 if(i+1==count && !sound && streamReorder &&
-                   ((fencedFragment && fenceLeft>0) || next-maxInput>400000))nextDecode=dts[i]+1;
+                   ((fencedFragment && fenceLeft>0) || next-maxInput>400000))nextDecode=dts[i]+UNIT;
                 long delta=(i+1<count?dts[i+1]:nextDecode)-dts[i];
                 if(delta<=0)delta=sound?21333:Math.max(1,SCALE/c.fps);
-                delta=Math.min(Integer.MAX_VALUE,delta);
-                long composition=pts[i]-dts[i];
+                long units=sound?delta:Math.max(1,ticks(delta,UNIT));
+                units=Math.min(0xffffffffL,units);
+                long composition=sound?pts[i]-dts[i]:ticks(pts[i],UNIT)-dts[i]/UNIT;
                 if(composition<Integer.MIN_VALUE||composition>Integer.MAX_VALUE)
                     throw new IOException("Encoder timestamp order exceeds MP4 composition range. Saving complete fragments.");
                 if(!sound&&composition<0)negativeVideoOffsets++;
-                b.putInt((int)delta).putInt(sizes[i]).putInt(flags[i]).putInt((int)composition);
+                b.putInt((int)units).putInt(sizes[i]).putInt(flags[i]).putInt((int)composition);
                 // A catch-up jump in decode time is not extra presentation
                 // duration. The movie end also includes the actual stop time.
                 end=Math.max(end,pts[i]+(fencedFragment?Math.min(delta,step):delta));
@@ -577,7 +637,16 @@ final class Fragments {
         b.clear();int moof=boxes.box("moof"),mfhd=boxes.box("mfhd");
         b.putInt(0).putInt(sequence+1);boxes.end(mfhd);
         int v=video.traf(nextVideo),a=audio.traf(nextAudio);
+        int pending=-1;
+        if(v>=0){
+            hold.resolve(file,video.dts[0]);
+            // The trun data-offset word precedes 16-byte sample entries.
+            // Normal video-triggered flushes already know the next timestamp.
+            if(nextVideo<0 || (video.streamReorder && nextVideo-video.maxInput>400000))
+                pending=v+4+(video.count-1)*16;
+        }
         int check=boxes.box("free");
+        if(pending>=0)b.putInt(HOLD).putInt(b.getInt(pending)).putLong(video.maxInput);
         b.putLong(key).putLong(Math.max(video.end,audio.end)).putInt(0);
         boxes.end(check);boxes.end(moof);
         int off=b.position()+8;
@@ -588,19 +657,49 @@ final class Fragments {
         b.putInt(off-12,(int)crc.getValue());
         b.putInt(8+video.used+audio.used).putInt(type("mdat"));
         b.flip();sendFragment(pos);
+        if(pending>=0)hold.set(pos+pending,video.previous,b.getInt(pending),b.getInt(pending));
         validEnd=file.position();sequence++;index.add(pos,key,Math.max(video.end,audio.end));
         firstAt=-1;broken=false;
 
     }
-    void finish(long end)throws IOException{
+    void finish(long end)throws IOException{finish(end,true);}
+    void finish(long end,boolean explicitBoundary)throws IOException{
         flush(end,-1,0);
         if(sequence==0)throw new IOException("No complete fragment");
         file.truncate(validEnd);
-        if(!broken)index.end=Math.max(index.end,end);
+        // A failed fragment write may already have resolved the preceding
+        // mutable duration from uncommitted data. Do not publish that prefix
+        // with a lost checkpoint: let checksum-based pending recovery restore
+        // the last verified fragment and matching clock record.
+        if(broken&&markedSequence==sequence&&markedEnd==validEnd&&markedAt>index.end&&
+                (!explicitBoundary||end>=markedAt))
+            throw new IOException("Interrupted fragment finalization; recover the verified recording.");
+        if(!broken){
+            long stop=Math.max(end,index.end);
+            // An interrupted writer can still publish a valid prefix. Use only
+            // an actually committed checkpoint for this exact prefix, as repair
+            // does, rather than discarding a proven interval of static video.
+            if(!explicitBoundary&&hold.pos>=0&&markedSequence==sequence&&markedEnd==validEnd)
+                stop=Math.max(stop,markedAt);
+            // A known earlier stop must not be extended by a stale time slot,
+            // including if this finalized file is later repaired.
+            if(explicitBoundary&&markedAt>stop){
+                long old=file.position();
+                try{file.position(index.start-INDEX+32);write(file,ByteBuffer.allocate(80));file.force(true);}
+                finally{file.position(old);}
+            }
+            index.end=Math.max(index.end,stop);
+            // A reordered track may already include a decode lead. Avoid
+            // adding that lead to the final frame's presentation duration.
+            if(hold.pos>=0 && video.streamReorder && stop>video.maxInput)
+                stop=hold.stamp+(stop-video.maxInput);
+            hold.resolve(file,stop);
+        }
         index.finish(file,validEnd);
     }
     static final class Index {
-        int start,movie,duration,count;
+        int start,movie,duration,count,unit=UNIT;
+        long tick(long us){return ticks(us,unit);}
         final int[] trackFields=new int[4];
         long end;
         final long[] pts=new long[5400],pos=new long[5400];
@@ -616,18 +715,18 @@ final class Fragments {
         void restoreHold(FileChannel in,ByteBuffer h,long mediaEnd)throws IOException{
             if(count==0||pos[0]!=start||trackFields[0]==0||trackFields[1]==0)return;
             long saved=readDuration(in,h,movie);
-            if(saved<=end||saved<=pts[count-1]||saved-pts[count-1]>0xffffffffL||
+            if(saved<=end||saved<=pts[count-1]||tick(saved)-tick(pts[count-1])>0xffffffffL||
                     readDuration(in,h,duration)!=saved)return;
             for(int offset:trackFields)
-                if(offset!=0&&readDuration(in,h,offset)!=saved)return;
+                if(offset!=0&&readDuration(in,h,offset)!=(offset==trackFields[1]?tick(saved):saved))return;
             int bytes=40+12*count;
             in.position(start-bytes);h.clear();h.limit(bytes);read(in,h);
             if(h.getInt()!=bytes||h.getInt()!=type("sidx")||h.getInt()!=(1<<24)||
-               h.getInt()!=1||h.getInt()!=SCALE||h.getLong()!=pts[0]||
+               h.getInt()!=1||h.getInt()!=SCALE/unit||h.getLong()!=tick(pts[0])||
                h.getLong()!=0||h.getInt()!=count)return;
             for(int i=0;i<count;i++){
                 long size=(i+1<count?pos[i+1]:mediaEnd)-pos[i];
-                long span=(i+1<count?pts[i+1]:saved)-pts[i];
+                long span=tick(i+1<count?pts[i+1]:saved)-tick(pts[i]);
                 if(size<=0||span<=0||h.getInt()!=size||(h.getInt()&0xffffffffL)!=span||
                         h.getInt()!=0x90000000)return;
             }
@@ -640,14 +739,14 @@ final class Fragments {
             ByteBuffer header=ByteBuffer.allocate(INDEX);
             header.putLong(end);header.flip();file.position(movie);write(file,header);
             header.rewind();file.position(duration);write(file,header);
-            for(int o:trackFields)if(o!=0){header.rewind();file.position(o);write(file,header);}
+            for(int o:trackFields)if(o!=0){header.clear();header.putLong(o==trackFields[1]?tick(end):end);header.flip();file.position(o);write(file,header);}
             if(count>0){
                 int bytes=40+12*count;
                 header.clear();header.putInt(bytes).putInt(type("sidx")).putInt(1<<24)
-                    .putInt(1).putInt(SCALE).putLong(pts[0]).putLong(0).putInt(count);
+                    .putInt(1).putInt(SCALE/unit).putLong(tick(pts[0])).putLong(0).putInt(count);
                 boolean fits=true;
                 for(int i=0;i<count;i++){
-                    long n=(i+1<count?pos[i+1]:size)-pos[i],dt=(i+1<count?pts[i+1]:end)-pts[i];
+                    long n=(i+1<count?pos[i+1]:size)-pos[i],dt=tick(i+1<count?pts[i+1]:end)-tick(pts[i]);
                     if(n<=0||n>Integer.MAX_VALUE||dt<=0||dt>0xffffffffL){fits=false;break;}
                     header.putInt((int)n).putInt((int)dt).putInt(0x90000000);
                 }
@@ -691,7 +790,13 @@ final class Fragments {
             if(o!=0&&(o<idx.movie+8||o>idx.duration-8))throw new IOException("Invalid duration field");
             idx.trackFields[i]=o;
         }
+        if(idx.trackFields[1]<8)throw new IOException("Missing video clock");
+        input.position(idx.trackFields[1]-4);h.clear();h.limit(4);read(input,h);
+        int scale=h.getInt();
+        if(scale!=SCALE && scale!=SCALE/UNIT)throw new IOException("Invalid video clock");
+        idx.unit=SCALE/scale;
         long pos=idx.start;int count=0;
+        Hold pending=new Hold();pending.unit=idx.unit;long pendingPts=-1;
         long checkpoint=pos;
         if(progress!=null)progress.scanned(0,size);
         while(pos+8<=size){
@@ -702,6 +807,24 @@ final class Fragments {
             int length=h.getInt(m)-8,expected=h.getInt(m-4);
             long key=h.getLong(m-20),end=h.getLong(m-12);
             if(h.getInt(m+4)!=type("mdat")||h.getInt(20)!=count+1||length<=0||length>LIMIT+1048576||pos+m+8+length>size)break;
+            // Only a validated v245 marker permits a mutable duration.
+            // Use the original value for CRC, then reconstruct from verified
+            // track clocks. Older files keep their exact original CRC rules.
+            boolean video=m>=132 && h.getInt(28)==type("traf") &&
+                h.getInt(36)==type("tfhd") && h.getInt(44)==1 &&
+                h.getInt(52)==type("tfdt") && h.getInt(72)==type("trun");
+            boolean mutable=video && m>=148 && h.getInt(m-44)==44 &&
+                h.getInt(m-40)==type("free") && h.getInt(m-36)==HOLD;
+            long base=video?h.getLong(60):0,last=base,maxPts=mutable?h.getLong(m-28):0;
+            int slot=-1,original=0,observed=0;
+            if(mutable){
+                int n=h.getInt(80);
+                if(n<1||n>MAX||88+16*n>m-44||h.getInt(68)!=20+16*n)break;
+                slot=88+16*(n-1);
+                for(int i=88;i<slot;i+=16)last+=h.getInt(i)&0xffffffffL;
+                observed=h.getInt(slot);original=h.getInt(m-32);
+                h.putInt(slot,original);
+            }
             crc.reset();crc.update(h.array(),0,m-4);
             int remaining=length;
             while(remaining>0){
@@ -713,6 +836,8 @@ final class Fragments {
                 }
             }
             if((int)crc.getValue()!=expected||(count==0&&key<0))break;
+            if(video)pending.resolve(output,base*idx.unit);
+            if(mutable){pending.set(pos+slot,last*idx.unit,observed,original);pendingPts=maxPts;}
             idx.add(pos,key,end);count++;pos+=m+8+length;
         }
         if(progress!=null){
@@ -728,6 +853,9 @@ final class Fragments {
             // Skip the hint on a torn media tail. The sidx length also excludes
             // a cut exactly on a prior fragment boundary.
             if(size-pos<=8)idx.restoreHold(input,h,pos);
+            if(pending.pos>=0 && idx.unit==UNIT)
+                idx.end=checkpointEnd(input,h,idx,token,pos,count,crc);
+            pending.resolve(output,pending.stamp+(idx.end-pendingPts));
             output.truncate(pos);idx.finish(output,pos);
         }
         return count;

@@ -49,6 +49,12 @@ final class CustomScan958 {
         if(e.state==UNAVAILABLE&&fresh(now,e.at,NEGATIVE_MS))return UNAVAILABLE;
         return UNCHECKED;
     }
+    static boolean samePicker(String oldScope,String oldTuple,String scope,String tuple){
+        return oldScope!=null&&oldTuple!=null&&oldScope.equals(scope)&&oldTuple.equals(tuple);
+    }
+    static boolean continuePicker(int batch,int incomplete,int settled,boolean exhausted,boolean hot){
+        return batch<3&&incomplete>0&&settled>0&&exhausted&&!hot;
+    }
     static long delay(int result,int retries){
         return result!=UNCHECKED||retries>=2?-1:retries==0?500:1400;
     }

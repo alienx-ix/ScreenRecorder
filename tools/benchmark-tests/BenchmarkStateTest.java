@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 
 public final class BenchmarkStateTest {
     static int checks;

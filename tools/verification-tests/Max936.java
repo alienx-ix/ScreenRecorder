@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import java.util.*;
 public class Max936 {
  static int n;

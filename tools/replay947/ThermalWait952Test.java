@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 public final class ThermalWait952Test {
  static int n;
  static void check(boolean value,String why){if(!value)throw new AssertionError(why);n++;}

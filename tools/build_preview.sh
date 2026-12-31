@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 s=Path(sys.argv[1]).read_text()
 s=s.replace('<manifest ', '<manifest package="'+sys.argv[3]+'" ',1)
-s=s.replace('${recorderLabel}', '1MB Recorder 0.2.44 Test')
+s=s.replace('${recorderLabel}', '1MB Recorder 0.2.49 Test')
 # Gradle manifest merger qualifies relative class names against namespace.
 s=s.replace('android:name=".DeviceBenchmark"', 'android:name="com.hakunaalabs.screenrecorder.studio.DeviceBenchmark"')
 s=s.replace('android:name=".RecorderApp"', 'android:name="com.hakunaalabs.screenrecorder.studio.RecorderApp"')
@@ -26,7 +26,7 @@ PY
 "$TOOLS/aapt2" compile --dir "$SRC/res" -o "$OUT/resources.zip"
 "$TOOLS/aapt2" link -I "$PLATFORM" --manifest "$OUT/AndroidManifest.xml" \
     --custom-package com.hakunaalabs.screenrecorder.studio --java "$OUT/generated" \
-    --min-sdk-version 24 --target-sdk-version 36 --version-code 48 --version-name 0.2.44 \
+    --min-sdk-version 24 --target-sdk-version 36 --version-code 53 --version-name 0.2.49 \
     -o "$OUT/resources.apk" "$OUT/resources.zip"
 find "$SRC/java" "$OUT/generated" -name '*.java' > "$OUT/sources.txt"
 # Use Android's boot classes plus the Java 8 compile-time lambda bootstrap.

@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import java.util.Arrays;
 public class StopProbe {
  public static void main(String[] args)throws Exception {

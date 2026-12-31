@@ -55,8 +55,10 @@ final class Writer extends Thread {
     int waitingProducers;
     int allocated,videoTrack=-1,audioTrack=-1;
     long waitStart,slowStart,spaceCheck;
-    volatile long videoBytes;
+    volatile long videoBytes,finalizedUs;
     boolean hasVideo,hasAudio;
+    interface Clock { long activeUs(); }
+    Clock clock;
     int frameRate=30,orientation;
     long reorderHintUs;
     MovieSink mux;
@@ -233,12 +235,14 @@ final class Writer extends Thread {
                     }
                 }
                 if(!started)maybeStart();
-                else if(p==null&&!ending){mux.idle(SystemClock.elapsedRealtime());idleFlushed=true;}
+                else if(p==null&&!ending){mux.idle(SystemClock.elapsedRealtime());
+                    if(clock!=null)mux.checkpoint(clock.activeUs());
+                    idleFlushed=true;}
                 if(!ending)checkStorage();
             }
             if(!started)maybeStart();
             if(started && videoCount>0) {
-                // Only a clean encoder EOS justifies holding a static last frame
+                // Only an explicit capture boundary justifies holding a static frame
                 // to the requested stop time. On interruption use a frame interval.
                 if(endUs>lastVideo || endUs==0) {
                     MediaCodec.BufferInfo end=new MediaCodec.BufferInfo();
@@ -254,7 +258,7 @@ final class Writer extends Thread {
         } finally {
             ending=true;
             if(started && videoCount>0)try {
-                mux.stop();valid=true;
+                mux.stop(endUs);finalizedUs=mux.finalizedUs();valid=true;
             } catch(Exception e) {
                 error="Could not finalize the video. Check available storage.";
             }

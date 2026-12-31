@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
  class RecorderService{
  volatile boolean paused,stopping;volatile int segment,videoSegment;
  int checkSelfPermission(String name){return 0;}long activeUs(){return System.nanoTime()/1000;}
- synchronized void pause(boolean p){if(!p)videoSegment=++segment;paused=p;notifyAll();}
+ synchronized void pause(boolean p){if(!p)++segment;paused=p;notifyAll();}
  synchronized void stop(){stopping=true;notifyAll();}
  }
  class Test{

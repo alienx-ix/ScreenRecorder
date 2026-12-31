@@ -29,6 +29,13 @@ final class MovieSink {
     private Thread sync;
     private volatile boolean closing;
     private volatile int dirty;
+    private int notified;
+    private void changed(){
+        if(notified!=movie.sequence){notified=movie.sequence;dirty++;}
+    }
+    void checkpoint(long activeUs)throws IOException{
+        if(movie!=null&&!store.temporary&&movie.checkpoint(activeUs))dirty++;
+    }
     // Only request durability for new data. A duplicate descriptor keeps an
     // in-flight sync independent of the writer's channel lifecycle.
     private void syncLater(){
@@ -101,10 +108,15 @@ final class MovieSink {
         if(standard!=null){standard.writeSampleData(track,data,info);return;}
         if(info.size==0){end=info.presentationTimeUs;return;}
         movie.sample(track==1,(info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0,info.presentationTimeUs,data,SystemClock.elapsedRealtime());
-        if(dirty!=movie.sequence)dirty=movie.sequence;
+        changed();
     }
-    void idle(long now)throws IOException{if(movie!=null){movie.idle(now);dirty=movie.sequence;}}
-    void stop()throws IOException{if(standard!=null)standard.stop();else movie.finish(end);}
+    void idle(long now)throws IOException{if(movie!=null){movie.idle(now);changed();}}
+    void stop()throws IOException{stop(end);}
+    void stop(long confirmedBoundary)throws IOException{
+        if(standard!=null)standard.stop();
+        else movie.finish(Math.max(end,confirmedBoundary),confirmedBoundary>0);
+    }
+    long finalizedUs(){return movie==null?0:movie.index.end;}
     void release(){if(standard!=null){standard.release();return;}closing=true;if(sync!=null)sync.interrupt();if(stream!=null)try{stream.close();}catch(IOException ignored){}}
     boolean keep(){return !store.temporary&&movie!=null&&movie.sequence>0;}
     void completed(boolean clear){

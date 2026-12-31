@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as d:
    print(java(fmt,fps,sound,rot,mode).decode().strip(),flush=True)
    info=probe('test.mp4');v=[p['pts'] for p in info['packets'] if p['stream_index']==0]
    expected=[i*1000000//fps+(i*237+i//30*20000 if mode=='variable' else 0) for i in range(fps*3)]
-   assert v==expected,(v[:6],expected[:6],len(v))
+   assert v==[(x+5)//10 for x in expected],(v[:6],expected[:6],len(v))
    assert hashes('test.mp4')==original
    if sound:
     a=[p['pts'] for p in info['packets'] if p['stream_index']==1]

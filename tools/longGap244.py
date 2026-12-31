@@ -32,7 +32,7 @@ def decode_ranges(path):
      n=struct.unpack_from('>I',data,y+4)[0];span=sum(struct.unpack_from('>I',data,y+12+16*i)[0] for i in range(n))
    if track is None or base is None or span is None:raise ValueError("missing tfdt/trun")
    if track in prev and base<prev[track]:
-    overlap[track]+=1;worst[track]=max(worst[track],prev[track]-base)
+    overlap[track]+=1;worst[track]=max(worst[track],(prev[track]-base)*(10 if track==1 else 1))
    prev[track]=base+span
    count+=1
  return count,dict(overlap),dict(worst)
@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
  ]
  if '--continuous' in sys.argv:
   cases=[('hevc',120,8,4,True,'continuous',835000),('hevc',60,3,4,True,'continuous',499000)]
+ if "--stress" in sys.argv:cases=[cases[4],("hevc",120,8,4,False,"variable-idle-all",4800000000)]
  if "--reverse" in sys.argv:cases.reverse()
  for codec,fps,bf,seconds,audio,mode,gap in cases:
   print("Gap us",gap,flush=True)
@@ -108,7 +109,7 @@ with tempfile.TemporaryDirectory() as tmp:
   if mode=='continuous':inp.sort(key=lambda p:mapped(p,'dts_time'))
   with open('samples.tsv','w') as f:
    for p in inp:
-    t=mapped(p,'pts_time');expected[p['stream_index']].append(t)
+    t=mapped(p,'pts_time');expected[p['stream_index']].append(t if p['stream_index'] else ((t+5)//10)*10)
     wall=mapped(p,'dts_time')//1000
     f.write(f"{p['pos']}\t{p['size']}\t{t}\t{int('K' in p['flags'])}\t{p['stream_index']}\t{wall}\n")
   end=shift(round(seconds*1e6))

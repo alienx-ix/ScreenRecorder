@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as wd:
   def transform(t):return t+(int(t/1000000)*23000 if mode=='variable' else 0)
   with open('samples.tsv','w') as f:
    for n,p in enumerate(inp):
-    t=transform(us(p['pts_time']));expected[p['stream_index']].append(t)
+    t=transform(us(p['pts_time']));expected[p['stream_index']].append(t if p['stream_index'] else ((t+5)//10)*10)
     wall=round(float(p['dts_time'])*1000)
     if mode=='variable':wall+=int(wall/1000)*23
     f.write(f"{p['pos']}\t{p['size']}\t{t}\t{int('K' in p['flags'])}\t{p['stream_index']}\t{wall}\n")

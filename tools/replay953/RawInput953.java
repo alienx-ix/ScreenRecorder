@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import android.content.Context;
 import android.media.MediaCodec;
 import java.util.*;

@@ -23,7 +23,7 @@ public final class RecorderService extends Service {
     private boolean lateSavePending;
     final Handler main=new Handler(Looper.getMainLooper());
     volatile boolean stopping, paused, running;
-    volatile int countdown,segment,thermal,videoSegment;
+    volatile int countdown,segment,thermal;
     volatile boolean lightOnce;
     private int heatAtGrant=-1,heatAtCheck=-1;
     private String startStage="Service start";
@@ -101,6 +101,7 @@ public final class RecorderService extends Service {
     volatile long resumedUs;
     volatile boolean framingChanged;
     boolean videoEnded,eosSignalled,cleanEnd;
+    long captureBoundaryUs;
     int formatVariant;
     String actualFormat="",capabilityReport="";
     final StringBuilder setupTrace=new StringBuilder();
@@ -523,7 +524,7 @@ public final class RecorderService extends Service {
             if(benchmark&&benchmarkRun!=null&&benchmarkRun.cancelled)requestStop("Device test cancelled");
             if(!stopping){
                 startStage="screen attachment";
-                writer=new Writer(this,settings.audio!=0,benchmark);writer.frameRate=choice.rate;writer.orientation=choice.rotated?90:0;
+                writer=new Writer(this,settings.audio!=0,benchmark);writer.clock=this::activeUs;writer.frameRate=choice.rate;writer.orientation=choice.rotated?90:0;
                 writer.reorderHintUs=choice.reorderHint(this,screen,formatVariant);
                 writer.start();
                 pacing=new Policy.Pacing(choice.rate);liveRate=new Policy.LiveRate(choice.rate,screen.maxHz);
@@ -569,9 +570,11 @@ public final class RecorderService extends Service {
             }
             closeProjection();
             boolean clean=Policy.cleanUserStop(stopReason,videoEnded,eosSignalled,error);
-            cleanEnd=Policy.controlledEnd(clean,controlledHeatStop,videoEnded,eosSignalled,error);
+            cleanEnd=Policy.controlledEnd(clean,controlledHeatStop,videoEnded,eosSignalled,error)
+                    || (Policy.explicitEnd(stopReason,false)&&videoEnded&&eosSignalled&&error.isEmpty());
             if(writer!=null){
-                if(!writer.finishWithin(cleanEnd?activeUs():0,8000)){
+                captureBoundaryUs=Policy.explicitEnd(stopReason,controlledHeatStop)?activeUs():0;
+                if(!writer.finishWithin(captureBoundaryUs,8000)){
                     lateSavePending=true;
                     error=benchmark?"Test writer did not finish in time.":"Storage is slow. Previous video is still saving.";
                 }
@@ -579,7 +582,7 @@ public final class RecorderService extends Service {
                     error=error.isEmpty()?writer.error:error+" · "+writer.error;
                 if(!error.isEmpty())cleanEnd=false;
             }
-            if(error.isEmpty() && !clean && !"User stopped".equals(stopReason))error=stopReason;
+            if(!cleanEnd && error.isEmpty() && !clean && !"User stopped".equals(stopReason))error=stopReason;
             if(benchmark){completeBenchmark(screen,clean&&error.isEmpty(),error);main.post(()->finish("Device performance test finished"));return;}
             String summary=error.isEmpty()?"Recording cancelled":error;
             if(writer!=null && !writer.isAlive() && writer.saved){
@@ -698,8 +701,13 @@ public final class RecorderService extends Service {
                 if(settings.audio!=0 && writer.audioCount==0 && !note.contains("Video only"))
                     summary+="\nAudio unavailable. Video only.";
                 String report=buildReport(screen,summary);
-                Profiles.prefs(this).edit().putString("report",report).putString("lastName",writer.store.name)
-                    .putString("savedReport",report).putString("savedName",writer.store.name).apply();
+                SharedPreferences.Editor reportEdit=Profiles.prefs(this).edit().putString("report",report).putString("lastName",writer.store.name)
+                    .putString("savedReport",report).putString("savedName",writer.store.name);
+                // A history label describes the actual saved shape and selected rate,
+                // never a trial, partial clip, lighter session or measured game FPS.
+                if(cleanEnd&&!lightOnce&&settings.mode!=Profiles.CUSTOM&&actualWidth>0&&actualHeight>0)
+                    reportEdit.putString(PresetPreview249.key(screen,settings),PresetPreview249.saved(actualWidth,actualHeight,choice.rate,choice.hevc()));
+                reportEdit.apply();
             }
             if(!error.isEmpty() && (writer==null || !writer.saved)) {
                 String failed=error+"\nStop reason: "+stopReason+heatDetails()+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+" · "+requestedEdge+"p · "+requestedRate+
@@ -738,12 +746,13 @@ public final class RecorderService extends Service {
         Profiles.prefs(this).edit().putString("performanceReport",out).apply();run.finish(out);
     }
     private long clipUs(){
-        if(cleanEnd)return activeUs();
+        if(captureBoundaryUs>0)return captureBoundaryUs;
+        if(writer.finalizedUs>0)return writer.finalizedUs;
         return Math.max(writer.lastVideo+1000000L/choice.rate,writer.lastAudio+21333);
     }
     private String buildReport(Profiles.Screen screen,String summary){
         double measured=writer.videoBytes*8.0/Math.max(1,clipUs());
-        return summary+heatDetails()+(orientationRetry?"\nOrientation changed during setup · display rechecked before capture":"")+(lightOnce?"\nHeat warning accepted · "+Profiles.MODES[savedMode]+" temporarily replaced with direct "+requestedRate+" fps target. Saved preferences unchanged.":"")+"\nBuild 0.2.45 / 49 · "+(writer.mux.standard==null?"Fragmented MP4 · Crash Recovery on":"Standard MP4 · Crash Recovery off")+"\nEncoded FPS counts video samples. Game FPS is not measured.\nEngine · Hardware capture · staged congestion packets "+writer.stagedCount+" · deferred diagnostics\nStop reason: "+stopReason+"\nEncoder EOS: "+(videoEnded?(eosSignalled?"after stop request":"unexpected"):"not received")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+"  ·  "+requestedEdge+"p  ·  "+requestedRate+" fps"+
+        return summary+heatDetails()+(orientationRetry?"\nOrientation changed during setup · display rechecked before capture":"")+(lightOnce?"\nHeat warning accepted · "+Profiles.MODES[savedMode]+" temporarily replaced with direct "+requestedRate+" fps target. Saved preferences unchanged.":"")+"\nBuild 0.2.50 / 54 · "+(writer.mux.standard==null?"Fragmented MP4 · Crash Recovery on":"Standard MP4 · Crash Recovery off")+"\nEncoded FPS counts video samples. Game FPS is not measured.\nEngine · Hardware capture · staged congestion packets "+writer.stagedCount+" · deferred diagnostics\nStop reason: "+stopReason+"\nEncoder EOS: "+(videoEnded?(eosSignalled?"after stop request":"unexpected"):"not received")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+"  ·  "+requestedEdge+"p  ·  "+requestedRate+" fps"+
             (settings.mode==Profiles.AUTO?"\nCapture path · "+Profiles.ROUTES[settings.route]:"")+
             "\nScreen "+screen.width+" × "+screen.height+"  ·  "+screen.hz+" Hz active / "+screen.maxHz+" Hz maximum"+
             "\nObserved display "+minRefresh+"–"+maxRefresh+" Hz"+
@@ -873,7 +882,7 @@ public final class RecorderService extends Service {
         Policy.Timeline timeline=new Policy.Timeline();
         boolean eos=false,waiting=true,detached=false,acceptedFrame=false;
         long until=0,hardStop=0,lastKeyRequest=0,window=SystemClock.elapsedRealtime(),tick=window;
-        long nextVirtualRead=0,waitSince=window,bridgeStopSince=0,transientSince=0,sourceAtWindow=0;
+        long lastRejected=0,rejectedSince=0,nextVirtualRead=0,waitSince=window,bridgeStopSince=0,transientSince=0,sourceAtWindow=0;
         int seen=0,frames=0,unsynced=0,idlePolls=0;
         String previous="";
         while(true) {
@@ -914,18 +923,21 @@ public final class RecorderService extends Service {
                 try{display.setSurface(null);detached=true;}catch(RuntimeException ignored){}
             }
             if(!stopping && !eos && !paused && seen!=segment) {
-                seen=segment;waiting=true;unsynced=0;lastKeyRequest=0;waitSince=now;pressureSince=0;
+                seen=segment;waiting=true;unsynced=0;rejectedSince=0;lastKeyRequest=0;waitSince=now;pressureSince=0;
                 motion.reset();pacing.resetSegment();swapWindowAt=0;swapPressure=false;frames=0;window=now;sourceAtWindow=bridge==null?0:bridge.arrivals;sourceCadence.add(0);encodedCadence.add(0);
             }
             if(waiting && !paused && !eos && !stopping) {
-                if(acceptedFrame&&Policy.resumeExpired(now-waitSince,unsynced))
-                    throw new IOException("Video did not resume. Saving the available clip.");
+                // A short burst of buffered pictures followed by silence
+                // is not ongoing rejection of sync requests.
+                if(acceptedFrame&&unsynced>0&&now-lastRejected>2000){
+                    unsynced=0;rejectedSince=0;
+                }
                 if(acceptedFrame&&now-waitSince>=2500&&warning.isEmpty()){
-                    warning="Waiting for video after pause. Move the screen to resume.";
+                    warning="Waiting for video update. Recording time continues.";
                     main.post(this::update);
                 }
                 if(Policy.syncExpired(!acceptedFrame,now-waitSince))throw new IOException("Encoder produced no initial sync frame after 15 seconds.");
-                if(lastKeyRequest==0 || now-lastKeyRequest>=600){
+                if(lastKeyRequest==0 || now-lastKeyRequest>=(acceptedFrame&&unsynced==0&&now-waitSince>4000?3000:600)){
                     Bundle b=new Bundle();b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME,0);
                     try{codec.setParameters(b);}catch(RuntimeException ignored){}
                     lastKeyRequest=now;
@@ -962,7 +974,7 @@ public final class RecorderService extends Service {
             try{
                 // A pending output wakes dequeue immediately. Back off only after
                 // sustained idle, never while awaiting sync or draining EOS.
-                boolean idle=!stopping&&!waiting&&!eos;
+                boolean idle=!stopping&&(!waiting||acceptedFrame&&unsynced==0)&&!eos;
                 index=codec.dequeueOutputBuffer(info,!stopping&&paused?80000:idle&&idlePolls>=12?60000:20000);
                 idlePolls=idle&&index==MediaCodec.INFO_TRY_AGAIN_LATER?Math.min(12,idlePolls+1):0;
                 transientSince=0;
@@ -1019,10 +1031,15 @@ public final class RecorderService extends Service {
                 if(info.size>0 && (info.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0 && !paused && seen==segment){
                     boolean key=(info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)!=0;
                     long dequeued=System.nanoTime()/1000;
-                    if(waiting && (!key || Policy.Timeline.stale(info.presentationTimeUs,resumedUs,dequeued)))
+                    boolean stale=waiting&&timeline.staleForResume(info.presentationTimeUs,resumedUs,dequeued,key);
+                    if(waiting && (!key || stale))
                     {
                         resumeSkips++;
-                        if(acceptedFrame&&Policy.resumeExpired(now-waitSince,++unsynced))
+                        if(acceptedFrame&&!stale){
+                            if(unsynced==0)rejectedSince=now;
+                            lastRejected=now;unsynced++;
+                        }
+                        if(acceptedFrame&&!stale&&Policy.resumeExpired(now-rejectedSince,unsynced))
                             throw new IOException("Encoder did not return a sync frame after resume. Saved footage may be partial.");
                     }
                     else {
@@ -1032,7 +1049,6 @@ public final class RecorderService extends Service {
                         if(waiting&&warning.startsWith("Waiting for video")){warning="";main.post(this::update);}
                         waiting=false;acceptedFrame=true;
                         writer.stageVideo(codec.getOutputBuffer(index),info,pts);
-                        if(videoSegment!=seen)videoSegment=seen;
                         // Keep every path, including Auto GPU, outside the codec slot for metrics.
                         deferredStats=true;sourcePts=info.presentationTimeUs;arrivalUs=dequeued;
                     }

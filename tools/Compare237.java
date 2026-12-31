@@ -1,7 +1,7 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import android.content.Context;
 import android.media.MediaCodecInfo;
-import static com.hakunaalabs.screenrecorder.prototype.Profiles.*;
+import static com.hakunaalabs.screenrecorder.studio.Profiles.*;
 class Compare237 {
  public static void main(String[] args){
   Context ctx=AutoOptions947.context();

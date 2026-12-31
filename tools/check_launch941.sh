@@ -33,6 +33,8 @@ class Profiles{
  static class Choice{boolean hardware=true;int rate=60;int edge(){return 864;}boolean hevc(){return false;}}
  static class Plan{List<Choice> candidates=Collections.singletonList(new Choice());}
  static String smartKey(Screen d,Settings s){return "a";}
+ static class Pref{String getString(String k,String v){return v;}}
+ static Pref prefs(Context c){return new Pref();}
  static long stamp; static long pressureStamp(Context c,Settings s,Screen d,long now){return stamp;}
  static int requestedSide(Context c,Settings s,Screen d){return 1080;}
  static int requested(Context c,Settings s,Screen d){return 120;}
@@ -60,9 +62,22 @@ class LaunchTest extends Profiles{
     stamp=101;ReadyPlan.prepare(c,s,d,ReadyPlan.reset());stamp=0;test(ReadyPlan.take(c,s,d)==null);
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());s.autoOptimize=true;test(ReadyPlan.take(c,s,d)==null);
     RecorderService.current=new Object();test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset())==null);
-    System.out.println("PASS "+n+" background preparation lifecycle simulations");
+    RecorderService.current=null;
+    String est=PresetPreview249.estimate(720,60,false,true);
+    String previous=PresetPreview249.saved(864,1920,120,true);
+    test(est.equals("Estimated setup: 720p · 60 fps target · H.264"));
+    test(previous.equals("Last saved: 864p · 120 fps target · HEVC"));
+    test(PresetPreview249.summary(est,previous).equals(est+"\n"+previous+"\nFinal setup checked at Record"));
+    test(PresetPreview249.summary("Phone hot · Tap Record to check options",previous).equals("Phone hot · Tap Record to check options"));
+    test(PresetPreview249.summary(null,previous).equals("Checking device…"));
+    test(PresetPreview249.saved(0,1920,120,true).isEmpty());
+    String akey=PresetPreview249.key(d,s);s.nativeFirst=!s.nativeFirst;
+    test(!akey.equals(PresetPreview249.key(d,s)));
+    akey=PresetPreview249.key(d,s);s.autoOptimize=!s.autoOptimize;
+    test(!akey.equals(PresetPreview249.key(d,s)));
+    System.out.println("PASS "+n+" background preparation and estimate/history lifecycle simulations");
  }
 }
 JAVA
-javac -d "$o" "$o"/*.java "$d"/{ReadyPlan,Policy}.java
+javac -d "$o" "$o"/*.java "$d"/{ReadyPlan,Policy,PresetPreview249}.java
 java -cp "$o" com.hakunaalabs.screenrecorder.studio.LaunchTest

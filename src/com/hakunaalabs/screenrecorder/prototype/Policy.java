@@ -1492,13 +1492,20 @@ final class Policy {
     static boolean controlledEnd(boolean clean,boolean thermal,boolean eos,boolean requested,String error){
         return clean || (thermal && eos && requested && error.isEmpty());
     }
+    // Whether a monotonic capture boundary is known is independent of
+    // whether encoder drain, audio cleanup, or publication succeeded.
+    static boolean explicitEnd(String reason,boolean thermal){
+        return thermal || "User stopped".equals(reason) || "Benchmark complete".equals(reason)
+            || "Android ended screen sharing".equals(reason)
+            || "Android stopped the recording service".equals(reason);
+    }
     static boolean cleanUserStop(String reason,boolean eos,boolean signalled,String error){
         return eos && signalled && ("User stopped".equals(reason)||"Benchmark complete".equals(reason)) && error.isEmpty();
     }
-    // A static screen can legitimately be idle. Bound the wait after a resume,
-    // with an earlier exit when the codec is producing unusable samples.
+    // No output after resume can be a legitimate static screen. Only time out
+    // when the codec produces unusable samples after a fresh sync request.
     static boolean resumeExpired(long waited,int rejected){
-        return waited>=15000 || waited>=8000&&rejected>=3;
+        return waited>=8000 && rejected>=3;
     }
     static boolean syncExpired(boolean firstFrame,long waitedMs){
         // Static screens after resume can legitimately produce no fresh frame.
@@ -1875,6 +1882,12 @@ final class Policy {
 
     static final class Timeline {
         private long origin,base;
+        // Surface encoders generally use the elapsed monotonic clock, but
+        // some vendors start a relative timeline. Infer only from accepted
+        // segment anchors; do not use a stale packet's age to infer its domain.
+        private boolean monotonic,clockKnown;
+        private long firstMono=Long.MAX_VALUE,resetResume=-1,resetSource=-1,resetAt;
+        private int resetEvidence;
         long last=-1,previousSource=Long.MIN_VALUE,duplicateNudges;
         boolean nudged;
         // Reanchor exactly once per accepted sync frame after a pause. Use capture
@@ -1883,7 +1896,13 @@ final class Policy {
             if(first) {
                 origin=source;
                 long age=now-source;
-                long start=age>=0 && age<2000000 ? Math.max(0,active-age) : active;
+                boolean near=age>=0&&age<2000000;
+                if(!clockKnown){clockKnown=true;monotonic=near;}
+                else if(near)monotonic=true;
+                else if(source-now>2000000L){monotonic=false;firstMono=Long.MAX_VALUE;}
+                if(monotonic&&near)firstMono=Math.min(firstMono,source);
+                resetResume=-1;resetEvidence=0;resetSource=-1;
+                long start=near ? Math.max(0,active-age) : active;
                 base=last<0 ? (age>=0 && age<2000000?start:0) : Math.max(last+100,start);
             }
             return last=Math.max(last<0?0:last+100,base+(source-origin));
@@ -1895,6 +1914,11 @@ final class Policy {
             if(first){previousSource=source;nudged=false;return map(source,active,now,true);}
             long pts=base+(source-origin);
             if(source<origin || pts<base || (!reorderSupported && source<previousSource))return -1;
+            // A slow first output may not have established its clock. Recheck
+            // accepted motion until the absolute domain becomes evident.
+            if(!monotonic&&now>=source&&now-source<2000000L){
+                monotonic=true;firstMono=Math.min(firstMono,origin);
+            }
             // Keep the old duplicate-PTS compatibility nudge only for a
             // genuine codec sample with an identical timestamp; do not create
             // samples or flatten real backwards presentation order.
@@ -1902,6 +1926,29 @@ final class Policy {
                 pts=last+100;duplicateNudges++;nudged=true;
             }else nudged=false;
             previousSource=source;last=Math.max(last,pts);return pts;
+        }
+        boolean staleForResume(long source,long resume,long now,boolean key){
+            if(resume<=0||source>=resume||now<source){resetEvidence=0;resetResume=-1;return false;}
+            // Relative clocks cannot be compared with the pause's monotonic
+            // instant. Accepted prior anchors determine this, not packet age.
+            if(clockKnown&&!monotonic)return false;
+            if(!clockKnown)return stale(source,resume,now);
+            // A proven monotonic pre-resume timestamp remains stale regardless
+            // of how long it sat in an encoder queue. Allow a clear clock
+            // reset only with corroborating advancing, low relative timestamps
+            // that predate the entire capture by a wide margin, then a sync frame.
+            if(resetResume!=resume){resetResume=resume;resetEvidence=0;resetSource=-1;}
+            boolean far=source>=0&&firstMono!=Long.MAX_VALUE&&source<firstMono-2000000L;
+            if(!far){resetEvidence=0;resetSource=-1;return true;}
+            if(resetEvidence==0){
+                if(source<=2000000L){resetSource=source;resetAt=now;resetEvidence=1;}
+                return true;
+            }
+            if(source>resetSource&&source-resetSource<=Math.max(0,now-resetAt)+2000000L){
+                resetSource=source;resetAt=now;resetEvidence++;
+                if(key&&resetEvidence>=2){monotonic=false;firstMono=Long.MAX_VALUE;resetEvidence=0;return false;}
+            }else if(source<resetSource){resetEvidence=0;resetSource=-1;}
+            return true;
         }
         static boolean stale(long source,long resume,long now) {
             return resume>0 && source<resume && now>=source && now-source<5000000;

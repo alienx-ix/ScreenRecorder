@@ -1,8 +1,8 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import android.content.Context;
 import android.media.MediaCodecInfo;
 import java.util.*;
-import static com.hakunaalabs.screenrecorder.prototype.Profiles.*;
+import static com.hakunaalabs.screenrecorder.studio.Profiles.*;
 class Smart240 {
  static int count;
  static void check(boolean condition,String reason){count++;if(!condition)throw new AssertionError(reason);}

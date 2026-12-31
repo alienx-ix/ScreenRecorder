@@ -4,6 +4,7 @@ import re
 src=Path(__file__).resolve().parents[1]/"app/src/main/java/com/hakunaalabs/screenrecorder/studio"
 ui=(src/"MainActivity.java").read_text()
 def method(name):
+    if name=="scheduleSetup":return ui.split("void scheduleSetup(boolean cooled)",1)[1].split("\n    }",1)[0]
     return ui.split(('LinearLayout ' if name=='chooseTestedAlternative' else 'void ')+name+"(",1)[1].split("\n    }",1)[0]
 def entries(name):
     return re.findall(r'option[(]content,"([^"]*)"',method(name))
@@ -27,10 +28,10 @@ assert "customTooHot()" in method("refresh")
 assert 'key.startsWith("customMatrix950.")' in method('resetSheet')
 assert 'this::resetSheet' in method('diagnosticsSheet')
 assert 'v->countdownSheet()' in ui and 'v->soundSheet()' in ui
-assert '0.2.44 / 48' in (src/'RecorderService.java').read_text()
+assert '0.2.49 / 53' in (src/'RecorderService.java').read_text()
 print("PASS source checks for inline controls and recovery, heat, cancellation, scope and capture gate")
 assert 'ui.postDelayed(pendingScan,450)' in method('scheduleSetup')
-assert 'scan(d,queue,owner,labels,progress)' in method('chooseField')
+assert 'scan(d,queue,owner,labels,progress,retry)' in method('chooseField')
 assert 'ticket!=scanGeneration' in method('scan')
 assert 'RecorderService.current!=null' in method('scan')
 assert 'cancelScan()' in method('onPause') and 'cancelScan()' in method('tap')
@@ -75,3 +76,16 @@ print("PASS selected-first scan budget, exact record recheck and report-only tim
 assert "RecorderService.savingLate()" in method("tap") and "RecorderService.savingLate()" in method("launch")
 assert "RecorderService.savingLate()" in method("refresh")
 print("PASS late-save UI and launch guards")
+
+assert "PresetPreview249.summary" in method("preparePreset")
+assert "CustomScan958.continuePicker" in method("scan")
+assert "CustomMatrix950.read(app,d,base)" in method("scan")
+assert "Continue checking" in method("chooseField") and "retry.setVisibility" in method("scan")
+assert "heatBlocked||customTooHot()" in method("scan")
+assert "result==CustomCheck947.UNCHECKED&&!attempted" in method("scan")
+assert "if(cleanEnd&&!lightOnce&&settings.mode!=Profiles.CUSTOM" in service
+print("PASS estimated vs saved target, same-sheet continuation, exact status and heat guards")
+
+assert "CustomScan958.samePicker" in method("scheduleSetup")
+assert method("scheduleSetup").index("CustomScan958.samePicker")<method("scheduleSetup").index("cancelScan()")
+print("PASS first-open picker ownership guard")

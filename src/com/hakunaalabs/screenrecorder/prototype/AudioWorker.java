@@ -204,7 +204,9 @@ final class AudioWorker extends Thread {
                 }
                 lastRead=now;
                 int m=gotMic,d=gotDevice;gotMic=0;gotDevice=0;
-                if(service.paused || seen!=service.segment || seen!=service.videoSegment) {
+                // Reopened sources belong to this active segment. A paused
+                // video surface can remain unchanged while audio continues.
+                if(service.paused || seen!=service.segment) {
                     micLate=deviceLate=0;clock.reset();continue;
                 }
                 if((m>0 && m<N) || (d>0 && d<2*N))missed++;
@@ -212,7 +214,7 @@ final class AudioWorker extends Thread {
             }
             if(!writer.videoOnly && writer.error.isEmpty()){
                 int remaining=Math.max(gotMic,gotDevice/2);
-                if(remaining>0 && !service.paused && seen==service.segment && seen==service.videoSegment)
+                if(remaining>0 && !service.paused && seen==service.segment)
                     encode(mono,gotMic,stereo,gotDevice,remaining);
                 long deadline=SystemClock.elapsedRealtime()+800;
                 int index=-1;

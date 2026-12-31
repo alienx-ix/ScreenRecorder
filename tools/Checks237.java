@@ -1,9 +1,9 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 
 import java.util.*;
 import android.content.Context;
 
-import static com.hakunaalabs.screenrecorder.prototype.Profiles.*;
+import static com.hakunaalabs.screenrecorder.studio.Profiles.*;
 class Checks237 {
     static int checks;
     static void check(boolean b,String name){

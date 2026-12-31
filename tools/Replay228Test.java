@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import java.io.*;
 import java.nio.*;
 import java.nio.file.*;
@@ -37,7 +37,7 @@ public class Replay228Test {
         byte[] data=Files.readAllBytes(journal.toPath());
         data[23]^=1;
         check(ReplayLog.replay(new DataInputStream(new ByteArrayInputStream(data)),(a,b,c,d)->{})==0);
-        check(Policy.resumeExpired(15000,0)&&!Policy.resumeExpired(14999,0));
+        check(!Policy.resumeExpired(15000,0)&&!Policy.resumeExpired(14999,0));
         check(Policy.resumeExpired(8000,3)&&!Policy.resumeExpired(7999,500));
         System.out.println("PASS "+args[0]+" 120 video + 120 synthetic audio markers, torn tail, CRC and resume bounds");
     }

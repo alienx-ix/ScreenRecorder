@@ -58,7 +58,7 @@ final class ReadyPlan {
             slot=new ReadyPlan(id,p);
         }
         Choice q=p.candidates.get(0);
-        return (q.hardware?"":"Compatibility · ")+q.edge()+"p  ·  up to "+q.rate+" fps  ·  "+(q.hevc()?"HEVC":"H.264");
+        return PresetPreview249.estimate(q.edge(),q.rate,q.hevc(),q.hardware);
     }
     static synchronized Plan peek(long token){return token==generation&&slot!=null?slot.plan:null;}
     static Plan take(Context c,Settings s,Screen d){

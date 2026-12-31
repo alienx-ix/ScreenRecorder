@@ -1,7 +1,7 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import java.util.*;
-import static com.hakunaalabs.screenrecorder.prototype.CustomEditor955.*;
-import static com.hakunaalabs.screenrecorder.prototype.CustomMatrix950.*;
+import static com.hakunaalabs.screenrecorder.studio.CustomEditor955.*;
+import static com.hakunaalabs.screenrecorder.studio.CustomMatrix950.*;
 public class Editor955Test {
     static int count;
     static void expect(boolean b){if(!b)throw new AssertionError("Failed "+count);count++;}
@@ -69,6 +69,26 @@ public class Editor955Test {
         expect(alternative(auto,Arrays.asList(oldFixed),oldFixed.id())==null);
         expect(Policy.bitrate(720,1600,120,true,true)>Policy.bitrate(720,1600,60,true,true));
         expect(Policy.bitrate(720,1600,120,true,true)<Policy.bitrate(720,1600,120,false,true));
+        int beforeBatch=count;
+        for(String scope:new String[]{"a","b",null})for(String tuple:new String[]{"x","y",null})
+        for(String nextScope:new String[]{"a","b",null})for(String nextTuple:new String[]{"x","y",null})
+            expect(CustomScan958.samePicker(scope,tuple,nextScope,nextTuple)==
+                (scope!=null&&tuple!=null&&scope.equals(nextScope)&&tuple.equals(nextTuple)));
+        for(int batch=1;batch<=5;batch++)for(int incomplete=0;incomplete<=16;incomplete++)
+        for(int settled=0;settled<=16;settled++)for(boolean exhausted:new boolean[]{false,true})
+        for(boolean hot:new boolean[]{false,true})
+            expect(CustomScan958.continuePicker(batch,incomplete,settled,exhausted,hot)==
+                (batch<3&&incomplete>0&&settled>0&&exhausted&&!hot));
+        // Model a cold picker with 13 exact choices requiring 12 attempts each;
+        // prior build stops after four; continuing consumes only unresolved entries.
+        int remainingOptions=13;
+        for(int batch=1;batch<=3;batch++){
+            int settled=Math.min(remainingOptions,48/12);remainingOptions-=settled;
+            boolean next=CustomScan958.continuePicker(batch,remainingOptions,settled,true,false);
+            expect(next==(batch<3&&remainingOptions>0));
+        }
+        expect(remainingOptions==1); // Continue button resumes without a relaunch.
+        System.out.println("PASS "+(count-beforeBatch)+" bounded first-open picker continuation assertions");
         System.out.println("PASS Custom editor "+count+" assertions");
     }
 }

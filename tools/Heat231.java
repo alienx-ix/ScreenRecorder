@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 public final class Heat231{
  static int n;
  static void check(boolean b){n++;if(!b)throw new AssertionError(n);}

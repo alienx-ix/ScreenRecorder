@@ -1,6 +1,6 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 import java.util.*;
-import static com.hakunaalabs.screenrecorder.prototype.Global934.*;
+import static com.hakunaalabs.screenrecorder.studio.Global934.*;
 public class Max939 {
  static int n;
  static void ok(boolean b){if(!b)throw new AssertionError("Max939 "+n);n++;}

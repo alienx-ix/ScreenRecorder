@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.hakunaalabs.screenrecorder.studio;
 public class Floor943 {
  static int n;
  static void test(boolean b){if(!b)throw new AssertionError(n);n++;}
