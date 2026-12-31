@@ -11,11 +11,11 @@ public class Context { public <T> T getSystemService(Class<T> c){try{return c.ge
 JAVA
 cat >"$o/ActivityManager.java" <<'JAVA'
 package android.app;
-public class ActivityManager{ public static class MemoryInfo{public boolean lowMemory;}public void getMemoryInfo(MemoryInfo m){} }
+public class ActivityManager{ public static boolean low;public static class MemoryInfo{public boolean lowMemory;}public void getMemoryInfo(MemoryInfo m){m.lowMemory=low;} }
 JAVA
 cat >"$o/PowerManager.java" <<'JAVA'
 package android.os;
-public class PowerManager{public static int heat; public boolean isPowerSaveMode(){return false;}public int getCurrentThermalStatus(){return heat;}}
+public class PowerManager{public static int heat;public static boolean saver; public boolean isPowerSaveMode(){return saver;}public int getCurrentThermalStatus(){return heat;}}
 JAVA
 echo 'package android.os; public class Build{public static class VERSION{public static int SDK_INT=35;}}' >"$o/Build.java"
 echo 'package android.os; public class Environment{public static java.io.File getExternalStorageDirectory(){return new java.io.File(".");}}' >"$o/Environment.java"
@@ -28,7 +28,7 @@ import java.util.*;
 class ClipStore{static boolean mounted(){return true;}}
 class RecorderService{static Object current;static int finished;}
 class Profiles{
- static class Settings{boolean autoOptimize,nativeFirst;int load;}
+ static final int MAX=2; static class Settings{boolean autoOptimize,nativeFirst,maxWarmSafe261;int load,mode;}
  static class Screen{int hz=120,maxHz=120,dpi=400;}
  static class Choice{boolean hardware=true;int rate=60;int edge(){return 864;}boolean hevc(){return false;}}
  static class Plan{List<Choice> candidates=Collections.singletonList(new Choice());}
@@ -63,6 +63,12 @@ class LaunchTest extends Profiles{
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());s.autoOptimize=true;test(ReadyPlan.take(c,s,d)==null);
     RecorderService.current=new Object();test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset())==null);
     RecorderService.current=null;
+    android.os.PowerManager.heat=2;s.mode=MAX;
+    test(ReadyPlan.warmMaxAllowed261(c));ReadyPlan.prepare(c,s,d,ReadyPlan.reset());test(s.maxWarmSafe261);
+    android.app.ActivityManager.low=true;test(!ReadyPlan.warmMaxAllowed261(c));s.maxWarmSafe261=false;test(ReadyPlan.take(c,s,d)==null);
+    android.app.ActivityManager.low=false;android.os.PowerManager.saver=true;test(!ReadyPlan.warmMaxAllowed261(c));
+    android.os.PowerManager.saver=false;Policy.forecastAt=System.currentTimeMillis();test(!ReadyPlan.warmMaxAllowed261(c));Policy.forecastAt=0;
+    android.os.PowerManager.heat=3;test(!ReadyPlan.warmMaxAllowed261(c));android.os.PowerManager.heat=0;
     String est=PresetPreview249.estimate(720,60,false,true);
     String previous=PresetPreview249.saved(864,1920,120,true);
     test(est.equals("Estimated setup: 720p · 60 fps target · H.264"));

@@ -8,7 +8,7 @@ def method(name):
     return ui.split(('LinearLayout ' if name=='chooseTestedAlternative' else 'void ')+name+"(",1)[1].split("\n    }",1)[0]
 def entries(name):
     return re.findall(r'option[(]content,"([^"]*)"',method(name))
-assert entries("settingsSheet")==["Max priority","Advanced","Diagnostics","About"]
+assert entries("settingsSheet")==["Max priority","Encoder fallback","Advanced","Diagnostics","About"]
 tab=ui.split('tabs[i]=tab;click(tab,v->{',1)[1].split('});',1)[0]
 assert "selectCustom()" in tab and "sheet(" not in method("selectCustom")
 assert "settings.restoreCustom(this)" in method("selectCustom")
@@ -28,7 +28,7 @@ assert "customTooHot()" in method("refresh")
 assert 'key.startsWith("customMatrix950.")' in method('resetSheet')
 assert 'this::resetSheet' in method('diagnosticsSheet')
 assert 'v->countdownSheet()' in ui and 'v->soundSheet()' in ui
-assert '0.2.49 / 53' in (src/'RecorderService.java').read_text()
+assert '0.2.61 / 65' in (src/'RecorderService.java').read_text()
 print("PASS source checks for inline controls and recovery, heat, cancellation, scope and capture gate")
 assert 'ui.postDelayed(pendingScan,450)' in method('scheduleSetup')
 assert 'scan(d,queue,owner,labels,progress,retry)' in method('chooseField')
@@ -89,3 +89,22 @@ print("PASS estimated vs saved target, same-sheet continuation, exact status and
 assert "CustomScan958.samePicker" in method("scheduleSetup")
 assert method("scheduleSetup").index("CustomScan958.samePicker")<method("scheduleSetup").index("cancelScan()")
 print("PASS first-open picker ownership guard")
+
+finish=service.split("void finish(String result)",1)[1].split("private void notifyIssue",1)[0]
+assert finish.index("if(watch){protectLateForeground();watchLateSave(late);return;}")<finish.index("stopForeground(STOP_FOREGROUND_REMOVE)")
+assert "if(lateForeground)return START_NOT_STICKY" in service
+assert "FOREGROUND_SERVICE_TYPE_SHORT_SERVICE" in service and "Build.VERSION.SDK_INT>=34" in service
+assert "FOREGROUND_GRACE_MS" in service and "onTimeout(int startId)" in service and "onTimeout(int startId,int fgsType)" in service
+late=service.split("private void endLateForeground",1)[1].split("void finish",1)[0]
+assert "lateSave.release" not in late and "captureInProgress" not in late and "stopSelf()" in late
+assert "Fragments.nearHoldLimit(activeUs(),writer.lastVideo)" in service
+assert "Policy.STATIC_LIMIT_STOP" in service
+print("PASS isolated protected-finalization, timeout, ownership and extreme-static safety integration checks")
+
+assert "Policy.cadenceStability252(stability,motion)" in service
+assert "Policy.ambiguousLongGap252(motion,pacing)" in service
+assert "Profiles.deferDetailTrial252" in service
+assert "hotAuto||!autoEvidence&&!heavy?choice.liveFactor" in service
+assert "if(!hotAuto&&settings.mode==Profiles.AUTO" in service
+assert "if(!hotAuto&&settings.autoOptimize&&factor<.85" in service
+print("PASS cadence score shared with promotion, hot evidence preservation and isolated gap guard")

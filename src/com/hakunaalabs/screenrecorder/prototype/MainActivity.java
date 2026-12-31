@@ -106,7 +106,7 @@ public final class MainActivity extends Activity {
         boolean legacyRate=Profiles.legacyRateNotice944(this);
         settings=new Settings(this);
         screen=new Screen(this);
-        if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");}
+        if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");compatibleOnce256=requesting&&b.getBoolean("compatibleOnce256");}
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         FrameLayout wrapper=new FrameLayout(this);wrapper.setBackgroundColor(BG);
         if(Build.VERSION.SDK_INT>=30)wrapper.setOnApplyWindowInsetsListener((v,insets)->{
@@ -362,7 +362,8 @@ public final class MainActivity extends Activity {
         customRow.setVisibility(settings.mode==CUSTOM?View.VISIBLE:View.GONE);
         if(settings.mode==CUSTOM){
             for(int i=0;i<fields.length;i++)fields[i].setText(label(screen,i,fieldValue(settings,i)));
-            modeNote.setText(basicCustom(settings,screen)?CustomEditor955.preview(screen,settings).split("\n")[1]:"Check resolution and frame rate");
+            modeNote.setText(basicCustom(settings,screen)?CustomEditor955.preview(screen,settings).split("\n")[1]+
+                    (customFallback259()==1?" · Automatic fallback":" · Exact only"):"Check resolution and frame rate");
         }
     }
     String targetDescription() {
@@ -450,7 +451,7 @@ public final class MainActivity extends Activity {
             status.setText(hot?(critical?"Too hot":"Phone hot"):getString(R.string.ready));
             status.setTextColor(hot?0xffff985b:GREEN);status.setBackground(shape(hot?PANEL:0xff142e2b,20));
             if(settings.mode==CUSTOM&&!hot){if(waiting!=0)status.setText("Starting…");else paintSetup(setupState);}
-            boolean unavailable=settings.mode==CUSTOM&&"Unavailable".equals(setupState);
+            boolean unavailable=settings.mode==CUSTOM&&customFallback259()!=1&&"Unavailable".equals(setupState);
             heading.setText(waiting>0?"Starting…":hot?(critical?"Cooling needed":"Review & record"):unavailable?"Review settings":"Tap to record");
             if(unavailable&&!hot)record.setContentDescription("Review unavailable settings");
             if(waiting==0&&RecorderService.savingLate()){
@@ -473,7 +474,7 @@ public final class MainActivity extends Activity {
             setLabel(heading,s.stopping?(s.began>0?"Saving video…":"Cancelling…"):preparing?"Tap to cancel":
                     RecorderService.time(s.activeUs()/1000000));
             setLabel(pause,s.paused?"Resume":"Pause");
-            setLabel(hint,preparing?"Switch to the app you want to record":s.details+
+            setLabel(hint,preparing?(s.customCompatibility259()?s.details+"\n":"")+"Switch to the app you want to record":s.details+
                     (s.running && !s.paused?"\n"+s.liveFps+" encoded fps":"")+
                     (s.warning.isEmpty()?"":"\n"+s.warning)+
                     (s.outputNotice.isEmpty()?"":"\n"+s.outputNotice));
@@ -508,11 +509,11 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        out.putBoolean("critical232",requesting&&criticalOnce);out.putBoolean("lightOnce227",requesting&&lightOnce);out.putBoolean("request",requesting);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
+        out.putBoolean("critical232",requesting&&criticalOnce);out.putBoolean("lightOnce227",requesting&&lightOnce);out.putBoolean("request",requesting);out.putBoolean("compatibleOnce256",requesting&&compatibleOnce256);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy(){if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);clipIo.shutdownNow();io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
     boolean allowed(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
-    boolean lightOnce,criticalOnce;
+    boolean lightOnce,criticalOnce,compatibleOnce256;
     int startHeat(){
         int live=ReadyPlan.heat(this);
         if(live>=5||Policy.emergencyGate.pending())Policy.emergencyGate.ready(live,SystemClock.elapsedRealtime());
@@ -618,7 +619,7 @@ public final class MainActivity extends Activity {
         cancelScan();
         screen=new Screen(this);
         if(screen.maxHz<Policy.MIN_CAPTURE){notice("A 60 Hz or faster display is required.");return;}
-        lightOnce=false;criticalOnce=false;
+        lightOnce=false;criticalOnce=false;compatibleOnce256=false;
         if(Recovery.blocking()){notice("Finishing recovery. Please wait.");return;}
         if(!Recovery.space(this,0)){notice("Free at least 128 MiB for video and recovery.");return;}
         if(!ClipStore.mounted()){notice("Movies storage is not ready. Try again after it mounts.");return;}
@@ -628,6 +629,10 @@ public final class MainActivity extends Activity {
         // Initial bounded calibration happens before asking for projection
         // permission, while the user is in the recorder, never during gaming.
         if(settings.mode==CUSTOM){
+            if(customFallback259()==1){beginCompatible256();return;}
+            if(CustomCheck947.liveFailed255(this,screen,settings)){
+                compatibleSheet256();return;
+            }
             CustomMatrix950.Entry selected=CustomMatrix950.read(this,screen,settings).get(CustomMatrix950.tuple(screen,settings).id());
             if(CustomScan958.cached(selected,System.currentTimeMillis())==CustomCheck947.UNAVAILABLE){
                 recover(settings,"This combination is unavailable. Choose another setting or a checked setup.",true);return;
@@ -669,7 +674,7 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request!=22)return;
         requesting=false;
-        if(result!=RESULT_OK||data==null){lightOnce=false;criticalOnce=false;preparePreset();return;}
+        if(result!=RESULT_OK||data==null){lightOnce=false;criticalOnce=false;compatibleOnce256=false;preparePreset();return;}
         granted=data;
         if(active)launch();
     }
@@ -679,8 +684,9 @@ public final class MainActivity extends Activity {
         if(heat>=5||lightOnce&&heat<0){heatBlocked();return;}
         if(heat==4&&!criticalOnce||heat==3&&!lightOnce||Policy.emergencyGate.pending()){heatPrompt(true);return;}
         Intent i=new Intent(this,RecorderService.class).setAction(RecorderService.START).putExtra("consent",granted)
-                .putExtra("critical232",criticalOnce&&lightOnce).putExtra("lightOnce227",lightOnce).putExtra("heatAtGrant231",heat);
-        lightOnce=false;criticalOnce=false;
+                .putExtra("critical232",criticalOnce&&lightOnce).putExtra("lightOnce227",lightOnce).putExtra("heatAtGrant231",heat)
+                .putExtra("compatibleOnce256",compatibleOnce256&&!lightOnce&&settings.mode==CUSTOM);
+        lightOnce=false;criticalOnce=false;compatibleOnce256=false;
         granted=null;waiting=SystemClock.elapsedRealtime();minimize=true;
         try{
             if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);
@@ -804,9 +810,14 @@ public final class MainActivity extends Activity {
         if(wasBlocked!="Unavailable".equals(text))lastScreen="";
         if(settings.mode!=CUSTOM||RecorderService.current!=null||status==null||waiting!=0)return;
         boolean ok=text.equals("Setup checked")||text.equals("Recorded well");
-        status.setText(customTooHot()?(device.thermal>=5?"Too hot":"Phone hot"):text);
-        status.setTextColor(customTooHot()?0xffff985b:ok?GREEN:SUB);
-        status.setBackground(shape(ok&&!customTooHot()?0xff142e2b:PANEL,20));
+        // Configuration probes alone must not erase evidence that live
+        // capture of this exact tuple recently failed.
+        boolean liveFailed=screen!=null&&CustomCheck947.liveFailed255(this,screen,settings);
+        boolean hot=customTooHot(),automatic=customFallback259()==1;
+        boolean exactUnavailable="Unavailable".equals(text);
+        status.setText(customStatus260(text,hot,hot&&device.thermal>=5,liveFailed,automatic));
+        status.setTextColor(hot||!automatic&&liveFailed?0xffff985b:automatic&&(liveFailed||exactUnavailable)?SUB:ok?GREEN:SUB);
+        status.setBackground(shape(ok&&!hot&&!liveFailed?0xff142e2b:PANEL,20));
     }
     String statusFor(int result){
         if(CustomOptions949.confirmed(result))return "Setup checked";
@@ -1021,6 +1032,47 @@ public final class MainActivity extends Activity {
         if(RecorderService.message.startsWith("Custom recording couldn’t start"))RecorderService.message="";
         settings=next;changed();
     }
+    int customFallback259(){return prefs(this).getInt("customFallback259",1)==0?0:1;}
+    static String customStatus260(String text,boolean hot,boolean emergency,boolean liveFailed,boolean automatic){
+        if(hot)return emergency?"Too hot":"Phone hot";
+        if(liveFailed)return automatic?"Automatic fallback":"Review settings";
+        if("Unavailable".equals(text))return automatic?"Automatic fallback":"Review settings";
+        return text;
+    }
+    void customFallbackSheet259(){
+        LinearLayout body=sheet("Encoder fallback","Automatic by default. The recorder tries your exact settings first. If the encoder cannot start before the first real frame, compatibility mode may try lower FPS at the same resolution, then a smaller resolution. The app shows the failed attempt and actual output. Your saved settings, codec and audio stay unchanged.");
+        option(body,"Automatic fallback (recommended)",customFallback259()==1?"Selected":"",()->{
+            prefs(this).edit().putInt("customFallback259",1).apply();panel.dismiss();lastScreen="";refresh();
+        });
+        option(body,"Exact settings only",customFallback259()==0?"Selected":"",()->{
+            prefs(this).edit().putInt("customFallback259",0).apply();panel.dismiss();lastScreen="";refresh();
+        });
+        option(body,"Cancel","",()->panel.dismiss());
+    }
+    void compatibleSheet256(){
+        LinearLayout body=sheet("Recording setup","The last exact Custom setup did not produce a live video frame. Choose whether to retry it exactly, or allow a lower frame rate first and smaller resolution only if needed. Applies to one recording only; saved Custom settings and selected codec remain unchanged.");
+        option(body,"Retry exact settings","",()->{panel.dismiss();verifyCustom(new Settings(settings));});
+        if(!Policy.compatibleTargets256(Profiles.requestedSide(this,settings,screen),Profiles.requested(this,settings,screen),screen.maxHz).isEmpty())
+            option(body,"Try exact then compatible settings once","",()->{panel.dismiss();beginCompatible256();});
+        option(body,"Edit settings","",()->{panel.dismiss();revealControls();scheduleSetup();});
+    }
+    void beginCompatible256(){
+        if(settings.mode!=CUSTOM||requesting||waiting!=0||RecorderService.current!=null||RecorderService.savingLate()||tuning!=null)return;
+        screen=new Screen(this);
+        if(!basicCustom(settings,screen)){recover(settings,"Choose a valid resolution and frame rate first.",false);return;}
+        if(startHeat()>=3||Policy.emergencyGate.pending()){notice("Let your phone cool before trying a compatible recording.");return;}
+        if(Recovery.blocking()||!Recovery.space(this,0)){notice("Finish recovery or free storage before recording.");return;}
+        cancelScan();compatibleOnce256=true;requesting=true;
+        // Same single setup worker as verifyCustom: wait for any cancelled
+        // background codec probe to release before requesting projection.
+        io.execute(()->ui.post(()->{
+            if(!active||isDestroyed()||!requesting||!compatibleOnce256||settings.mode!=CUSTOM||
+                    RecorderService.current!=null||RecorderService.savingLate()){
+                requesting=false;compatibleOnce256=false;return;
+            }
+            ask();
+        }));
+    }
     void recover(Settings candidate,String reason,boolean alternatives){
         Screen d=new Screen(this);
         long at=prefs(this).getLong(CustomCheck947.resultKey(d,candidate)+".rejectedAt",0);
@@ -1040,6 +1092,8 @@ public final class MainActivity extends Activity {
                 option(body,"Use these settings","",()->applyCustom(offer,d));
             }
         }
+        if(alternatives&&!Policy.compatibleTargets256(Profiles.requestedSide(this,candidate,d),Profiles.requested(this,candidate,d),d.maxHz).isEmpty())
+            option(body,"Try exact then compatible settings once","",()->{panel.dismiss();beginCompatible256();});
         option(body,"Edit settings","",()->{panel.dismiss();revealControls();scheduleSetup();});
         if(!cooling&&CustomScan958.cached(CustomMatrix950.read(this,d,candidate).get(CustomMatrix950.tuple(d,candidate).id()),System.currentTimeMillis())!=CustomCheck947.UNAVAILABLE)option(body,"Try again","",()->{panel.dismiss();tap();});
     }
@@ -1102,6 +1156,7 @@ public final class MainActivity extends Activity {
                 if(passed&&CustomGate951.mayRecord(CustomMatrix950.read(this,latest,candidate).values(),CustomMatrix950.tuple(latest,candidate))){
                     requesting=true;ask();
                 }else recover(candidate,rejected?"This combination didn’t work. Your settings are unchanged.":
+                    trace.runtimeDeferred254?"Recent live encoder failure. Wait briefly or choose another checked setup. Your settings are unchanged.":
                     trace.temporary>0?"The encoder was temporarily unavailable. Try again or change a setting.":"Setup is still unconfirmed. Try again to continue checking.",true);
             });
         });
@@ -1185,12 +1240,13 @@ public final class MainActivity extends Activity {
     void settingsSheet(){
         LinearLayout content=sheet("Settings","");
         if(settings.mode==MAX)option(content,"Max priority",settings.nativeFirst?"Native first":"Balanced",
-            ()->picker("Max priority","Native first tries full resolution. Balanced weighs detail and frame rate together.",
+            ()->picker("Max priority","Native first prefers full resolution when cadence is competitive. Balanced gives motion more weight.",
                 new String[]{"Native first","Balanced"},settings.nativeFirst?0:1,i->settings.nativeFirst=i==0));
+        if(settings.mode==CUSTOM)option(content,"Encoder fallback",customFallback259()==1?"On":"Exact only",this::customFallbackSheet259);
         option(content,"Advanced","",this::advancedSheet);
         option(content,"Diagnostics","",this::diagnosticsSheet);
-        option(content,"About","v0.2.50",()->sheet("1MB Recorder",
-            "Version 0.2.50  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+        option(content,"About","v0.2.62",()->sheet("1MB Recorder",
+            "Version 0.2.62  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
     }
     String recoveryLabel(){
         return MovieSink.enabled(this)?"Crash recovery on  ·  Fragmented MP4":"Crash recovery off  ·  Standard MP4";

@@ -83,7 +83,7 @@ final class Recovery {
         if(busy||RecorderService.current!=null||RecorderService.savingLate())return;
         yielding=false;busy=true;status="Checking interrupted clips…";generation++;
         new Thread(()->{
-            int count=0,waiting=0;
+            int count=0,waiting=0,damaged=0;
             try{
                 ClipStore.retryPublish(c);
                 // The repair list is a preference snapshot. Offer a new recording
@@ -103,7 +103,7 @@ final class Recovery {
                         waitForRecorder();
                     }
                 });
-                count+=repaired[0];waiting+=repaired[1];
+                count+=repaired[0];waiting+=repaired[1];if(repaired.length>2)damaged+=repaired[2];
                 // Retire only exact app-owned empty pending destinations or
                 // journals whose rows are already missing/published.
                 waiting+=ClipStore.reconcilePending(c);
@@ -121,7 +121,9 @@ final class Recovery {
                 }
             }catch(IOException|RuntimeException e){waiting++;}
             finally{
-                status=(count>0?count+" recovered in Movies. ":"")+(waiting>0?waiting+" pending. Files were retained. Check free space and reopen to retry.":"");
+                status=(count>0?count+" recovered in Movies. ":"")+(waiting>0?waiting+" pending. Files were retained. ":"")+
+                    (damaged>0?damaged+" with damaged metadata or an unsupported duration. Not marked as recovered. ":"")+
+                    (waiting>damaged?"Check free space and reopen to retry.":"");
                 busy=false;yielding=false;generation++;
             }
         },"Clip recovery").start();

@@ -14,6 +14,7 @@ final class CustomCheck947 {
     static final int PASS=1, REJECT=0, RETRY=-1;
     static final class Trace {
         int attempts, rejected, temporary, empty, cached;
+        boolean runtimeDeferred254;
         String last="";
         void note(String message){last=message;}
         String summary(){return attempts+" encoder attempts · "+rejected+" rejected · "+temporary+" temporary errors · "+empty+" without exact candidate"+(last.isEmpty()?"":"\nLast: "+last);}
@@ -29,23 +30,38 @@ final class CustomCheck947 {
     interface Probe {int trySetup(Profiles.Choice p,Profiles.Screen d,int variant);}
     static boolean fresh(long now,long at,long ttl){return at>0&&now>=at&&now-at<ttl;}
     static String resultKey(Profiles.Screen d,Profiles.Settings s){return Profiles.validationKey(d,s)+".setup953";}
+    static String liveFailureKey255(Profiles.Screen d,Profiles.Settings s){return resultKey(d,s)+".liveFailed255";}
+    static boolean liveFailed255(Context c,Profiles.Screen d,Profiles.Settings s){
+        try{return fresh(System.currentTimeMillis(),Profiles.prefs(c).getLong(liveFailureKey255(d,s),0),POSITIVE_MS);}
+        catch(RuntimeException unavailable){return false;}
+    }
+    static void liveResult255(Context c,Profiles.Screen d,Profiles.Settings s,boolean success){
+        SharedPreferences.Editor e=Profiles.prefs(c).edit();
+        if(success)e.remove(liveFailureKey255(d,s));
+        else e.putLong(liveFailureKey255(d,s),System.currentTimeMillis());
+        e.apply();
+    }
     static int cachedVariant(SharedPreferences pref,Profiles.Screen d,Profiles.Choice p,long now){
         String k=p.memoryKey(d)+".setup947";
         int v=pref.getInt(k+".variant",-1);
         return v>=0&&v<=2&&fresh(now,pref.getLong(k+".at",0),POSITIVE_MS)&&
-                !Policy.cooldown(now,pref.getLong(p.memoryKey(d)+".fail"+v,0))?v:-1;
+                !Policy.cooldown(now,pref.getLong(p.memoryKey(d)+".fail"+v,0))&&
+                !Policy.cooldown(now,pref.getLong(p.runtimeKey254(d,v),0))?v:-1;
     }
     // An injectable setup call permits host replay of the actual checker
     // without pretending an Android codec runs in a simulator.
     static int check(Context c,Profiles.Screen d,Profiles.Settings s,Budget budget,BooleanSupplier cancel,Probe probe){
+        return check(c,d,s,budget,cancel,probe,null);
+    }
+    private static int check(Context c,Profiles.Screen d,Profiles.Settings s,Budget budget,BooleanSupplier cancel,Probe probe,Trace trace){
         if(cancel.getAsBoolean())return UNCHECKED;
         if(!Profiles.basicCustom(s,d))return UNAVAILABLE;
         Profiles.Plan plan=Profiles.list(c,s,d,false);
         SharedPreferences pref=Profiles.prefs(c);
         long now=System.currentTimeMillis();
         for(Profiles.Choice p:plan.candidates){
-            if(p.preferred>=0||p.configured>=0)return VERIFIED;
-            if(p.setupVariant947>=0)return SETUP;
+            if(p.preferred>=0&&(p.blockedMask&(1<<p.preferred))==0||p.configured>=0&&(p.blockedMask&(1<<p.configured))==0)return VERIFIED;
+            if(p.setupVariant947>=0&&(p.blockedMask&(1<<p.setupVariant947))==0)return SETUP;
         }
         if(plan.candidates.isEmpty())return UNAVAILABLE;
         String key=resultKey(d,s);
@@ -75,6 +91,16 @@ final class CustomCheck947 {
         if(cursor<0||cursor>=routes.size())cursor=0;
         for(int step=0;step<routes.size();step++){
                 int i=(cursor+step)%routes.size();
+                // A recent live start failure is neither a permanent
+                // rejection nor a reason to silently downgrade this tuple.
+                if((routes.get(i).blockedMask&(1<<variants.get(i)))!=0){
+                    retry=true;
+                    if(trace!=null&&!trace.runtimeDeferred254){
+                        trace.runtimeDeferred254=true;trace.temporary++;
+                        trace.note("Recent live encoder failure; exact variant on a short retry hold");
+                    }
+                    continue;
+                }
                 String rejected=key+".route957."+routes.get(i).memoryKey(d)+"."+variants.get(i);
                 if(fresh(now,pref.getLong(rejected,0),NEGATIVE_MS))continue;
                 if(cancel.getAsBoolean())return UNCHECKED;
@@ -112,7 +138,7 @@ final class CustomCheck947 {
             if(outcome==REJECT)trace.rejected++;
             if(outcome==RETRY)trace.temporary++;
             return outcome;
-        });
+        },trace);
         if(calls[0]==0){
             if(result==UNAVAILABLE)trace.empty++;
             else if(result==SETUP||result==VERIFIED)trace.cached++;

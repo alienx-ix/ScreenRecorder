@@ -18,6 +18,6 @@
         </activity>
         <activity android:name=".DeviceBenchmark" android:exported="false" />
         <service android:name=".RecorderService" android:exported="false"
-            android:foregroundServiceType="mediaProjection|microphone" />
+            android:foregroundServiceType="mediaProjection|microphone|shortService" />
     </application>
 </manifest>

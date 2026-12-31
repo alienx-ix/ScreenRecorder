@@ -127,7 +127,7 @@ final class MovieSink {
     }
     static int[] recover(Context c){return recover(c,null);}
     static int[] recover(Context c,Fragments.Progress progress){
-        int recovered=0,pending=0;
+        int recovered=0,pending=0,damaged=0;
         SharedPreferences prefs=Profiles.prefs(c);
         for(Map.Entry<String,?> e:prefs.getAll().entrySet()){
             String k=e.getKey();
@@ -137,9 +137,13 @@ final class MovieSink {
                 String value=(String)e.getValue();int split=value.indexOf('|');
                 if(repair(c,token,value.substring(0,split),value.substring(split+1),progress))recovered++;
                 prefs.edit().remove(k).apply();
-            }catch(Exception failure){pending++;android.util.Log.w("Studio","Fragment repair deferred",failure);}
+            }catch(Exception failure){
+                pending++;
+                if(failure instanceof Fragments.InitializationException||failure instanceof Fragments.HoldLimitException)damaged++;
+                android.util.Log.w("Studio","Fragment repair deferred",failure);
+            }
         }
-        return new int[]{recovered,pending};
+        return new int[]{recovered,pending,damaged};
     }
     static boolean repair(Context c,long token,String name,String address,Fragments.Progress progress)throws IOException{
         if(!ClipStore.mounted())throw new IOException("Storage unavailable");

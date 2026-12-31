@@ -25,7 +25,7 @@ final class Profiles {
     static final String[] ROUTES={"Adaptive HD","Direct only","Direct · up to 60 fps","480p Direct","720p Lock","Legacy","720p Direct","Legacy","Legacy","540p Direct","600p Direct","640p Direct"};
     static final class Settings {
         int route,smoothCodec,smoothLimit,load;
-        boolean reducedSession,criticalOnce; // Session only. Never serialized.
+        boolean reducedSession,criticalOnce,maxWarmSafe261; // Session only. Never serialized.
         boolean baselineScope929;
         int effectiveCodec(){return mode==AUTO?smoothCodec:mode==CUSTOM?codec:0;}
         boolean small(){return mode==AUTO && route==Policy.DIRECT_480;}
@@ -71,7 +71,7 @@ final class Profiles {
         }
         private static int readInt(SharedPreferences p,String key,int fallback){try{return p.getInt(key,fallback);}catch(ClassCastException e){return fallback;}}
         Settings(Settings other){
-            load=other.load;route=other.route;smoothCodec=other.smoothCodec;smoothLimit=other.smoothLimit;baselineScope929=other.baselineScope929;mode=other.mode;side=other.side;fps=other.fps;audio=other.audio;codec=other.codec;
+            load=other.load;maxWarmSafe261=other.maxWarmSafe261;route=other.route;smoothCodec=other.smoothCodec;smoothLimit=other.smoothLimit;baselineScope929=other.baselineScope929;mode=other.mode;side=other.side;fps=other.fps;audio=other.audio;codec=other.codec;
             delay=other.delay;mbps=other.mbps;color=other.color;autoOptimize=other.autoOptimize;nativeFirst=other.nativeFirst;
         }
         void save(Context c) {
@@ -287,7 +287,23 @@ final class Profiles {
         return smartKey(screen,s)+".detailTrial931."+Policy.tier932(p)+"."+p.rate;
     }
     static void rememberDetail931(Context c,Screen screen,Settings s,Choice p,double motion,double full,double stability,boolean pass){
+        rememberDetail931(c,screen,s,p,motion,full,stability,pass,true);
+    }
+    static void rememberDetail931(Context c,Screen screen,Settings s,Choice p,double motion,double full,double stability,boolean pass,boolean thermalProven){
         if(!s.autoOptimize)return;
+        if(pass&&!thermalProven){
+            // No Android thermal reading: retain previous exact ranking,
+            // not permission to promote; if new, learn exact cadence for ranking only.
+            String shared=autoKey934(screen,s,p);
+            SharedPreferences pref=prefs(c);
+            if(pref.getFloat(shared+".motion",0)<=0)
+                pref.edit().putLong(shared+".at",System.currentTimeMillis())
+                    .putFloat(shared+".motion",(float)motion).putFloat(shared+".full",(float)full)
+                    .putFloat(shared+".stability",(float)stability).putBoolean(shared+".cadence254",false).apply();
+            else pref.edit().putBoolean(shared+".cadence254",false).apply();
+            deferDetailTrial252(c,screen,s,p);
+            return;
+        }
         String key=realKey(screen,s,p)+".detail931";
         SharedPreferences.Editor edit=prefs(c).edit();
         if(pass&&Policy.detailPass931(p.rate,motion,full,stability))
@@ -307,10 +323,22 @@ final class Profiles {
         // cadence, as evidence for the next global decision.
         String shared=autoKey934(screen,s,p);
         edit.putLong(shared+".at",System.currentTimeMillis());
-        if(pass)edit.putFloat(shared+".motion",(float)motion).putFloat(shared+".full",(float)full)
-            .putFloat(shared+".stability",(float)stability);
-        else edit.remove(shared+".motion").remove(shared+".full").remove(shared+".stability");
+        if(pass){
+            edit.putFloat(shared+".motion",(float)motion).putFloat(shared+".full",(float)full)
+                .putFloat(shared+".stability",(float)stability).putBoolean(shared+".cadence254",true).remove(shared+".promotionHold252");
+            String scoped=autoTrialSession934(screen,s)+".hold252";
+            if(stability<.90)edit.putLong(scoped,System.currentTimeMillis());
+            else if(stability>=.95)edit.remove(scoped);
+        }else edit.remove(shared+".motion").remove(shared+".full").remove(shared+".stability").remove(shared+".cadence254").remove(shared+".cadence252");
         edit.apply();
+    }
+    static void deferDetailTrial252(Context c,Screen screen,Settings s,Choice p){
+        if(s.mode==AUTO&&s.autoOptimize&&p.hardware){
+            long now=System.currentTimeMillis();
+            SharedPreferences.Editor edit=prefs(c).edit().putLong(autoTrialSession934(screen,s)+".hold252",now);
+            if(!p.rotated)edit.putLong(autoKey934(screen,s,p)+".promotionHold252",now);
+            edit.apply();
+        }
     }
     static void markDetailTrial931(Context c,Screen screen,Settings s,Choice p){
         long now=System.currentTimeMillis();
@@ -379,10 +407,11 @@ final class Profiles {
         String geometryKey(Screen screen){
             return "geometry912."+Build.FINGERPRINT+"."+screen.width+"x"+screen.height+"."+name+"."+mime+"."+w+"x"+h+"."+rate+"."+rotated+"."+natural;
         }
+        int liveStartVariant255=-1;
         int variant(int attempt){
-            int first=preferred>=0?preferred:configured>=0?configured:setupVariant947>=0?setupVariant947:probe?1:0;
+            int first=liveStartVariant255>=0?liveStartVariant255:preferred>=0?preferred:configured>=0?configured:setupVariant947>=0?setupVariant947:probe?1:0;
             if(attempt==0)return first;
-            if(preferred<0 && configured<0 && setupVariant947<0 && probe)return attempt==1?2:0;
+            if(liveStartVariant255<0 && preferred<0 && configured<0 && setupVariant947<0 && probe)return attempt==1?2:0;
             int i=0;
             for(int v=0;v<3;v++)if(v!=first && ++i==attempt)return v;
             return 2;
@@ -433,10 +462,56 @@ final class Profiles {
             prefs(c).edit().putLong(key,Math.max(1,Math.min(500000,backward)))
                 .putLong(key+".at",System.currentTimeMillis()).apply();
         }
+        // Runtime loss before the first frame is temporary, not proof the
+        // requested dimensions are impossible. Only avoid the exact variant.
+        static final long RUNTIME_HOLD254_MS=120000L;
+        String runtimeKey254(Screen screen,int v){return memoryKey(screen)+".runtime254."+v;}
+        String liveKey255(Screen screen){return memoryKey(screen)+".liveStart255";}
+        void liveStarted255(Context c,Screen screen,int v){
+            if(v>=0&&v<=2)prefs(c).edit().putInt(liveKey255(screen)+".variant",v)
+                .putLong(liveKey255(screen)+".at",System.currentTimeMillis()).apply();
+        }
+        void runtimeFailure254(Context c,Screen screen,int v){
+            if(v<0||v>2)return;
+            SharedPreferences pref=prefs(c);
+            SharedPreferences.Editor edit=pref.edit().putLong(runtimeKey254(screen,v),System.currentTimeMillis()+RUNTIME_HOLD254_MS);
+            if(pref.getInt(id(screen),-1)==v)edit.remove(id(screen));
+            if(pref.getInt(memoryKey(screen)+".ok",-1)==v)edit.remove(memoryKey(screen)+".ok");
+            if(pref.getInt(memoryKey(screen)+".setup947.variant",-1)==v)
+                edit.remove(memoryKey(screen)+".setup947.variant").remove(memoryKey(screen)+".setup947.at");
+            if(pref.getInt(liveKey255(screen)+".variant",-1)==v)
+                edit.remove(liveKey255(screen)+".variant").remove(liveKey255(screen)+".at");
+            edit.apply();
+        }
         void configured(Context c,Screen screen,int variant){
-            SharedPreferences.Editor edit=prefs(c).edit().putInt(memoryKey(screen)+".ok",variant).remove(memoryKey(screen)+".fail"+variant);
+            SharedPreferences.Editor edit=prefs(c).edit().putInt(memoryKey(screen)+".ok",variant).remove(memoryKey(screen)+".fail"+variant).remove(runtimeKey254(screen,variant));
             if(hardware)edit.putBoolean(geometryKey(screen),true);
             edit.apply();
+        }
+        void reuseCustomStart260(Context c,Screen screen,Settings s,boolean tuning){
+            if(tuning||s.mode!=MAX||!s.nativeFirst||!s.autoOptimize||!hardware||unverifiedHardware||!probe||fixed||
+                    !neutral946||!(s.load==0||s.load==3&&s.maxWarmSafe261&&!rotated))return;
+            SharedPreferences pref=prefs(c);
+            // Keep Max's own higher bitrate if its exact format already
+            // configured. For an unlisted route, look for an actual Custom
+            // first-frame proof at the same component, MIME, visible/coded
+            // geometry, rate, color and bitrate. Never transfer FPS history.
+            if(pref.getInt(memoryKey(screen)+".ok",-1)>=0||pref.getInt(id(screen),-1)>=0)return;
+            int maxRequest=bits;
+            int prior=Math.max(minBits,Math.min(maxBits,Policy.bitrate(w,h,rate,hevc(),true)));
+            if(prior>maxRequest)return;
+            bits=prior;
+            long now=System.currentTimeMillis();
+            int variant=pref.getInt(liveKey255(screen)+".variant",-1);
+            if(variant<0||variant>2||
+               !CustomCheck947.fresh(now,pref.getLong(liveKey255(screen)+".at",0),s.load==3?900000L:86400000L)||
+               pref.getInt(memoryKey(screen)+".ok",-1)!=variant||
+               Policy.cooldown(now,pref.getLong(memoryKey(screen)+".fail"+variant,0))||
+               Policy.cooldown(now,pref.getLong(runtimeKey254(screen,variant),0))){
+                bits=maxRequest;return;
+            }
+            reusedCustomStart260=true;liveStartVariant255=variant;
+            qualityRatio*=prior/(double)Math.max(1,maxRequest);
         }
         void loadMemory(Context c,Screen screen,Settings s,boolean tuning){
             SharedPreferences pref=prefs(c);
@@ -531,8 +606,20 @@ final class Profiles {
             if(s.mode==CUSTOM){
                 if(preferred>=0&&Policy.cooldown(now,pref.getLong(memoryKey(screen)+".fail"+preferred,0)))preferred=-1;
                 if(configured>=0&&Policy.cooldown(now,pref.getLong(memoryKey(screen)+".fail"+configured,0)))configured=-1;
+                for(int i=0;i<3;i++)if(Policy.cooldown(now,pref.getLong(runtimeKey254(screen,i),0)))blockedMask|=1<<i;
+                if(preferred>=0&&(blockedMask&(1<<preferred))!=0)preferred=-1;
+                if(configured>=0&&(blockedMask&(1<<configured))!=0)configured=-1;
+                if(setupVariant947>=0&&(blockedMask&(1<<setupVariant947))!=0)setupVariant947=-1;
+                int live=pref.getInt(liveKey255(screen)+".variant",-1);
+                if(live>=0&&live<=2&&(blockedMask&(1<<live))==0&&
+                        !Policy.cooldown(now,pref.getLong(memoryKey(screen)+".fail"+live,0))&&
+                        CustomCheck947.fresh(now,pref.getLong(liveKey255(screen)+".at",0),86400000L))
+                    liveStartVariant255=live;
             }
-            if(!tuning && s.mode!=CUSTOM)for(int i=0;i<3;i++)if(Policy.cooldown(now,pref.getLong(memoryKey(screen)+".fail"+i,0)))blockedMask|=1<<i;
+            if(!tuning && s.mode!=CUSTOM)for(int i=0;i<3;i++){
+                if(Policy.cooldown(now,pref.getLong(memoryKey(screen)+".fail"+i,0))||
+                    s.mode==MAX&&Policy.cooldown(now,pref.getLong(runtimeKey254(screen,i),0)))blockedMask|=1<<i;
+            }
         }
         void loadBracket932(SharedPreferences pref,Screen screen,Settings s){
             if(s.mode!=AUTO||!hardware||rotated||(configured<0&&preferred<0))return;
@@ -586,7 +673,12 @@ final class Profiles {
             long at=pref.getLong(k+".at",0),trial=pref.getLong(k+".trial",0);
             autoTried934=trial>0&&now>=trial&&now-trial<=86400000L;
             if(at>0&&now>=at&&now-at<=86400000L){
-                autoKnown934=true;autoFresh934=true;autoMotion934=pref.getFloat(k+".motion",0);
+                autoKnown934=true;
+                // Older scores remain usable for ranking, not new upward trials
+                // until a current trustworthy measurement proves cadence.
+                autoFresh934=Policy.currentPromotionProof252(pref.getBoolean(k+".cadence254",false),
+                    pref.getLong(k+".promotionHold252",0),now);
+                autoMotion934=pref.getFloat(k+".motion",0);
                 autoFull934=pref.getFloat(k+".full",0);autoStability934=pref.getFloat(k+".stability",0);
             }else if(nearFps933>0){
                 autoKnown934=true;autoMotion934=nearFps933;autoFull934=nearFull933;autoStability934=nearStability933;
@@ -728,7 +820,7 @@ final class Profiles {
         if(first==plan.discovery||first==plan.detailTrial||!Policy.trusted(first))return "Encoder trial · actual output depends on setup";
         if(first.rate<wanted){
             if(s.mode==MAX&&s.load==3&&first.rate==display.hz)return "Moderate resources · higher detail at current display cadence.";
-            if(s.mode==MAX&&s.nativeFirst)return "Native first favors resolution. Try Balanced for more FPS.";
+            if(s.mode==MAX&&s.nativeFirst)return "Max prefers native detail when cadence is competitive. Real output depends on motion and load.";
             if(s.mode==QUALITY)return "Best supported detail · lower encoder rate selected";
             return "Encoder support and prior performance favor a lower target";
         }
@@ -761,11 +853,14 @@ final class Profiles {
     static Plan list(Context c,Settings s,Screen screen,boolean tuning,boolean enforceSmooth) {
         boolean impact=lowImpact(c,screen,s);
         StringBuilder bounds938=new StringBuilder();
-        List<Choice> all=new ArrayList<>(),discover=new ArrayList<>(),nativePool=new ArrayList<>();
+        List<Choice> all=new ArrayList<>(),discover=new ArrayList<>(),nativePool=new ArrayList<>(),warmStarts261=new ArrayList<>();
         Set<String> seenConfigurations=new HashSet<>();
         int maxSide=requestedSide(c,s,screen);
         int target=requested(c,s,screen);
         int nativeSide=Math.min(screen.width,screen.height);
+        boolean reusePrior260=s.mode==MAX&&s.nativeFirst&&s.autoOptimize&&
+            (s.load==0||s.load==3&&s.maxWarmSafe261)&&!tuning&&
+            pressureStamp(c,s,screen,System.currentTimeMillis())==0;
         boolean detail=s.mode==QUALITY || s.mode==CUSTOM;
         boolean critical=s.criticalOnce&&s.mode==CUSTOM&&!tuning&&maxSide<=480&&target==30;
         if((target<Policy.MIN_CAPTURE&&!critical)||target>screen.maxHz)
@@ -852,9 +947,17 @@ final class Profiles {
                                     p.listed=advertised&&Policy.bitrateListed(s.mbps==0,desired,minBits,maxBits);
                                     p.fixed=s.mode==CUSTOM&&s.mbps>0;p.minBits=minBits;p.maxBits=maxBits;p.bits=s.mode==CUSTOM&&s.mbps>0?desired:Math.max(minBits,Math.min(maxBits,desired));
                                     p.qualityRatio=Math.min(1.,p.bits/(double)desired);
+                                    if(reusePrior260)p.reuseCustomStart260(c,screen,s,tuning);
                                     p.preferred=prefs(c).getInt(p.id(screen),-1);
                                     p.loadMemory(c,screen,s,tuning);
-                                    if(!tuning && (p.blockedMask==7||p.nativeRejected))continue;
+                                    if(!tuning && (s.mode!=CUSTOM&&p.blockedMask==7||p.nativeRejected))continue;
+                                    // A recent proven Direct route under moderate thermal load is
+                                    // not a generic permit to increase workload. Keep it separate
+                                    // until a safe fallback and a joint-score comparison exist.
+                                    if(reusePrior260&&s.load==3&&p.reusedCustomStart260){
+                                        if(seenConfigurations.add(p.id(screen)))warmStarts261.add(p);
+                                        continue;
+                                    }
                                     if(s.mode==MAX&&s.nativeFirst&&hw&&w==screen.width&&h==screen.height)
                                         nativePool.add(p);
                                     if(s.mode==MAX&&!tuning&&hw&&!rotate&&!advertised&&rate==target&&
@@ -899,7 +1002,7 @@ final class Profiles {
             int fixedBits=s.mbps==0?0:s.mbps*1000000;
             all.removeIf(p->!Policy.exactCustom(p,maxSide,target,s.codec,fixedBits)
                     || !Policy.exactShape(p,screen.width,screen.height,maxSide));
-            diagnostic.append("\nCustom: size, rate and codec selection locked. Automatic bitrate. ").append(all.size()).append(" exact candidates; retries ignore previous failure cooldowns.");
+            diagnostic.append("\nCustom: size, rate and codec selection locked. Automatic bitrate. ").append(all.size()).append(" exact candidates; setup retries remain available. A recent runtime failure temporarily skips only its exact variant.");
         }
         if(enforceSmooth)diagnostic.append("\n").append(s.small()?"480p requested":s.lock()>0?"Locked "+s.lock()+"p":"Adaptive HD; native if smaller");
         else if(s.mode!=CUSTOM)diagnostic.append("\nPreset: resolution may adjust.");
@@ -943,19 +1046,22 @@ final class Profiles {
             diagnostic.append("\nAuto unified plan · ").append(measured).append(" qualifying local Direct measurements.");
             if(winner!=null)diagnostic.append("\nSelected ").append(winner.description()).append(Policy.actual944(winner,target)>0?" · measured cadence and detail":" · capability/fallback estimate");
             long lastTrial=prefs(c).getLong(autoTrialSession934(screen,s),0),now=System.currentTimeMillis();
+            boolean timingHold=Policy.promotionHold252(prefs(c).getLong(autoTrialSession934(screen,s)+".hold252",0),now);
+            if(timingHold)diagnostic.append("\nRecent uneven or inconclusive motion · higher-workload trials deferred.");
             if(!forecast&&adaptive&&winner!=null&&Policy.actual944(winner,target)>0){
                 if(lastTrial>0&&now>=lastTrial&&now-lastTrial<180000L)
                     diagnostic.append("\nNext profile checks temporarily cooled down.");
                 else{
                     detailTrial=Policy.autoNext944(winner,all,discover,target);
+                    if(timingHold&&Policy.increasesWork252(winner,detailTrial))detailTrial=null;
                     if(detailTrial!=null){attempts.remove(detailTrial);attempts.add(0,detailTrial);
                         diagnostic.append("\nOne bounded automatic Direct trial: ").append(detailTrial.description()).append("; selected profile remains fallback.");}
                     else diagnostic.append("\nNo eligible improvement trial (fresh motion, exact codec, prior results or capability constraints).");
                 }
-            }else if(!forecast&&fresh942&&winner!=null&&Policy.adaptiveRoute921(s.route)){
+            }else if(!forecast&&!timingHold&&fresh942&&winner!=null&&Policy.adaptiveRoute921(s.route)){
                 discovery=Policy.retry942(discover,winner,target,false);
             }
-            if(!forecast&&discovery==null&&detailTrial==null&&Policy.actual944(winner,target)==0&&
+            if(!forecast&&!timingHold&&discovery==null&&detailTrial==null&&Policy.actual944(winner,target)==0&&
                !tuning&&s.autoOptimize&&s.load==0&&!recentPressure&&
                (prefs(c).getLong(smartKey(screen,s)+".discovery921",0)<=0||
                 now-prefs(c).getLong(smartKey(screen,s)+".discovery921",0)>=300000L))
@@ -1015,16 +1121,62 @@ final class Profiles {
                 if(trial!=null)diagnostic.append("\nModerate load · one bounded Direct setup with compatible landscape evidence; ranked fallback retained.");
                 else diagnostic.append("\nModerate load · no eligible Direct trial (compatibility, previous failures, pressure or cooldown).");
             }
-            if(trial!=null){backup.remove(trial);backup.add(0,trial);}
+            Choice detail256=null;
+            if(!tuning&&(!backup.isEmpty()||trial!=null)){
+                // Compare against the actual planned fallback, including
+                // a speculative Direct discovery which otherwise preempts
+                // the advertised 864p/60-class resolution.
+                Choice planned=trial!=null?trial:backup.get(0);
+                Choice higherDetail256=Policy.maxDetailFallback260(ranked,planned,target,s.load,
+                    pressureStamp(c,s,screen,System.currentTimeMillis())!=0);
+                if(higherDetail256!=planned){
+                    detail256=higherDetail256;backup.remove(higherDetail256);backup.add(0,higherDetail256);
+                    diagnostic.append("\nMax Native-first: higher supported detail within workload budget · ").append(higherDetail256.description());
+                }
+            }
+            if(trial!=null){
+                backup.remove(trial);
+                // A speculative smaller profile cannot preempt the selected
+                // native-first detail fallback; keep it as an alternative.
+                backup.add(detail256!=null&&trial.edge()<detail256.edge()?Math.min(1,backup.size()):0,trial);
+            }
+            if(!tuning&&!backup.isEmpty()){
+                Choice base261=backup.get(0);
+                List<Choice> motionCandidates261=new ArrayList<>(ranked);motionCandidates261.addAll(warmStarts261);
+                boolean pressure261=pressureStamp(c,s,screen,System.currentTimeMillis())!=0;
+                Choice motion261=Policy.maxMotionDetail261(motionCandidates261,base261,target,screen.hz,s.load,
+                        s.maxWarmSafe261,pressure261,Policy.recentForecast(System.currentTimeMillis(),Policy.forecastAt));
+                if(motion261!=base261){
+                    backup.remove(motion261);backup.add(0,motion261);
+                    diagnostic.append("\nMax · jointly ranked detail and cadence; prior setup retained. ").append(motion261.description())
+                        .append(motion261.reusedCustomStart260?" · exact previous live-start format, FPS unverified":"");
+                }
+            }
             if(!nativeList.isEmpty()||!backup.isEmpty()){
-                List<Choice> plan=new ArrayList<>(nativeList);
+                List<Choice> plan=new ArrayList<>();
+                // Keep each competitive native setup, but do not let a
+                // lower-FPS native fallback preempt a better proven
+                // quality/cadence combination simply because it is native.
+                for(Choice nativeOption261:nativeList){
+                    if(!tuning&&!backup.isEmpty()){
+                        Choice motionFirst261=Policy.maxMotionDetail261(backup,nativeOption261,target,screen.hz,s.load,
+                            s.maxWarmSafe261,pressureStamp(c,s,screen,System.currentTimeMillis())!=0,
+                            Policy.recentForecast(System.currentTimeMillis(),Policy.forecastAt));
+                        if(motionFirst261!=nativeOption261){
+                            plan.add(motionFirst261);backup.remove(motionFirst261);
+                            diagnostic.append("\nMax · measured or live-start-evidenced faster setup wins joint score; native alternatives retained. ").append(motionFirst261.description())
+                            .append(motionFirst261.reusedCustomStart260?" · compatible bitrate, current FPS unverified":"");
+                        }
+                    }
+                    plan.add(nativeOption261);
+                }
                 plan.addAll(backup);
                 diagnostic.append("\nMax · Native first.");
                 if(nativeList.isEmpty())diagnostic.append(" No eligible native setup at this moment. Check capability, current load and cooldown reasons above.");
                 for(Choice p:nativeList)diagnostic.append("\n").append(p.description())
                     .append(Policy.trusted(p)?" · listed or configured":" · unverified");
                 if(!backup.isEmpty())diagnostic.append("\nSetup fallback: ").append(backup.get(0).description())
-                    .append(trial!=null?" · direct discovery":known!=null?" · direct hardware":" · ranked");
+                    .append(backup.get(0).reusedCustomStart260?" · recent exact live-start format, compatible bitrate; current FPS unverified":backup.get(0)==trial?" · direct discovery":backup.get(0)==known?" · direct hardware":" · ranked");
                 if(known!=null)diagnostic.append(String.format(Locale.US,
                     "\nDirect fallback %dp @ %d · recent output %.1f fps · stability %.2f (0 fps means unmeasured)",
                     known.edge(),known.rate,known.liveMeasured,known.liveStability));
@@ -1053,6 +1205,16 @@ final class Profiles {
         }
         if(s.mode==CUSTOM&&!tuning&&!all.isEmpty()){
             List<Choice> attempts=Policy.selectionAttempts(all);
+            // A recently confirmed real-start route is stronger evidence
+            // than a configuration-only Direct probe. Keep exact settings.
+            Choice live=null;
+            for(Choice p:all)if(p.hardware&&p.liveStartVariant255>=0&&
+                    (live==null||live.rotated&&!p.rotated))live=p;
+            if(live!=null){
+                attempts.remove(live);attempts.add(0,live);
+                diagnostic.append("\nCustom recent live start confirmed: ").append(live.description()).append(" · variant ").append(live.liveStartVariant255);
+                return new Plan(attempts,all,diagnostic.toString(),null);
+            }
             Choice old=attempts.isEmpty()?null:attempts.get(0),direct=Policy.customDirect946(all,old),trial=null;
             if(direct!=null&&direct!=old){
                 attempts.remove(direct);attempts.add(0,direct);

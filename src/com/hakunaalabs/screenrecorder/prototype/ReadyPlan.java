@@ -36,13 +36,25 @@ final class ReadyPlan {
         }catch(RuntimeException ignored){}
         return Policy.resource943(thermal,saver,low);
     }
+    static boolean warmMaxAllowed261(Context c){
+        // Moderate temperature is distinct from unknown/low memory or
+        // battery saver. Do not raise workload in the latter situations.
+        if(heat(c)!=2||Policy.recentForecast(System.currentTimeMillis(),Policy.forecastAt))return false;
+        try{
+            if(c.getSystemService(PowerManager.class).isPowerSaveMode())return false;
+            ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+            c.getSystemService(ActivityManager.class).getMemoryInfo(info);
+            return !info.lowMemory;
+        }catch(RuntimeException unavailable){return false;}
+    }
     private static String key(Context c,Settings s,Screen d){
-        return smartKey(d,s)+"."+d.hz+"."+d.dpi+"."+s.load+"."+s.autoOptimize+"."+s.nativeFirst+
+        return smartKey(d,s)+"."+d.hz+"."+d.dpi+"."+s.load+"."+s.autoOptimize+"."+s.nativeFirst+(s.mode==MAX?".warm261."+s.maxWarmSafe261:"")+
             "."+requestedSide(c,s,d)+"."+requested(c,s,d)+"."+pressureStamp(c,s,d,System.currentTimeMillis())+"."+RecorderService.finished;
     }
     static synchronized long reset(){slot=null;return ++generation;}
     static String prepare(Context c,Settings s,Screen d,long token){
         s.load=load(c);
+        s.maxWarmSafe261=s.mode==MAX&&s.load==3&&warmMaxAllowed261(c);
         try{
             if(!ClipStore.mounted())return "Movies storage unavailable";
             if(new android.os.StatFs(android.os.Environment.getExternalStorageDirectory().getPath()).getAvailableBytes()<128L*1024*1024)

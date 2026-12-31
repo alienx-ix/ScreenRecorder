@@ -15,9 +15,12 @@ assert drain.count('codec.releaseOutputBuffer(index,false);')==1
 assert "pacing.add(" not in drain[:release]
 assert drain.count("pacing.add(")==1 and "motion.gap(" not in drain[:release]
 assert 'sourcePts-pacing.prev' in drain
-assert 'boolean deferredStats=false;' in drain
+assert 'boolean deferredStats=false,confirmLive255=false;' in drain
+assert drain.index('writer.stageVideo(packet,info,pts);') < release
+assert drain.index('writer.commitStaged();') < drain.index('if(confirmLive255){',drain.index('writer.commitStaged();')) < apply
+assert drain.count('writer.stageVideo(packet,info,pts);')==1
 assert 'if(end){videoEnded=true' in drain
 assert 'baselineScope929=c.getPackageName().endsWith(".v0925");' in (base/'Profiles.java').read_text()
 assert 'baselineScope929=other.baselineScope929' in (base/'Profiles.java').read_text()
 assert '.baseline929' in (base/'Profiles.java').read_text()
-print('12 focused source invariants passed: staged queue/release path, local post-release stats, scoped learning.')
+print('15 focused source invariants passed: staged queue/release path, local post-release stats, scoped learning.')

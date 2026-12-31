@@ -7,6 +7,7 @@ public class LateSave241Test {
  public static void main(String[] args)throws Exception{
   LateSave241 g=new LateSave241();
   check(!g.active(),"initial idle");
+  check(LateSave241.FOREGROUND_GRACE_MS>8000&&LateSave241.FOREGROUND_GRACE_MS<180000,"bounded short foreground budget");
   Object a=new Object(),b=new Object();
   check(!g.hold(null)&&!g.release(null),"null rejected");
   check(g.hold(a)&&g.active(),"timeout reserves ownership");

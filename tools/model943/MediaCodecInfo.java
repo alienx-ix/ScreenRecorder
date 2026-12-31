@@ -2,15 +2,15 @@ package android.media;
 import java.util.*;
 import android.util.Range;
 public class MediaCodecInfo {
- public static boolean dual957; public static int nativeRate,hdRate,smallRate,portraitLimit;
+ public static boolean dual957,softwareOnly259; public static int nativeRate,hdRate,smallRate,portraitLimit;
  public static int maxWidth=2400;
  public static double measured;
- public boolean isHardwareAccelerated(){return true;}
- public boolean isSoftwareOnly(){return false;}
+ public boolean isHardwareAccelerated(){return !softwareOnly259;}
+ public boolean isSoftwareOnly(){return softwareOnly259;}
  public boolean isEncoder(){return true;}
  public boolean isAlias(){return false;}
  public boolean isVendor(){return true;}
- public String getName(){return "test.hw.avc";}
+ public String getName(){return softwareOnly259?"omx.google.avc.encoder":"test.hw.avc";}
  public String[] getSupportedTypes(){return dual957?new String[]{"video/avc","video/hevc"}:new String[]{"video/avc"};}
  public CodecCapabilities getCapabilitiesForType(String s){return new CodecCapabilities();}
  public static class CodecCapabilities {

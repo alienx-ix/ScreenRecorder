@@ -1,4 +1,14 @@
-# v0.2.49 • See [current validation and package instructions](V0249-VALIDATION.md). Entries below are historical.
+# v0.2.61 • See [current validation and package instructions](V0261-VALIDATION.md). Earlier entries are historical.
+
+# v0.2.60 • See [current validation and package instructions](V0260-VALIDATION.md). Earlier sections are historical.
+
+# v0.2.57 • See [current validation and package instructions](V0257-VALIDATION.md). Previous sections are historical.
+
+# v0.2.55 • See [current validation and package instructions](V0255-VALIDATION.md). Previous sections are historical.
+
+# v0.2.54 • See [current validation and package instructions](V0254-VALIDATION.md). Entries below are historical.
+
+# v0.2.53 • See [current validation and package instructions](V0253-VALIDATION.md). Entries below are historical.
 
 # 1MB Recorder v0.9.60 / 160
 

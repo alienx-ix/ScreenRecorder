@@ -108,6 +108,19 @@ with tempfile.TemporaryDirectory() as wd:
  test(frozen.standard!=null&&MovieSink.enabled(c));frozen.release();frozen.store.close();
  MovieSink again=new MovieSink(new ClipStore(c),60);
  test(again.standard==null);again.release();again.store.close();
+ // New initialization fault must remain pending, never publish/delete.
+ try(RandomAccessFile reset=new RandomAccessFile("sample.mp4","rw")){reset.setLength(0);}
+ MovieSink guarded=new MovieSink(new ClipStore(c),120);guarded.addTrack(new MediaFormat());guarded.start();
+ guarded.movie.sample(false,true,0,ByteBuffer.wrap(new byte[]{0,0,0,1,101,24}),0);guarded.movie.idle(120);
+ guarded.release();guarded.store.close();MovieSink.active.clear();
+ java.nio.file.Path sample=java.nio.file.Paths.get("sample.mp4");byte[] valid=java.nio.file.Files.readAllBytes(sample),bad=valid.clone();
+ bad[76]^=1;java.nio.file.Files.write(sample,bad);
+ int prevPublished=ClipStore.published,prevRemoved=c.removed;
+ int[] outcome=MovieSink.recover(c);
+ test(outcome[0]==0&&outcome[1]==1&&outcome[2]==1&&ClipStore.published==prevPublished&&c.removed==prevRemoved&&Profiles.p.getAll().containsKey(guarded.key));
+ test(java.util.Arrays.equals(bad,java.nio.file.Files.readAllBytes(sample)));
+ java.nio.file.Files.write(sample,valid);test(MovieSink.recover(c)[0]==1&&ClipStore.published==prevPublished+1&&!Profiles.p.getAll().containsKey(guarded.key));
+ System.out.println("PASS corrupted initialization never published or deleted; pending journal and exact bytes retained; valid control recovers");
  System.out.println("PASS default ON, interrupted ON recovery with OFF selected, standard MP4 dispatch, 30 video + 30 audio samples, 90 degree rotation, EOS, no marker, session isolation, ON restored");
  System.out.println("PASS production Writer and MovieSink with stub Android storage, 120 packets, marker cleanup, damaged tail repair, duplicate prevention");
  }}""")

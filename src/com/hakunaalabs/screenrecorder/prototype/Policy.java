@@ -192,6 +192,95 @@ final class Policy {
     // than its advertised maximum, Max Native-first must not select a
     // smaller high-rate GPU route just for a nominal target. Use at least
     // the active cadence, and never increase the configured pixel workload.
+    // Native-first must remain detail-first when native configuration is
+    // unavailable. Higher spatial tier at a lower reliable frame rate is
+    // eligible only if configured pixel workload does not increase. Balanced
+    // mode, hot/pressure cases and measured unstable routes remain unchanged.
+    static <T extends Candidate> T maxDetailFallback256(List<T> all,T base,int target,int load,boolean pressure){
+        if(base==null||!base.hardware||load!=0||pressure)return base;
+        T best=base;
+        for(T p:all){
+            if(!p.hardware||p.unverifiedHardware||p.benchImpact||!trusted(p)||p.blockedMask!=0||
+                p.rate<MIN_CAPTURE||p.rate>target||p.edge()<=base.edge()||
+                p.qualityRatio<.90||p.liveFactor<.85||p.liveStability<.85||
+                sustainableRate(p)<MIN_CAPTURE*.80||pixelRate(p)>pixelRate(base))continue;
+            // Avoid promoting an unverified geometry hint over a working
+            // fallback; configuration or advertised support must exist.
+            if(p.probe&&p.configured<0&&p.preferred<0)continue;
+            if(p.edge()>best.edge()||p.edge()==best.edge()&&
+                    (sustainableRate(p)>sustainableRate(best)||sustainableRate(p)==sustainableRate(best)&&best.rotated&&!p.rotated))best=p;
+        }
+        return best;
+    }
+    // Max Native-first: detail should not be permanently lost because
+    // metadata omits a portrait setup or because a 120 Hz panel is active
+    // at its full rate. A real prior exact live start is compatibility
+    // evidence, not a guarantee of sustained FPS or game performance.
+    static <T extends Candidate> T maxDetailFallback260(List<T> all,T base,int target,int load,boolean pressure){
+        if(base==null||!base.hardware||pressure||(load!=0&&load!=3))return base;
+        T best=base;
+        double basePixels=pixelRate(base);
+        for(T p:all){
+            if(!p.hardware||p.unverifiedHardware||p.benchImpact||!trusted(p)||p.blockedMask!=0||
+                p.rate<MIN_CAPTURE||p.rate>target||p.edge()<=base.edge()||
+                p.qualityRatio<(p.reusedCustomStart260?.78:.90)||p.liveFactor<.85||p.liveStability<.85||
+                sustainableRate(p)<MIN_CAPTURE*.80)continue;
+            if(p.probe&&p.configured<0&&p.preferred<0&&!p.reusedCustomStart260)continue;
+            // Moderate load never increases raw pixel throughput. In normal
+            // conditions a *real exact start* may justify a bounded increase;
+            // advertised-only paths keep the previous equal/lower workload
+            // rule. Do not broaden the cold planner's speculative workload.
+            double cap=load==3?basePixels:p.reusedCustomStart260?basePixels*1.50:basePixels;
+            if(pixelRate(p)>cap||pixelRate(p)>basePixels&&p.rate>base.rate)continue;
+            if(p.edge()>best.edge()||p.edge()==best.edge()&&
+                (sustainableRate(p)>sustainableRate(best)||
+                sustainableRate(p)==sustainableRate(best)&&best.rotated&&!p.rotated))best=p;
+        }
+        return best;
+    }
+    // Max compares spatial quality with sustainable cadence, rather than
+    // preferring a fixed size or the highest encoder metadata number.
+    // Only a fresh real Direct startup proof can justify a larger warm
+    // workload when replacing a rotated route. Such proof is compatibility
+    // evidence; it is never counted as measured FPS.
+    static <T extends Candidate> T maxMotionDetail261(List<T> all,T base,int target,int active,int load,
+            boolean warmSafe,boolean pressure,boolean forecast){
+        if(base==null||!base.hardware||pressure||forecast||(load!=0&&load!=3))return base;
+        T best=base;
+        double basePixels=pixelRate(base),baseFps=sustainableRate(base);
+        double baselineScore=maxJoint261(base,target),bestScore=baselineScore;
+        for(T p:all){
+            if(p==base||!p.hardware||p.unverifiedHardware||p.benchImpact||!trusted(p)||p.blockedMask!=0||
+               p.rate<MIN_CAPTURE||p.rate>target||load==3&&p.rate>active||p.edge()<base.edge()*.72||
+               p.qualityRatio<(p.reusedCustomStart260?.78:.90)||p.liveFactor<.85||
+               p.liveMeasured>0&&p.liveStability<.82||
+               p.probe&&p.configured<0&&p.preferred<0&&!p.reusedCustomStart260)continue;
+            // Do not lower visible detail merely because a vendor lists a
+            // larger FPS number. A real startup or measured capture on a
+            // smaller profile can earn the trade-off through the joint score.
+            if(p.edge()<base.edge()&&!p.reusedCustomStart260&&
+                (p.liveMeasured<=0||p.liveStability<.85))continue;
+            if(p.rate<=base.rate&&p.liveMeasured<=0)continue;
+            double fps=sustainableRate(p);
+            if(fps<MIN_CAPTURE*.80||fps<baseFps*1.12)continue;
+            boolean warmDirect=load==3&&warmSafe&&base.rotated&&!p.rotated&&p.reusedCustomStart260;
+            // No extra throughput for a warm speculative profile, and no
+            // expansion on memory/battery or thermal-forecast restrictions.
+            double cap=warmDirect?basePixels*1.50:load==0&&p.reusedCustomStart260?basePixels*1.50:basePixels;
+            if(pixelRate(p)>cap)continue;
+            double score=maxJoint261(p,target);
+            if(score>baselineScore*1.02&&score>bestScore){
+                best=p;bestScore=score;
+            }
+        }
+        return best;
+    }
+    static double maxJoint261(Candidate p,int target){
+        double motion=Math.min(target,sustainableRate(p));
+        // A lower spatial tier must earn its place with substantially better
+        // motion. Direct route gets a modest tie advantage, not fake FPS.
+        return Math.pow(p.edge(),1.10)*motion*Math.sqrt(Math.max(.01,p.qualityRatio))*(p.rotated?.94:1.);
+    }
     static <T extends Candidate> T warmMaxBackup945(List<T> all,T base,int active,int target,int load,boolean nativeFirst){
         if(base==null||load!=3||!nativeFirst||active<MIN_CAPTURE||active>=target)return base;
         T best=base;
@@ -515,7 +604,7 @@ final class Policy {
         }
         int w,h,rate,level,bits,minBits,nominalEdge;
         double qualityRatio=1.;
-        boolean hardware,rotated,probe,shapeListed939;
+        boolean hardware,rotated,probe,shapeListed939,reusedCustomStart260;
         int preferred=-1,configured=-1,blockedMask;
         boolean pinned,lowImpact,benchImpact,benchKnown,compatibilityHint,unverifiedHardware;
         double benchFps,benchFactor=1.,benchRetention,benchJank;
@@ -691,13 +780,9 @@ final class Policy {
         // With two long gaps, leave prior evidence intact even in that path.
         if(pacing.over100>=2&&(!motion.ready()||pacing.fps()<motion.fps()*.85||
                 pacing.over100*1000>=pacing.intervals*3))return true;
-        // Reuse the histogram after stop. Count gaps spanning at least four
-        // target frames, with a 50 ms floor. A single gap is inconclusive.
+        // Compare raw microseconds before histogram truncation (60 Hz boundary 66667 us).
         if(pacing.gaps<2||pacing.fps()<pacing.fps*.50)return false;
-        int first=Math.max(500,(40000+pacing.fps-1)/Math.max(1,pacing.fps));
-        long stalls=0;
-        for(int i=first;i<pacing.distribution.bins.length;i++)
-            stalls+=pacing.distribution.bins[i];
+        long stalls=pacing.stalls;
         // Skip ambiguous evidence rather than treating still content as overload.
         return stalls>=2 && stalls*5000000L>=pacing.totalUs;
     }
@@ -1318,6 +1403,37 @@ final class Policy {
         return Math.max(.60,Math.min(steady,smoothStability(fullFps,fullP95,fullP99)-
                 Math.min(.12,over100/(double)intervals*2.)));
     }
+    // Score actual recurring timing misses, not just average fps or two percentiles.
+    // Only accepted moving windows participate; an idle/isolated stall is inconclusive.
+    static double cadenceStability252(double base,Motion motion){
+        if(!motion.repeatedIrregular252()&&!motion.uneven60())return base;
+        double missed=Math.max(motion.relativeMisses252,motion.misses60)/(double)Math.max(1,motion.count);
+        return Math.max(.60,Math.min(base,Math.min(.89,1.-1.25*missed)));
+    }
+    static boolean ambiguousLongGap252(Motion motion,Pacing pacing){
+        return motion.windows>=3&&motion.count>=96&&pacing.worstUs>=100000;
+    }
+    static boolean promotionHold252(long holdAt,long now){
+        return holdAt>0&&(now<holdAt||now-holdAt<300000L);
+    }
+    static boolean currentPromotionProof252(boolean newSchema,long holdAt,long now){
+        return newSchema&&!promotionHold252(holdAt,now);
+    }
+    static boolean increasesWork252(Candidate base,Candidate trial){
+        return base!=null&&trial!=null&&(trial.rate>base.rate||
+            (long)trial.w*trial.h>(long)base.w*base.h);
+    }
+    static boolean protectCoolHistory252(boolean auto,int heat){
+        return auto&&(heat<0||heat>=2);
+    }
+    // Previous build's tests call this named helper; the correction now
+    // applies to every target rate, not only 60 fps.
+    static double sessionStability(Motion motion,Pacing pacing,boolean auto){
+        double score=tailAwareStability(motion.fps(),motion.timing.percentile(95),motion.timing.percentile(99),
+                pacing.fps(),pacing.distribution.percentile(95),pacing.distribution.percentile(99),
+                pacing.intervals,pacing.over100);
+        return auto?cadenceStability252(score,motion):score;
+    }
     static boolean shortMovingEvidence(int target,int maxHz,double peak,double fps,long intervals,long spanUs){
         return target>=24&&maxHz>=target*.80&&spanUs>=4000000&&
             intervals>=Math.max(96,target*2)&&Double.isFinite(peak)&&Double.isFinite(fps)&&
@@ -1494,10 +1610,11 @@ final class Policy {
     }
     // Whether a monotonic capture boundary is known is independent of
     // whether encoder drain, audio cleanup, or publication succeeded.
+    static final String STATIC_LIMIT_STOP="Long unchanged screen reached the safe MP4 duration limit";
     static boolean explicitEnd(String reason,boolean thermal){
         return thermal || "User stopped".equals(reason) || "Benchmark complete".equals(reason)
             || "Android ended screen sharing".equals(reason)
-            || "Android stopped the recording service".equals(reason);
+            || "Android stopped the recording service".equals(reason)||STATIC_LIMIT_STOP.equals(reason);
     }
     static boolean cleanUserStop(String reason,boolean eos,boolean signalled,String error){
         return eos && signalled && ("User stopped".equals(reason)||"Benchmark complete".equals(reason)) && error.isEmpty();
@@ -2024,7 +2141,132 @@ final class Policy {
     static int rangeValue(int value,int min,int max,int fallback){return value>=min&&value<=max?value:fallback;}
     // Build a cadence sample from uninterrupted motion only. Keep all gaps in
     // the normal report. No per-frame allocations or sorting on the drain path.
+    // Auto performance evidence only. Storage and overload protection remain independent.
+    // No reported temperature is not a cool reading. On older Android
+    // still allow exact motion ranking, never use it as cool promotion proof.
+    static boolean rankAuto254(boolean complete,boolean heavy,boolean changed,long nudges,
+                               boolean audioOK,int heat,boolean interrupted,boolean matched){
+        return cleanAuto(complete,heavy,changed,nudges,audioOK,Math.max(0,heat),interrupted,matched);
+    }
+    // A live retry only before a genuine video sample, in the existing
+    // authorized virtual display. Budget is shared across all routes.
+    static final class StartRetry255 {
+        static final long LIMIT_MS=26000L;
+        static final int MAX_ATTEMPTS=6;
+        long began=-1;
+        int attempts;
+        int limitAttempts=MAX_ATTEMPTS;
+        long limitMs=LIMIT_MS;
+        void allowCompatibility(){if(began<0){limitAttempts=8;limitMs=32000L;}}
+        void startClock(long now){if(began<0)began=now;}
+        boolean begin(long now){
+            if(began<0)began=now;
+            if(!available(now))return false;
+            attempts++;return true;
+        }
+        long remaining(long now){return began<0?limitMs:Math.max(0,limitMs-(now-began));}
+        boolean available(long now){return attempts<limitAttempts&&remaining(now)>0;}
+        boolean retry(long now,boolean liveFailure,boolean stopping,boolean accepted,
+                      boolean writerSafe,boolean activeDisplay,boolean heatSafe){
+            return available(now)&&liveFailure&&!stopping&&!accepted&&writerSafe&&activeDisplay&&heatSafe;
+        }
+    }
+    // Prefer a different codec family/component first when Auto was selected.
+    // A user's explicit codec continues to be filtered by exactCustom.
+    static String liveRoute255(Candidate p){return p.name+"|"+p.hevc()+"|"+p.rotated;}
+    static int liveRetryRank255(Candidate p,Set<String> components,Set<String> routes,Boolean failedHevc,boolean codecAuto){
+        String route=liveRoute255(p);
+        boolean sameComponent=components.contains(p.name),sameRoute=routes.contains(route);
+        return (sameRoute?12:sameComponent?6:0)+(codecAuto&&failedHevc!=null&&p.hevc()==failedHevc?2:0)+(p.rotated?1:0);
+    }
+    // Both codec family and physical capture path matter. Merely changing
+    // component while repeating the same failing optional format is not a
+    // genuine compatibility fallback. Prefer combinations not tried live.
+    static String liveFamily256(Candidate p){return p.hevc()+"|"+p.rotated;}
+    static int liveRetryRank256(Candidate p,Set<String> routes,Set<String> families,
+                                Boolean lastRotated,Boolean failedHevc,boolean codecAuto,boolean enhanced){
+        boolean seen=routes.contains(liveRoute255(p));
+        return (enhanced?(seen?0:20):(seen?20:0))+
+            (!enhanced&&families.contains(liveFamily256(p))?8:0)+
+            (lastRotated!=null&&p.rotated==lastRotated?3:0)+
+            (codecAuto&&failedHevc!=null&&p.hevc()==failedHevc?1:0)+(lastRotated==null&&p.rotated?1:0);
+    }
+    // Sweep basic format across paths before another enhanced format.
+    // Four live basic failures are enough to diversify format even if an
+    // advertised list contains many variants of the same hardware family.
+    static int[] livePhases256(boolean recovery,int basicFailures){
+        return !recovery?new int[]{-2}:basicFailures>=4?new int[]{-1,0,2,1}:new int[]{-1,2,0,1};
+    }
+    // One explicitly approved recording only. Same resolution, lower
+    // standard cadence first, then lower detail; never raise either limit.
+    static List<int[]> compatibleStart259(int side,int target,int hz){
+        List<int[]> out=new ArrayList<>();
+        if(side<=0||target<MIN_CAPTURE||target>hz)return out;
+        out.add(new int[]{side,target});
+        // The normal resolution-first ladder is capped to bound setup work.
+        // Keep its preferred targets, but reserve a real minimum-workload
+        // fallback that cannot be truncated away on large/high-refresh displays.
+        int floorSide=Math.min(side,480);
+        for(int[] t:compatibleTargets256(side,target,hz))
+            if(t[0]!=floorSide||t[1]!=MIN_CAPTURE)out.add(t);
+        if(side!=floorSide||target!=MIN_CAPTURE)out.add(new int[]{floorSide,MIN_CAPTURE});
+        return out;
+    }
+    static boolean reserveCompatible259(StartRetry255 budget,int nextIndex,int total,long now){
+        // The first exact setup is always considered. Never jump after the
+        // floor has already been selected. Leave one live attempt and a
+        // cooperative setup opportunity for the minimum supported workload.
+        return nextIndex>0&&nextIndex<total&&
+            (budget.limitAttempts-budget.attempts<=1||budget.remaining(now)<=7000);
+    }
+    static int compatibleEvidence259(Candidate p){
+        return p.liveMeasured>0&&p.liveMeasured>=p.rate*.75?0:p.preferred>=0||p.configured>=0?1:trusted(p)?2:3;
+    }
+    static List<int[]> compatibleTargets256(int side,int target,int hz){
+        List<int[]> out=new ArrayList<>();int limit=Math.min(target,hz);
+        if(side<=0||limit<MIN_CAPTURE)return out;
+        List<Integer> lower=new ArrayList<>();
+        for(int f:rates(hz,limit))if(f>=MIN_CAPTURE&&f<limit)lower.add(f);
+        // Avoid tiny decrement chains: use closest practical alternative
+        // then 60, before sacrificing spatial detail.
+        if(!lower.isEmpty()){
+            int first=lower.get(0);out.add(new int[]{side,first});
+            if(first>MIN_CAPTURE)out.add(new int[]{side,MIN_CAPTURE});
+        }
+        for(int edge:new int[]{1440,1080,864,720,640,480}){
+            if(edge>=side)continue;
+            out.add(new int[]{edge,limit});
+            if(!lower.isEmpty()&&lower.get(0)>MIN_CAPTURE)out.add(new int[]{edge,lower.get(0)});
+            if(limit>MIN_CAPTURE)out.add(new int[]{edge,MIN_CAPTURE});
+            if(out.size()>=8)break;
+        }
+        return out.size()>8?new ArrayList<>(out.subList(0,8)):out;
+    }
+    static boolean naturalSync256(boolean liveStart,boolean accepted,long elapsed){
+        return !liveStart||accepted||elapsed>=2200;
+    }
+    static boolean customRuntimeFailure254(boolean custom,boolean benchmark,boolean lighter,boolean stopping,
+                                           boolean acceptedFrame,boolean writerOK){
+        return custom&&!benchmark&&!lighter&&!stopping&&!acceptedFrame&&writerOK;
+    }
+    static boolean cleanAuto(boolean complete,boolean heavy,boolean changed,long nudges,
+                             boolean audioOK,int heat,boolean interrupted,boolean matched){
+        return complete&&!heavy&&!changed&&nudges==0&&audioOK&&heat>=0&&heat<=1&&!interrupted&&matched;
+    }
     static final class Motion {
+        long misses60,holds60,relativeMisses252,severeMisses254;
+        int affected60,relativeWindows252,severeWindows254;
+        boolean repeatedIrregular252(){
+            // Frequency per moving second also catches sparse multi-frame
+            // stalls hidden below the 99th percentile on high-refresh panels.
+            return windows>=3 && count>=96 && (relativeWindows252>=3 &&
+                relativeMisses252*100>=count*3 || severeWindows254>=3 &&
+                severeMisses254*4000000L>=total);
+        }
+        boolean uneven60(){
+            return ready() && affected60>=2 &&
+                (misses60*100>count*8 || holds60>=2 && holds60*5000000L>=total);
+        }
         final Times timing=new Times();
         final int[] gaps=new int[320];
         int n,windows,streak,longest;
@@ -2049,14 +2291,32 @@ final class Policy {
             if(hz<target*.8 || us<800000 || us>1300000 || n*1000000.0/us<Math.max(35,target*.50)){
                 reset();return;
             }
-            for(int i=0;i<n;i++)timing.add(gaps[i]);
+            // Only accepted moving windows can produce a 60 fps advisory.
+            boolean affected=false,relative=false,severe=false;
+            for(int i=0;i<n;i++){
+                int gap=gaps[i];
+                timing.add(gap);
+                // Compare actual window cadence, not the configured refresh:
+                // a steady 60 fps source at a 120 fps target is not jitter.
+                if(2L*gap*n>3L*us){
+                    relativeMisses252++;relative=true;
+                    if(5L*us<=2L*gap*n || gap>=33000){severeMisses254++;severe=true;}
+                }
+                if(target==60 && gap>25000){
+                    misses60++;affected=true;
+                    if(gap>=66667)holds60++;
+                }
+            }
+            if(affected)affected60++;
+            if(relative)relativeWindows252++;
+            if(severe)severeWindows254++;
             count+=n;total+=us;windows++;longest=Math.max(longest,++streak);us=0;n=0;
         }
         double fps(){return total==0?0:count*1000000.0/total;}
         boolean ready(){return longest>=3 && windows>=8 && total>=8000000L && count>=240;}
     }
     static final class Pacing {
-        long frames, totalUs, intervals, gaps, worstUs, outOfOrder, over50,over100, prev = -1;
+        long frames, totalUs, intervals, gaps, stalls, worstUs, outOfOrder, over50,over100, prev = -1;
         long base = Long.MAX_VALUE, highSince, peakDelay;
         boolean overloaded;
         final Times distribution=new Times();
@@ -2071,6 +2331,7 @@ final class Policy {
                 totalUs += gap;
                 intervals++;
                 worstUs = Math.max(gap, worstUs);
+                if(gap>=50000 && gap*fps>=4000000L)stalls++;
                 if(gap>50000)over50++;if(gap>100000)over100++;
                 if (gap * fps > 1500000L) gaps++;
             }

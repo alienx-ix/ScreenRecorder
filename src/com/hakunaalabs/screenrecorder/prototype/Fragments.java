@@ -13,7 +13,19 @@ final class Fragments {
     // avoids cumulative drift and gives a 32-bit duration nearly 12 hours.
     static final int UNIT=10;
     static long ticks(long us,int unit){return (us+unit/2)/unit;}
-    static final long MAGIC=0x314d425245433239L;
+    static final long LEGACY_MAGIC=0x314d425245433239L, MAGIC=0x314d425245433530L;
+    static final int INIT_GUARD=0x494e4932;
+    static final long MAX_VIDEO_HOLD_US=0xffffffffL*UNIT;
+    static final long SAFE_VIDEO_HOLD_US=MAX_VIDEO_HOLD_US-60000000L;
+    static boolean nearHoldLimit(long active,long latest){
+        return latest>=0&&active>=latest&&active-latest>=SAFE_VIDEO_HOLD_US;
+    }
+    static final class InitializationException extends IOException{
+        InitializationException(){super("Damaged MP4 initialization metadata. Recording retained for recovery.");}
+    }
+    static final class HoldLimitException extends IOException{
+        HoldLimitException(){super("Static video duration exceeds MP4 sample limit. Recording retained for recovery.");}
+    }
     private static int type(String t){
         return t.charAt(0)<<24|t.charAt(1)<<16|t.charAt(2)<<8|t.charAt(3);
     }
@@ -344,7 +356,8 @@ final class Fragments {
         void resolve(FileChannel ch,long next)throws IOException{
             if(pos<0)return;
             long span=ticks(next,unit)-ticks(stamp,unit);
-            int value=span>0?(int)Math.min(0xffffffffL,span):fallback;
+            if(span>0xffffffffL)throw new HoldLimitException();
+            int value=span>0?(int)span:fallback;
             if(value!=current){
                 long restore=ch.position();
                 word.clear();word.putInt(value);word.flip();
@@ -386,7 +399,114 @@ final class Fragments {
         crc.update(b.array(),offsets,16);b.putInt((int)crc.getValue());crc.reset();
         b.putInt(56,index.start).putInt(60,index.movie).putInt(64,index.duration);
         crc.update(b.array(),0,68);b.putInt(68,(int)crc.getValue());
+        // Versioned immutable initialization checksum. The reserved free box
+        // keeps this outside the largest sidx and both checkpoint slots.
+        int init=initializationCrc(b.array(),index);
+        b.position(index.start-INDEX+112);b.putInt(INIT_GUARD).putInt(init).putInt(~init);
         b.flip();write(file,b);file.position(index.start);
+    }
+    static int initializationCrc(byte[] bytes,Index idx)throws IOException{
+        int limit=idx.start-INDEX;
+        if(limit<72||limit>bytes.length)throw new InitializationException();
+        int[] mutable={idx.movie,idx.duration,idx.trackFields[0],idx.trackFields[1],idx.trackFields[2],idx.trackFields[3]};
+        Arrays.sort(mutable);
+        CRC32 sum=new CRC32();int from=72;
+        for(int at:mutable){
+            if(at==0)continue;
+            if(at<from||at>limit-8)throw new InitializationException();
+            sum.update(bytes,from,at-from);
+            for(int i=0;i<8;i++)sum.update(0);
+            from=at+8;
+        }
+        sum.update(bytes,from,limit-from);return (int)sum.getValue();
+    }
+    // Legacy files have no immutable CRC. Walk the actual box structure,
+    // not byte-pattern search, and require structurally usable decoder records.
+    // Preserve questionable legacy files pending instead of rewriting them.
+    private static int boxEnd(byte[] a,int p,int limit)throws IOException{
+        if(p<0||p>limit-8||limit>a.length)throw new InitializationException();
+        int n=get(a,p);if(n<8||n>limit-p)throw new InitializationException();
+        return p+n;
+    }
+    private static int child(byte[] a,int start,int end,String tag)throws IOException{
+        int found=-1;
+        for(int p=start;p<end;){int next=boxEnd(a,p,end);
+            if(get(a,p+4)==type(tag)){if(found>=0)throw new InitializationException();found=p;}
+            p=next;
+        }
+        if(found<0)throw new InitializationException();return found;
+    }
+    private static void decoderRecord(byte[] a,int start,int end,boolean hevc)throws IOException{
+        if(end-start<(hevc?23:7)||a[start]!=1||(a[start+(hevc?21:4)]&3)!=3)throw new InitializationException();
+        int p=start+(hevc?23:6),groups=hevc?(a[start+22]&255):2,mask=0;
+        if(groups==0)throw new InitializationException();
+        for(int g=0;g<groups;g++){
+            int kind,n;
+            if(hevc){if(p>end-3)throw new InitializationException();kind=a[p++]&63;n=u16(a,p);p+=2;}
+            else if(g==0){kind=7;n=a[start+5]&31;}
+            else {if(p>=end)throw new InitializationException();kind=8;n=a[p++]&255;}
+            if(n>256)throw new InitializationException();
+            for(int i=0;i<n;i++){
+                if(p>end-2)throw new InitializationException();int len=u16(a,p);p+=2;
+                if(len<(hevc?2:1)||len>end-p||(hevc?(a[p]>>>1)&63:a[p]&31)!=kind)throw new InitializationException();
+                if(hevc&&kind>=32&&kind<=34)mask|=1<<(kind-32);
+                if(!hevc&&kind>=7&&kind<=8)mask|=1<<(kind-7);
+                p+=len;
+            }
+        }
+        // AVC extensions, when present, follow PPS; do not reject a valid
+        // high-profile decoder record solely because it has extension bytes.
+        if(mask!=(hevc?7:3)||hevc&&p!=end)throw new InitializationException();
+    }
+    private static void legacyInitialization(byte[] a,Index idx)throws IOException{
+        int end=idx.start-INDEX;
+        if(boxEnd(a,72,end)!=end||get(a,76)!=type("moov"))throw new InitializationException();
+        int mvhd=child(a,80,end,"mvhd"),mvex=child(a,80,end,"mvex"),mehd=child(a,mvex+8,boxEnd(a,mvex,end),"mehd");
+        if(idx.movie!=mvhd+32||idx.duration!=mehd+12)throw new InitializationException();
+        int videoTracks=0,audioTracks=0;
+        for(int p=80;p<end;){
+            int next=boxEnd(a,p,end);
+            if(get(a,p+4)==type("trak")){
+                int tkhd=child(a,p+8,next,"tkhd");
+                int mdia=child(a,p+8,next,"mdia"),me=boxEnd(a,mdia,next);
+                int mdhd=child(a,mdia+8,me,"mdhd");
+                int hdlr=child(a,mdia+8,me,"hdlr"),he=boxEnd(a,hdlr,me);
+                if(he-hdlr<20)throw new InitializationException();
+                boolean sound=get(a,hdlr+16)==type("soun");
+                if(!sound&&get(a,hdlr+16)!=type("vide"))throw new InitializationException();
+                if(idx.trackFields[sound?2:0]!=tkhd+36||idx.trackFields[sound?3:1]!=mdhd+32)throw new InitializationException();
+                int minf=child(a,mdia+8,me,"minf"),mine=boxEnd(a,minf,me);
+                int stbl=child(a,minf+8,mine,"stbl"),se=boxEnd(a,stbl,mine);
+                int stsd=child(a,stbl+8,se,"stsd"),de=boxEnd(a,stsd,se);
+                if(de-stsd<24||get(a,stsd+12)!=1)throw new InitializationException();
+                int entry=stsd+16,ee=boxEnd(a,entry,de),kind=get(a,entry+4);
+                if(ee!=de)throw new InitializationException();
+                if(sound){
+                    if(kind!=type("mp4a")||entry+36>ee)throw new InitializationException();
+                    int es=child(a,entry+36,ee,"esds"),esEnd=boxEnd(a,es,ee);
+                    if(esEnd-es<24||a[es+12]!=3)throw new InitializationException();
+                    audioTracks++;
+                }else{
+                    boolean hevc=kind==type("hvc1");
+                    if(!hevc&&kind!=type("avc1")||entry+86>ee)throw new InitializationException();
+                    int cfg=child(a,entry+86,ee,hevc?"hvcC":"avcC"),ce=boxEnd(a,cfg,ee);
+                    decoderRecord(a,cfg+8,ce,hevc);videoTracks++;
+                }
+            }
+            p=next;
+        }
+        if(videoTracks!=1||audioTracks!=(idx.trackFields[2]!=0?1:0))throw new InitializationException();
+    }
+    private static void verifyInitialization(FileChannel input,Index idx,boolean versioned)throws IOException{
+        // At most the small initialization prefix; never read compressed media.
+        int length=idx.start-INDEX;
+        ByteBuffer setup=ByteBuffer.allocate(length);input.position(0);read(input,setup);
+        if(versioned){
+            ByteBuffer marker=ByteBuffer.allocate(12);input.position(length+112);read(input,marker);
+            int tag=marker.getInt(),expected=marker.getInt(),inverse=marker.getInt();
+            if(tag!=INIT_GUARD||inverse!=~expected||initializationCrc(setup.array(),idx)!=expected)
+                throw new InitializationException();
+        }else legacyInitialization(setup.array(),idx);
     }
     void track(boolean sound){
         int id=sound?2:1;
@@ -584,6 +704,7 @@ final class Fragments {
                 long delta=(i+1<count?dts[i+1]:nextDecode)-dts[i];
                 if(delta<=0)delta=sound?21333:Math.max(1,SCALE/c.fps);
                 long units=sound?delta:Math.max(1,ticks(delta,UNIT));
+                if(!sound&&units>0xffffffffL)throw new HoldLimitException();
                 units=Math.min(0xffffffffL,units);
                 long composition=sound?pts[i]-dts[i]:ticks(pts[i],UNIT)-dts[i]/UNIT;
                 if(composition<Integer.MIN_VALUE||composition>Integer.MAX_VALUE)
@@ -776,7 +897,8 @@ final class Fragments {
         long size=input.size();
         ByteBuffer h=ByteBuffer.allocate(65536);CRC32 crc=new CRC32();
         input.position(0);h.limit(72);read(input,h);crc.update(h.array(),0,68);
-        if(h.getLong(40)!=MAGIC||h.getLong(48)!=token||h.getInt(68)!=(int)crc.getValue())
+        long magic=h.getLong(40);
+        if((magic!=MAGIC&&magic!=LEGACY_MAGIC)||h.getLong(48)!=token||h.getInt(68)!=(int)crc.getValue())
             throw new IOException("Unrecognized recording");
         Index idx=new Index();idx.start=h.getInt(56);idx.movie=h.getInt(60);idx.duration=h.getInt(64);
         if(idx.start<INDEX+72||idx.start>262144||idx.movie!=112||idx.duration<idx.movie+8||idx.duration>idx.start-INDEX-8)
@@ -784,16 +906,18 @@ final class Fragments {
         if(size<idx.start)return 0;
         input.position(idx.start-INDEX+8);h.clear();h.limit(20);read(input,h);
         crc.reset();crc.update(h.array(),0,16);
-        if((int)crc.getValue()!=h.getInt(16))throw new IOException("Damaged duration map");
+        if((int)crc.getValue()!=h.getInt(16))throw new InitializationException();
         for(int i=0;i<4;i++){
             int o=h.getInt();
-            if(o!=0&&(o<idx.movie+8||o>idx.duration-8))throw new IOException("Invalid duration field");
+            if(o!=0&&(o<idx.movie+8||o>idx.duration-8))throw new InitializationException();
             idx.trackFields[i]=o;
         }
-        if(idx.trackFields[1]<8)throw new IOException("Missing video clock");
+        if(idx.trackFields[1]<8)throw new InitializationException();
+        // Validate setup before reading its mutable clock or changing any file data.
+        verifyInitialization(input,idx,magic==MAGIC);
         input.position(idx.trackFields[1]-4);h.clear();h.limit(4);read(input,h);
         int scale=h.getInt();
-        if(scale!=SCALE && scale!=SCALE/UNIT)throw new IOException("Invalid video clock");
+        if(scale!=SCALE && scale!=SCALE/UNIT)throw new InitializationException();
         idx.unit=SCALE/scale;
         long pos=idx.start;int count=0;
         Hold pending=new Hold();pending.unit=idx.unit;long pendingPts=-1;

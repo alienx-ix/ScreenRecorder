@@ -1,3 +1,57 @@
+## v0.2.61 (65)
+
+- Max Native-first jointly ranks compatible spatial detail and sustainable cadence, not a fixed resolution or nominal FPS. Recent exact Direct start can qualify under verified moderate thermal conditions with a bounded pixel-rate increase when replacing a GPU-rotated path. The safe former plan is retained.
+- Max Native-first reuses the tested first-real-frame startup orchestration: automatically try another ranked hardware format/geometry within one projection before a real video frame is accepted. No switching once recording has real footage.
+- In Custom, neutral “Automatic fallback” (or “Review settings”) replaces the top failure label. Actual output and failure reason remain in diagnostics.
+- Auto, Quality, Balanced Max and Custom planner behavior unchanged in 4,928 compared cases. Hardware performance is not guaranteed by host tests.
+
+## v0.2.60 (64)
+
+- Custom compatibility fallback enabled by default; no first-time choice dialog. Explicit exact-only preference remains available in Settings. Mandatory Android and severe heat permissions remain.
+- Clear exact-target failure vs successful compatible recording status.
+- Max Native-first reuses a recent actual first-frame-proven unadvertised format at its exact working bitrate in Normal load only. No FPS measurement is copied across modes. Moderate load prioritizes supported higher detail only when configured pixel workload is no greater.
+- Auto, Quality, Balanced Max, Custom encoder fallback algorithm, audio, capture pacing, writer, recovery, storage and permissions preserved.
+
+## v0.2.59 (63)
+
+- Exact-first Custom fallback with reserved minimum-workload recovery target under the bounded startup budget.
+- Real device confirmed a 864p/120 requested session saved at 864p/90 HEVC Direct, 79.5 encoded FPS. No 120 FPS claim.
+
+## v0.2.57 (61)
+
+- Diversify live startup format variants and physical paths based on reported compatible-variant failures.
+- Optional one-time compatible recording: lower FPS first, then smaller resolution only with explicit user choice.
+- Max Native-first favors credible higher detail before lower-resolution speculative discovery when workload is no higher.
+- Preserve existing capture settings, audio, muxer, storage and recovery.
+
+## v0.2.55 (59)
+
+- Real first-frame confirmation before reporting Custom recording active.
+- Bounded automatic exact-setting alternate startup routes on one existing authorized display, with ordered cleanup and no silent downgrade.
+- Remember actual live-start variant; prevent configuration-only green status after live failure.
+- Preserve existing encoding/MP4/recovery and active recording paths.
+
+## v0.2.54 (58)
+
+- Invalidate only the exact Custom encoder variant after a terminal live-start failure; recheck compatible setup without downgrading the requested settings.
+- Detect sparse recurrent multi-frame gaps on all target refresh rates before Auto raises workload.
+- Label unavailable thermal readings accurately; rank measured motion without claiming cool promotion evidence.
+- Preserve recording engine, MP4 and recovery paths. See V0254-VALIDATION.md.
+
+# v0.2.53 (57) — All-rate cadence and trustworthy Auto learning
+
+- Repeated moving-window timing misses block higher-load trials at all supported target rates.
+- Keep prior valid history for ranking; require corrected fresh evidence for new promotion; temporary scoped hold for inconclusive/irregular samples.
+- Retain v0.2.52 cool history protection, current thermal and overload safeguards.
+- Normal recording engine, output samples, codec setup, dimensions, bitrate and manifest unchanged.
+
+# v0.2.50 (54) — Rare-edge recording safety
+
+- Versioned immutable MP4 initialization CRC and legacy structure verification; invalid clips retained pending, not marked recovered.
+- Controlled extreme unchanged-screen duration boundary; ordinary time precision and sample count unchanged.
+- Bounded foreground finalization, Android shortService type on API34+, no new permission.
+- No new encoder, bitrate, profile, frame-pacing or codec selection changes.
+
 # v0.2.49 (53) — Honest live estimates and reliable first-open Custom checks
 
 - Separate estimated setup from previous and last saved targets.
