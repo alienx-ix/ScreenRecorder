@@ -17,6 +17,11 @@ final class ReadyPlan {
     private ReadyPlan(String key,Plan plan){
         this.key=key;this.plan=plan;at=SystemClock.elapsedRealtime();
     }
+    static int heat(Context c){
+        if(Build.VERSION.SDK_INT>=29)try{return c.getSystemService(PowerManager.class).getCurrentThermalStatus();}
+        catch(RuntimeException ignored){}
+        return -1;
+    }
     static int load(Context c){
         int thermal=0;boolean saver=false,low=false;
         try{
@@ -40,10 +45,10 @@ final class ReadyPlan {
         s.load=load(c);
         try{
             if(!ClipStore.mounted())return "Movies storage unavailable";
-            if(new android.os.StatFs(android.os.Environment.getExternalStorageDirectory().getPath()).getAvailableBytes()<96L*1024*1024)
+            if(new android.os.StatFs(android.os.Environment.getExternalStorageDirectory().getPath()).getAvailableBytes()<128L*1024*1024)
                 return "Low storage · Free space before recording";
         }catch(RuntimeException unavailable){ /* Writer checks the actual destination. */ }
-        if(s.load==2)return "Too hot for 60 fps · Let the device cool";
+        if(s.load==2)return heat(c)>=5?"Too hot · Cooling required":"Phone hot · Tap Record to check options";
         if(d.maxHz<Policy.MIN_CAPTURE)return "Display below 60 Hz";
         String id=key(c,s,d);
         Plan p=Profiles.list(c,s,d);

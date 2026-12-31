@@ -1,0 +1,362 @@
+package com.hakunaalabs.screenrecorder.prototype;
+
+import java.io.*;
+import java.nio.*;
+import java.nio.channels.FileChannel;
+import java.util.*;
+import java.util.zip.CRC32;
+
+/** One sequential payload stream. Only the writer thread touches this class. */
+final class Fragments {
+    static final int SCALE=1000000, INDEX=65536, LIMIT=16<<20, MAX=256;
+    static final long MAGIC=0x314d425245433239L;
+    private static int type(String t){
+        return t.charAt(0)<<24|t.charAt(1)<<16|t.charAt(2)<<8|t.charAt(3);
+    }
+    static final class Boxes {
+        ByteBuffer b=ByteBuffer.allocate(131072);
+        int box(String name){int p=b.position();b.putInt(0).putInt(type(name));return p;}
+        void end(int p){b.putInt(p,b.position()-p);}
+        void zero(int n){while(n-->0)b.put((byte)0);}
+        void matrix(int angle,int h){
+            boolean rot=angle==90;
+            b.putInt(rot?0:65536).putInt(rot?65536:0).putInt(0);
+            b.putInt(rot?-65536:0).putInt(rot?0:65536).putInt(0);
+            b.putInt(rot?h<<16:0).putInt(0).putInt(0x40000000);
+        }
+    }
+    static final class Config {
+        int w,h,angle,fps;
+        boolean hevc;
+        byte[] video,audio;
+    }
+    static int start(byte[] a,int p,int n){
+        for(int i=p+2;i<n;){
+            if((a[i]&255)>1){i+=3;continue;}
+            if(a[i]==1&&a[i-1]==0&&a[i-2]==0)return i>p+2&&a[i-3]==0?i-3:i-2;
+            i++;
+        }
+        return n;
+    }
+    static int get(byte[] a,int p){
+        return a[p]<<24|(a[p+1]&255)<<16|(a[p+2]&255)<<8|(a[p+3]&255);
+    }
+    static void put(byte[] a,int p,int n){
+        a[p]=(byte)(n>>>24);a[p+1]=(byte)(n>>>16);a[p+2]=(byte)(n>>>8);a[p+3]=(byte)n;
+    }
+    static byte[] config(boolean hevc,byte[]... csd)throws IOException{
+        byte[][] units=new byte[3][];
+        for(byte[] raw:csd){
+            if(raw==null||raw.length==0)continue;
+            if(raw[0]==1&&raw.length>(hevc?22:6)){
+                if((raw[hevc?21:4]&3)!=3)throw new IOException("Unsupported NAL length field");
+                return raw;
+            }
+            int n=raw.length,p=start(raw,0,n);
+            boolean annex=p==0;
+            if(!annex)p=0;
+            while(p<n){
+                int s=annex?p+(raw[p+2]==1?3:4):p;
+                int end=annex?start(raw,s,n):n;
+                if(s<end){
+                    int id=hevc?((raw[s]>>1)&63)-32:(raw[s]&31)-6;
+                    if(id>=0&&id<3&&units[id]==null)units[id]=Arrays.copyOfRange(raw,s,end);
+                }
+                p=end;
+            }
+        }
+        byte[] sps=units[1];if(sps==null||sps.length<4||units[2]==null)throw new IOException("Missing video parameter sets");
+        ByteBuffer d=ByteBuffer.allocate(60000);
+        d.put((byte)1);
+        if(hevc){
+            if(units[0]==null)throw new IOException("Missing HEVC VPS");
+            // Remove emulation prevention bytes before profile_tier_level.
+            byte[] rbsp=new byte[sps.length];int k=0;
+            for(int j=2;j<sps.length;j++){
+                if(j>=4&&sps[j]==3&&sps[j-1]==0&&sps[j-2]==0)continue;
+                rbsp[k++]=sps[j];
+            }
+            if(k<13)throw new IOException("Short HEVC SPS");
+            d.put(rbsp,1,12).putShort((short)0xf000).put((byte)0xfc).put((byte)0xfd)
+                .put((byte)0xf8).put((byte)0xf8).putShort((short)0)
+                .put((byte)((((rbsp[0]>>1)&7)+1)*8+((rbsp[0]&1)<<2)+3)).put((byte)3);
+        }else d.put(sps,1,3).put((byte)255).put((byte)225);
+        for(int i=hevc?0:1;i<3;i++){
+            if(hevc)d.put((byte)(160+i)).putShort((short)1);
+            else if(i==2)d.put((byte)1);
+            d.putShort((short)units[i].length).put(units[i]);
+        }
+        return Arrays.copyOf(d.array(),d.position());
+    }
+    final Boxes boxes=new Boxes();
+    final ByteBuffer b=boxes.b;
+    final FileChannel file;
+    final Config c;
+    final Index index=new Index();
+    int sequence;
+    long firstAt=-1,validEnd;
+    final CRC32 crc=new CRC32();
+    final Track video=new Track(false),audio=new Track(true);
+    boolean broken;
+    Fragments(FileChannel file,Config c,long token)throws IOException{
+        this.file=file;this.c=c;
+        int f=boxes.box("ftyp");b.putInt(type("iso6")).putInt(0).putInt(type("iso6")).putInt(type("isom")).putInt(type("mp41")).putInt(type("dash"));boxes.end(f);
+        int tag=boxes.box("free");b.putLong(MAGIC).putLong(token);boxes.zero(16);boxes.end(tag);
+        int moov=boxes.box("moov"),mvhd=boxes.box("mvhd");
+        b.putInt(1<<24).putLong(0).putLong(0).putInt(SCALE);index.movie=b.position();
+        b.putLong(0).putInt(65536).putShort((short)256);boxes.zero(10);boxes.matrix(0,0);boxes.zero(24);b.putInt(3);boxes.end(mvhd);
+        track(false);if(c.audio!=null)track(true);
+        int mvex=boxes.box("mvex"),mehd=boxes.box("mehd");b.putInt(1<<24);index.duration=b.position();b.putLong(0);boxes.end(mehd);
+        for(int i=1;i<=(c.audio==null?1:2);i++){
+            int t=boxes.box("trex");b.putInt(0).putInt(i).putInt(1);boxes.zero(12);boxes.end(t);
+        }
+        boxes.end(mvex);boxes.end(moov);
+        b.putInt(INDEX).putInt(type("free"));index.start=b.position()+INDEX-8;
+        int offsets=b.position();
+        for(int o:index.trackFields)b.putInt(o);
+        crc.update(b.array(),offsets,16);b.putInt((int)crc.getValue());crc.reset();
+        b.putInt(56,index.start).putInt(60,index.movie).putInt(64,index.duration);
+        crc.update(b.array(),0,68);b.putInt(68,(int)crc.getValue());
+        b.flip();write(file,b);file.position(index.start);
+    }
+    void track(boolean sound){
+        int id=sound?2:1;
+        int trak=boxes.box("trak"),tkhd=boxes.box("tkhd");
+        index.trackFields[sound?2:0]=b.position()+28;
+        b.putInt(0x1000007).putLong(0).putLong(0).putInt(id).putInt(0).putLong(0);boxes.zero(12);
+        b.putShort((short)(sound?256:0)).putShort((short)0);boxes.matrix(sound?0:c.angle,c.h);
+        b.putInt(sound?0:c.w<<16).putInt(sound?0:c.h<<16);boxes.end(tkhd);
+        int mdia=boxes.box("mdia"),mdhd=boxes.box("mdhd");
+        index.trackFields[sound?3:1]=b.position()+24;
+        b.putInt(1<<24).putLong(0).putLong(0).putInt(SCALE).putLong(0).putShort((short)0x55c4).putShort((short)0);boxes.end(mdhd);
+        int hdlr=boxes.box("hdlr");b.putLong(0).putInt(type(sound?"soun":"vide"));boxes.zero(13);boxes.end(hdlr);
+        int minf=boxes.box("minf"),mh=boxes.box(sound?"smhd":"vmhd");b.putInt(sound?0:1);boxes.zero(sound?4:8);boxes.end(mh);
+        int dinf=boxes.box("dinf"),dref=boxes.box("dref");b.putInt(0).putInt(1);
+        int url=boxes.box("url ");b.putInt(1);boxes.end(url);boxes.end(dref);boxes.end(dinf);
+        int stbl=boxes.box("stbl"),stsd=boxes.box("stsd");b.putInt(0).putInt(1);
+        int entry=boxes.box(sound?"mp4a":c.hevc?"hvc1":"avc1");b.putLong(1);
+        if(sound){
+            b.putLong(0).putShort((short)2).putShort((short)16).putInt(0).putInt(48000<<16);
+            int es=boxes.box("esds"),n=c.audio.length;
+            b.putInt(0).put((byte)3).put((byte)(23+n)).putShort((short)2).put((byte)0)
+             .put((byte)4).put((byte)(15+n)).put((byte)64).put((byte)21);boxes.zero(3);
+            b.putInt(192000).putInt(192000).put((byte)5).put((byte)n).put(c.audio).put((byte)6).put((byte)1).put((byte)2);boxes.end(es);
+        }else{
+            boxes.zero(16);b.putShort((short)c.w).putShort((short)c.h).putInt(72<<16).putInt(72<<16).putInt(0).putShort((short)1);
+            boxes.zero(32);b.putShort((short)24).putShort((short)-1);
+            int extra=boxes.box(c.hevc?"hvcC":"avcC");b.put(c.video);boxes.end(extra);
+        }
+        boxes.end(entry);boxes.end(stsd);
+        for(String name:new String[]{"stts","stsc","stsz","stco"}){
+            int empty=boxes.box(name);b.putLong(0);if(name.equals("stsz"))b.putInt(0);boxes.end(empty);
+        }
+        boxes.end(stbl);boxes.end(minf);boxes.end(mdia);boxes.end(trak);
+    }
+    static void write(FileChannel ch,ByteBuffer bytes)throws IOException{
+        while(bytes.hasRemaining())if(ch.write(bytes)<=0)throw new IOException("Storage stalled");
+    }
+    static void read(FileChannel ch,ByteBuffer bytes)throws IOException{
+        while(bytes.hasRemaining())if(ch.read(bytes)<=0)throw new EOFException();
+        bytes.flip();
+    }
+    final class Track {
+        final boolean sound;
+        byte[] data;
+        ByteBuffer view;
+        int used,count;
+        final long[] pts=new long[MAX],dts=new long[MAX];
+        final int[] sizes=new int[MAX],flags=new int[MAX];
+        long end,previous=-1;
+        boolean reorder;
+        Track(boolean sound){this.sound=sound;data=new byte[sound?16384:262144];view=ByteBuffer.wrap(data);}
+        void ensure(int n)throws IOException{
+            if(n>LIMIT+131072)throw new IOException("Encoded packet exceeds buffer limit");
+            if(n>data.length){
+                data=Arrays.copyOf(data,Math.min(LIMIT+131072,Math.max(data.length*2,n)));
+                view=ByteBuffer.wrap(data);
+            }
+        }
+        void add(ByteBuffer packet,boolean key,long time)throws IOException{
+            int from=used,n=packet.remaining(),to=from+n;
+            ensure(to);packet.get(data,from,n);
+            if(!sound){
+                // Keep valid 4-byte AVCC lengths. Convert Annex B in the reusable buffer.
+                int pos=from;
+                while(pos+4<=to){
+                    int length=get(data,pos);
+                    if(length<=0||length>to-pos-4)break;
+                    pos+=length+4;
+                }
+                if(pos!=to){
+                    pos=start(data,from,to);
+                    if(pos!=from)throw new IOException("Unsupported NAL framing");
+                    while(pos<to){
+                        if(data[pos+2]==1){
+                            ensure(to+1);System.arraycopy(data,pos+3,data,pos+4,to-pos-3);to++;
+                        }
+                        int next=start(data,pos+4,to);
+                        if(next<=pos+4)throw new IOException("Empty NAL");
+                        put(data,pos,next-pos-4);pos=next;
+                    }
+                }
+            }
+            if(count>0&&time<pts[count-1])reorder=true;
+            pts[count]=dts[count]=time;sizes[count]=to-from;
+            flags[count++]=key||sound?0x02000000:0x01010000;used=to;
+        }
+        int traf(long next){
+            if(count==0)return -1;
+            if(reorder)Arrays.sort(dts,0,count);
+            for(int i=0;i<count;i++){dts[i]=Math.max(dts[i],previous+1);previous=dts[i];}
+            int traf=boxes.box("traf"),head=boxes.box("tfhd");
+            b.putInt(0x020000).putInt(sound?2:1);boxes.end(head);
+            int tfdt=boxes.box("tfdt");b.putInt(1<<24).putLong(dts[0]);boxes.end(tfdt);
+            int trun=boxes.box("trun");b.putInt(0x01000f01).putInt(count);int offset=b.position();b.putInt(0);
+            for(int i=0;i<count;i++){
+                long delta=(i+1<count?dts[i+1]:next)-dts[i];
+                if(delta<=0)delta=sound?21333:Math.max(1,SCALE/c.fps);
+                delta=Math.min(Integer.MAX_VALUE,delta);
+                b.putInt((int)delta).putInt(sizes[i]).putInt(flags[i]).putInt((int)(pts[i]-dts[i]));
+                end=Math.max(end,pts[i]+delta);
+            }
+            boxes.end(trun);boxes.end(traf);return offset;
+        }
+        void send()throws IOException{
+            if(used>0){view.clear();view.limit(used);write(file,view);}
+            count=used=0;reorder=false;
+        }
+    }
+    void sample(boolean sound,boolean key,long time,ByteBuffer packet,long now)throws IOException{
+        if(broken)throw new IOException("Fragment stream closed");
+        if(time<0||packet.remaining()==0||packet.remaining()>LIMIT)throw new IOException("Invalid encoded packet");
+        if(sound&&c.audio==null)return;
+        if(!sound&&sequence==0&&video.count==0&&!key)throw new IOException("First frame must be sync");
+        if((video.count>0||audio.count>0)&&(sequence>0||video.count>0)&&
+            ((!sound&&key&&video.count>0)||video.count>=MAX||audio.count>=MAX||
+            video.used+audio.used+packet.remaining()>(2<<20)||now-firstAt>=110||
+            (video.count==1&&video.flags[0]==0x02000000&&!sound))){
+            flush(sound?-1:time,sound?time:-1,now);
+        }
+        if(firstAt<0)firstAt=now;
+        (sound?audio:video).add(packet,key,time);
+    }
+    void idle(long now)throws IOException{
+        if(firstAt>=0&&now-firstAt>=110)flush(-1,-1,now);
+    }
+    void flush(long nextVideo,long nextAudio,long now)throws IOException{
+        if(broken||(video.count==0&&audio.count==0)||(sequence==0&&video.count==0))return;
+        broken=true;
+        long pos=file.position();
+        long key=video.count>0&&video.flags[0]==0x02000000?video.pts[0]:-1;
+        b.clear();int moof=boxes.box("moof"),mfhd=boxes.box("mfhd");
+        b.putInt(0).putInt(sequence+1);boxes.end(mfhd);
+        int v=video.traf(nextVideo),a=audio.traf(nextAudio);
+        int check=boxes.box("free");
+        b.putLong(key).putLong(Math.max(video.end,audio.end)).putInt(0);
+        boxes.end(check);boxes.end(moof);
+        int off=b.position()+8;
+        if(v>=0)b.putInt(v,off);
+        if(a>=0)b.putInt(a,off+video.used);
+        crc.reset();crc.update(b.array(),0,off-12);
+        crc.update(video.data,0,video.used);crc.update(audio.data,0,audio.used);
+        b.putInt(off-12,(int)crc.getValue());
+        b.putInt(8+video.used+audio.used).putInt(type("mdat"));
+        b.flip();write(file,b);video.send();audio.send();
+        validEnd=file.position();sequence++;index.add(pos,key,Math.max(video.end,audio.end));
+        firstAt=-1;broken=false;
+
+    }
+    void finish(long end)throws IOException{
+        flush(end,-1,0);
+        if(sequence==0)throw new IOException("No complete fragment");
+        file.truncate(validEnd);
+        if(!broken)index.end=Math.max(index.end,end);
+        index.finish(file,validEnd);
+    }
+    static final class Index {
+        int start,movie,duration,count;
+        final int[] trackFields=new int[4];
+        long end;
+        final long[] pts=new long[5400],pos=new long[5400];
+        void add(long offset,long key,long finish){
+            if(key>=0&&count<pts.length&&(count==0||key>pts[count-1])){
+                pos[count]=offset;pts[count++]=key;
+            }
+            end=finish;
+        }
+        void finish(FileChannel file,long size)throws IOException{
+            ByteBuffer header=ByteBuffer.allocate(INDEX);
+            header.putLong(end);header.flip();file.position(movie);write(file,header);
+            header.rewind();file.position(duration);write(file,header);
+            for(int o:trackFields)if(o!=0){header.rewind();file.position(o);write(file,header);}
+            if(count>0){
+                int bytes=40+12*count;
+                header.clear();header.putInt(bytes).putInt(type("sidx")).putInt(1<<24)
+                    .putInt(1).putInt(SCALE).putLong(pts[0]).putLong(0).putInt(count);
+                boolean fits=true;
+                for(int i=0;i<count;i++){
+                    long n=(i+1<count?pos[i+1]:size)-pos[i],dt=(i+1<count?pts[i+1]:end)-pts[i];
+                    if(n<=0||n>Integer.MAX_VALUE||dt<=0||dt>0xffffffffL){fits=false;break;}
+                    header.putInt((int)n).putInt((int)dt).putInt(0x90000000);
+                }
+                if(fits){
+                    header.flip();file.position(start-bytes);write(file,header);
+                    header.clear();header.putInt(INDEX-bytes);header.flip();file.position(start-INDEX);write(file,header);
+                }
+            }
+            file.force(true);
+        }
+    }
+    /** Validate the per-session token before touching a pending destination.
+     * Rebuild only the seek table and durations, leaving media bytes in place. */
+    interface Progress {void scanned(long bytes,long total)throws IOException;}
+    static int repair(FileChannel input,FileChannel output,long token)throws IOException{
+        return repair(input,output,token,null);
+    }
+    static int repair(FileChannel input,FileChannel output,long token,Progress progress)throws IOException{
+        long size=input.size();
+        ByteBuffer h=ByteBuffer.allocate(65536);CRC32 crc=new CRC32();
+        input.position(0);h.limit(72);read(input,h);crc.update(h.array(),0,68);
+        if(h.getLong(40)!=MAGIC||h.getLong(48)!=token||h.getInt(68)!=(int)crc.getValue())
+            throw new IOException("Unrecognized recording");
+        Index idx=new Index();idx.start=h.getInt(56);idx.movie=h.getInt(60);idx.duration=h.getInt(64);
+        if(idx.start<INDEX+72||idx.start>262144||idx.movie!=112||idx.duration<idx.movie+8||idx.duration>idx.start-INDEX-8)
+            throw new IOException("Invalid recording layout");
+        if(size<idx.start)return 0;
+        input.position(idx.start-INDEX+8);h.clear();h.limit(20);read(input,h);
+        crc.reset();crc.update(h.array(),0,16);
+        if((int)crc.getValue()!=h.getInt(16))throw new IOException("Damaged duration map");
+        for(int i=0;i<4;i++){
+            int o=h.getInt();
+            if(o!=0&&(o<idx.movie+8||o>idx.duration-8))throw new IOException("Invalid duration field");
+            idx.trackFields[i]=o;
+        }
+        long pos=idx.start;int count=0;
+        long checkpoint=pos;
+        if(progress!=null)progress.scanned(0,size);
+        while(pos+8<=size){
+            input.position(pos);h.clear();h.limit(8);read(input,h);
+            int m=h.getInt();
+            if(h.getInt()!=type("moof")||m<100||m>65528||pos+m+8>size)break;
+            input.position(pos);h.clear();h.limit(m+8);read(input,h);
+            int length=h.getInt(m)-8,expected=h.getInt(m-4);
+            long key=h.getLong(m-20),end=h.getLong(m-12);
+            if(h.getInt(m+4)!=type("mdat")||h.getInt(20)!=count+1||length<=0||length>LIMIT+1048576||pos+m+8+length>size)break;
+            crc.reset();crc.update(h.array(),0,m-4);
+            int remaining=length;
+            while(remaining>0){
+                int n=Math.min(remaining,h.capacity());h.clear();h.limit(n);read(input,h);
+                crc.update(h.array(),0,n);remaining-=n;
+                long done=pos+m+8+length-remaining;
+                if(progress!=null&&done-checkpoint>=1048576){
+                    progress.scanned(done,size);checkpoint=done;
+                }
+            }
+            if((int)crc.getValue()!=expected||(count==0&&key<0))break;
+            idx.add(pos,key,end);count++;pos+=m+8+length;
+        }
+        if(progress!=null)progress.scanned(pos,size);
+        if(count>0){output.truncate(pos);idx.finish(output,pos);}
+        return count;
+    }
+}

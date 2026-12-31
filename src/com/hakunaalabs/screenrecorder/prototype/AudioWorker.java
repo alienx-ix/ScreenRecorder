@@ -124,7 +124,27 @@ final class AudioWorker extends Thread {
             long lastRead=SystemClock.elapsedRealtime();
             int seen=service.segment;
             int gotMic=0,gotDevice=0;
+            int micLate=0,deviceLate=0;
             while(!done && !writer.videoOnly && writer.error.isEmpty()){
+                if(service.paused || seen!=service.segment){
+                    // Do not retain samples in the platform FIFO across a pause.
+                    release(mic);mic=null;release(system);system=null;
+                    gotMic=gotDevice=micLate=deviceLate=0;clock.reset();
+                    drain(0);
+                    synchronized(service){
+                        while(service.paused&&!service.stopping&&!done&&!writer.videoOnly&&writer.error.isEmpty())
+                            service.wait(1000);
+                        if(service.stopping||done||writer.videoOnly||!writer.error.isEmpty())break;
+                        seen=service.segment;
+                    }
+                    if((mode&1)!=0)mic=create(false);
+                    if((mode&2)!=0)system=create(true);
+                    if(mic==null&&system==null)throw new IOException("Audio restart failed");
+                    if(mode==3)warning=mic==null?"Microphone unavailable. Device audio only.":
+                        system==null?"Device audio unavailable. Microphone only.":"";
+                    lastRead=SystemClock.elapsedRealtime();
+                    continue;
+                }
                 drain(0);
                 // Some sources release several blocks at once. Keep PCM on the same
                 // active clock as video instead of encoding a future pause boundary.
@@ -149,22 +169,35 @@ final class AudioWorker extends Thread {
                 }
                 long now=SystemClock.elapsedRealtime();
                 if((mic!=null && gotMic<N)||(system!=null && gotDevice<2*N)) {
-                    if(now-lastRead<45 || (gotMic<N && gotDevice<2*N)){
+                    if(now-lastRead<28 || (gotMic<N && gotDevice<2*N)){
+                        if(service.paused||seen!=service.segment)continue;
                         if(now-lastRead>1200)throw new IOException("Audio timeout");
                         SystemClock.sleep(7);continue;
                     }
                 }
+                // Bound the time one stalled input can hold back a healthy
+                // source. Never insert extra video frames or stretch PCM.
+                if(mic!=null&&system!=null&&!service.paused){
+                    micLate=gotMic==0?micLate+1:0;
+                    deviceLate=gotDevice==0?deviceLate+1:0;
+                    if(micLate>=8){
+                        release(mic);mic=null;warning="Microphone stalled. Device audio only.";
+                    }else if(deviceLate>=8){
+                        release(system);system=null;warning="Device audio stalled. Microphone only.";
+                    }
+                    if(gotMic==0||gotDevice==0)missed++;
+                }
                 lastRead=now;
                 int m=gotMic,d=gotDevice;gotMic=0;gotDevice=0;
-                if(service.paused || seen!=service.segment) {
-                    clock.reset();seen=service.segment;continue;
+                if(service.paused || seen!=service.segment || seen!=service.videoSegment) {
+                    micLate=deviceLate=0;clock.reset();continue;
                 }
                 if((m>0 && m<N) || (d>0 && d<2*N))missed++;
                 encode(mono,m,stereo,d,N);
             }
             if(!writer.videoOnly && writer.error.isEmpty()){
                 int remaining=Math.max(gotMic,gotDevice/2);
-                if(remaining>0 && !service.paused && seen==service.segment)
+                if(remaining>0 && !service.paused && seen==service.segment && seen==service.videoSegment)
                     encode(mono,gotMic,stereo,gotDevice,remaining);
                 long deadline=SystemClock.elapsedRealtime()+800;
                 int index=-1;

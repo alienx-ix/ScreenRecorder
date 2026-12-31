@@ -24,7 +24,7 @@ final class ClipStore {
     final Context context;
     final boolean temporary;
     long testBytes;String testMetadata="";
-    final String name="Studio_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".mp4";
+    String name="Studio_"+new SimpleDateFormat("yyyyMMdd_HHmmss_SSS",Locale.US).format(new Date())+".mp4";
     Uri uri;
     File old;
     ParcelFileDescriptor fd;
@@ -33,8 +33,15 @@ final class ClipStore {
     static boolean mounted() {
         return Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState());
     }
-    MediaMuxer open() throws IOException {
-        if(temporary){old=File.createTempFile("recorder-benchmark-", ".mp4",context.getCacheDir());return new MediaMuxer(old.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);}
+    MovieSink output(int fps)throws IOException{return new MovieSink(this,fps);}
+    // Standard MP4 and legacy v0.2.28 recovery imports.
+    MediaMuxer open()throws IOException{
+        begin();
+        return fd!=null?new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4):
+                new MediaMuxer(old.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+    }
+    void begin() throws IOException {
+        if(temporary){old=File.createTempFile("recorder-benchmark-", ".mp4",context.getCacheDir());return;}
         if(!mounted())throw new IOException("Movies storage is unavailable. Wait for storage to mount and try again.");
         if(Build.VERSION.SDK_INT>=29) {
             ContentValues v=values();
@@ -48,15 +55,12 @@ final class ClipStore {
             if(uri==null)throw new IOException("Could not create a video in Movies.");
             fd=context.getContentResolver().openFileDescriptor(uri,"rw");
             if(fd==null)throw new IOException("Storage unavailable.");
-            return new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            return;
         }
         File dir=new File(Environment.getExternalStorageDirectory(),FOLDER);
         if(!dir.isDirectory() && !dir.mkdirs())throw new IOException("Could not open Movies.");
         old=new File(dir,name);
-        try{return new MediaMuxer(old.getAbsolutePath(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);}
-        catch(FileNotFoundException|SecurityException e){
-            throw new IOException("Cannot write to Movies. Check storage permission and free space, then retry.",e);
-        }
+        if(!old.createNewFile())throw new IOException("Recording already exists");
     }
     // Check on the writer only. Reserve room for buffered samples and MP4 metadata.
     boolean lowSpace() {

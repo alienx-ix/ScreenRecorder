@@ -1,7 +1,7 @@
 """Source-level Custom gate and navigation checks; physical UI not simulated."""
 from pathlib import Path
 import re
-src=Path(__file__).resolve().parents[1]/"app/src/main/java/com/hakunaalabs/screenrecorder/studio"
+src=Path(__file__).resolve().parents[1]/"app/src/main/java/com/hakunaalabs/screenrecorder/prototype"
 ui=(src/"MainActivity.java").read_text()
 def method(name):
     return ui.split(('LinearLayout ' if name=='chooseTestedAlternative' else 'void ')+name+"(",1)[1].split("\n    }",1)[0]
@@ -21,13 +21,13 @@ assert 'verifyCustom(new Settings(settings))' in method('tap')
 v=method("verifyCustom")
 assert v.index("CustomCheck947.complete")<v.index("CustomGate951.mayRecord")<v.index("ask()")
 assert "test.cancelled||!dlg.isShowing()" in v and "panel!=dlg" in v
-assert "CustomMatrix950.key(latest,candidate)" in v and "ReadyPlan.load(this)==2" in v
+assert "CustomMatrix950.key(latest,candidate)" in v and "nowHeat>=5" in v and "nowHeat>=3" in v and "heatPrompt(false)" in v
 assert "customProbe.cancelled=true" in method("onPause")
 assert "customTooHot()" in method("refresh")
 assert 'key.startsWith("customMatrix950.")' in method('resetSheet')
 assert 'this::resetSheet' in method('diagnosticsSheet')
 assert 'v->countdownSheet()' in ui and 'v->soundSheet()' in ui
-assert '0.9.60 / 160' in (src/'RecorderService.java').read_text()
+assert '0.2.33 / 37' in (src/'RecorderService.java').read_text()
 print("PASS source checks for inline controls and recovery, heat, cancellation, scope and capture gate")
 assert 'ui.postDelayed(pendingScan,450)' in method('scheduleSetup')
 assert 'scan(d,queue,owner,labels,progress)' in method('chooseField')
@@ -41,3 +41,28 @@ assert 'r.setEnabled(available)' in method('renderOption')
 assert 'CustomScan958.delay' in method('scan') and 'CustomScan958.delay' in method('verifyCustom')
 assert 'CustomScan958.cached' in method('tap')
 print("PASS automatic checks, bounded retry and disabled option wiring")
+service=(src/"RecorderService.java").read_text()
+assert "heatPrompt(false)" in method("tap") and "heatPrompt(true)" in method("launch")
+assert "lightOnce=false" in method("launch") and "startHeat()>=3" in method("beginTune")
+assert "watchHeat();checkStartHeat();" in service and "if(n!=countdown){checkStartHeat();" in service
+assert "observeVirtualRefresh();checkStartHeat();" in service and "thermalTrip||Policy.stop232(status,criticalOnce)" in service
+assert "Profiles.lightCopy232" in service and "attemptCount>=2" in service
+print("PASS thermal source guards")
+assert method("advancedSheet").index("recoveryControl(content)")<method("advancedSheet").index("if(settings.mode")
+assert "putBoolean(MovieSink.PREF,on)" in method("recoveryControl")
+assert "if(!canChangeRecovery())" in method("recoveryControl")
+assert "RecorderService.current==null&&!requesting&&waiting==0" in ui
+assert "Crash Recovery off" in service and "Crash Recovery on" in service
+print("PASS Advanced toggle placement, preference, capture lock and report wiring")
+assert "monitor.check()" in method("reviewHeat") and "ui.removeCallbacks(monitor)" in method("reviewHeat")
+assert "go.setEnabled(ready)" in method("reviewHeat") and "permission[0]=null" in method("reviewHeat")
+assert "lightOnce&&live<0" in service and "lightOnce&&(live<0||listener==null)" not in service
+assert "lightOnce&&listener==null?500" in service and "heatDetails()" in service
+assert "lightVariant231" in service and "(!s.lightOnce||s.running)" in ui
+print("PASS live thermal sheet, retry, session approval, polling and startup report source checks")
+assert 'criticalOnce=monitor.previous==4' in method('reviewHeat') and 'ready&&!changedOffer' in ui
+assert 'heat==4&&!criticalOnce' in method('launch') and 'criticalOnce=false' in method('launch')
+assert 'criticalOnce=lightOnce&&intent.getBooleanExtra("critical232",false)' in service
+assert 'if(running)requestStop(heatStopReason())' in service and 'Policy.stop232(thermal,criticalOnce)' in service
+assert 'criticalOnce?250' in service and 'thermalGuard944.stop' not in service
+print('PASS explicit critical confirmation, consent recheck, callback stop and fallback polling wiring')

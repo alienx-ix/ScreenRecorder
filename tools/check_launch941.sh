@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 o=$(mktemp -d)
 trap 'rm -rf "$o"' EXIT
-d=app/src/main/java/com/hakunaalabs/screenrecorder/studio
+d=app/src/main/java/com/hakunaalabs/screenrecorder/prototype
 cat >"$o/Context.java" <<'JAVA'
 package android.content;
 public class Context { public <T> T getSystemService(Class<T> c){try{return c.getDeclaredConstructor().newInstance();}catch(Exception e){throw new RuntimeException(e);}} }
@@ -51,6 +51,8 @@ class LaunchTest extends Profiles{
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());s.nativeFirst=true;test(ReadyPlan.take(c,s,d)==null);
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());android.os.PowerManager.heat=3;s.load=ReadyPlan.load(c);
     test(s.load==2&&ReadyPlan.take(c,s,d)==null);
+    test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset()).contains("Tap Record"));android.os.PowerManager.heat=4;
+    test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset()).contains("Tap Record"));android.os.PowerManager.heat=5;
     test(ReadyPlan.prepare(c,s,d,ReadyPlan.reset()).contains("Too hot"));android.os.PowerManager.heat=0;
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());RecorderService.finished++;test(ReadyPlan.take(c,s,d)==null);
     ReadyPlan.prepare(c,s,d,ReadyPlan.reset());android.os.SystemClock.t+=45000;test(ReadyPlan.take(c,s,d)==null);

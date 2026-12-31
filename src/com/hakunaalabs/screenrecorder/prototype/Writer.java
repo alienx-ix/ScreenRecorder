@@ -8,7 +8,7 @@ import java.nio.ByteBuffer;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Only this thread touches MediaMuxer. Producers return codec buffers immediately. */
+/** Only this thread writes fragments. Producers return codec buffers immediately. */
 final class Writer extends Thread {
     static final int COUNT=192, MAX_BYTES=16*1024*1024;
     static final class Packet {
@@ -58,7 +58,7 @@ final class Writer extends Thread {
     volatile long videoBytes;
     boolean hasVideo,hasAudio;
     int frameRate=30,orientation;
-    MediaMuxer mux;
+    MovieSink mux;
     Writer(Context c,boolean audio){this(c,audio,false);}
     Writer(Context c,boolean audio,boolean temporary){super("MP4 writer");store=new ClipStore(c,temporary);wantAudio=audio;}
 
@@ -90,6 +90,33 @@ final class Writer extends Thread {
         int i=bucket(bytes);p.next=pool[i];pool[i]=p;
         if(waitingProducers>0)notifyAll();
     }
+    // Only the video drain thread uses this slot. On congestion copy out
+    // once, release the codec slot, then wait for normal FIFO capacity.
+    private Packet staged;
+    private boolean stagedReady;
+    int stagedCount;
+    void stageVideo(ByteBuffer src,MediaCodec.BufferInfo info,long pts)throws IOException{
+        if(stagedReady||ending||!error.isEmpty())throw new IOException("Video queue closed.");
+        Packet p=borrow(info.size);
+        if(p!=null){enqueue(p,false,src,info,pts);return;}
+        overloaded=true;
+        if(info.size<=0||info.size>MAX_BYTES)throw new IOException("Invalid video packet size");
+        if(staged==null)staged=new Packet();
+        if(staged.buffer==null||staged.buffer.capacity()<info.size){
+            try{staged.buffer=ByteBuffer.allocateDirect(Math.max(65536,info.size));}
+            catch(OutOfMemoryError e){throw new IOException("Insufficient buffer memory. Saving available footage.");}
+        }
+        src.limit(info.offset+info.size);src.position(info.offset);
+        staged.buffer.clear();staged.buffer.put(src);staged.buffer.flip();
+        staged.info.set(0,info.size,pts,info.flags);
+        stagedCount++;stagedReady=true;
+    }
+    void commitStaged()throws IOException{
+        if(!stagedReady)return;
+        stagedReady=false;
+        put(false,staged.buffer,staged.info,staged.info.presentationTimeUs);
+        if(staged.buffer.capacity()>1048576)staged=null;
+    }
     void put(boolean audio,ByteBuffer src,MediaCodec.BufferInfo info,long pts) throws IOException {
         if(audio && videoOnly)return;
         if(!error.isEmpty() || ending)throw new IOException("Video writer closed.");
@@ -119,6 +146,9 @@ final class Writer extends Thread {
             }
             if(p==null)throw new IOException("Storage queue remained full. Saved footage may be partial.");
         }
+        enqueue(p,audio,src,info,pts);
+    }
+    private void enqueue(Packet p,boolean audio,ByteBuffer src,MediaCodec.BufferInfo info,long pts)throws IOException{
         boolean queued=false;
         try{
             p.audio=audio; p.queuedAt=SystemClock.elapsedRealtime();
@@ -153,7 +183,7 @@ final class Writer extends Thread {
         mux.start(); started=true;
         while(!pending.isEmpty())write(pending.removeFirst());
     }
-    private void write(Packet p) {
+    private void write(Packet p) throws IOException {
         try {
             if((p.audio && audioTrack<0) || (!p.audio && videoCount==0 &&
                     (p.info.flags&MediaCodec.BUFFER_FLAG_KEY_FRAME)==0))return;
@@ -173,7 +203,7 @@ final class Writer extends Thread {
         long now=SystemClock.elapsedRealtime();
         if(now<spaceCheck)return;
         spaceCheck=now+1500;
-        if(store.lowSpace())throw new IOException("Storage nearly full. Free some space before recording again.");
+        if(store.lowSpace()||(!store.temporary&&!Recovery.space(store.context,0)))throw new IOException("Storage nearly full. Free some space before recording again.");
     }
     // The service can stop waiting without closing a descriptor still in use by a slow muxer.
     boolean finishWithin(long durationUs,long timeoutMs){
@@ -185,11 +215,13 @@ final class Writer extends Thread {
     @Override public void run(){
         boolean valid=false;
         try {
-            mux=store.open();
+            mux=store.output(frameRate);
             checkStorage();
+            boolean idleFlushed=false;
             while(!ending || !queue.isEmpty()){
-                Packet p=queue.poll(started?250:20,TimeUnit.MILLISECONDS);
+                Packet p=queue.poll(started?(idleFlushed?750:115):20,TimeUnit.MILLISECONDS);
                 if(p==wake)continue;
+                if(p!=null)idleFlushed=false;
                 if(p!=null) {
                     if(started)write(p);
                     else {
@@ -199,6 +231,7 @@ final class Writer extends Thread {
                     }
                 }
                 if(!started)maybeStart();
+                else if(p==null&&!ending){mux.idle(SystemClock.elapsedRealtime());idleFlushed=true;}
                 if(!ending)checkStorage();
             }
             if(!started)maybeStart();
@@ -220,7 +253,7 @@ final class Writer extends Thread {
             ending=true;
             if(started && videoCount>0)try {
                 mux.stop();valid=true;
-            } catch(RuntimeException e) {
+            } catch(Exception e) {
                 error="Could not finalize the video. Check available storage.";
             }
             if(mux!=null)try{mux.release();}catch(RuntimeException ignored){}
@@ -230,7 +263,10 @@ final class Writer extends Thread {
                 store.close();
                 error=store.recoverLater();
             }
-            else store.discard();
+            else if(mux!=null&&mux.keep()){
+                store.close();error="Recording interrupted. Reopen the recorder to recover complete fragments.";
+            }else store.discard();
+            if(mux!=null)mux.completed(saved||!mux.keep());
             synchronized(this){Arrays.fill(pool,null);}
             pending.clear(); queue.clear();
         }

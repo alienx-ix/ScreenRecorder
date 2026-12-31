@@ -28,11 +28,21 @@ final class EncoderTune {
     private int requestedEdge,requestedRate,objective;
     private boolean quick;
     private int trialLimit=8;
-    private boolean done(){return cancelled||Thread.currentThread().isInterrupted()||SystemClock.elapsedRealtime()>=deadline;}
+    private Context heatContext;
+    volatile boolean hot;
+    private long nextTemp;
+    private boolean done(){
+        long now=SystemClock.elapsedRealtime();
+        if(!hot&&heatContext!=null&&now>=nextTemp){
+            nextTemp=now+350;
+            hot=ReadyPlan.heat(heatContext)>=3;
+        }
+        return hot||cancelled||Thread.currentThread().isInterrupted()||now>=deadline;
+    }
 
     void run(Context context,Profiles.Screen screen,Profiles.Settings settings){run(context,screen,settings,false);}
     void run(Context context,Profiles.Screen screen,Profiles.Settings settings,boolean automatic){
-        quick=automatic;trialLimit=quick?3:8;objective=settings.mode;
+        heatContext=context;quick=automatic;trialLimit=quick?3:8;objective=settings.mode;
         deadline=SystemClock.elapsedRealtime()+(quick?8500:24000);
         int maxSide=Profiles.requestedSide(context,settings,screen);
         int wanted=Profiles.requested(context,settings,screen);

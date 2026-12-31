@@ -2,11 +2,12 @@ package com.hakunaalabs.screenrecorder.prototype;
 import android.media.*;
 import android.content.*;
 public class ClipStore {
-    public final MediaMuxer mux=new MediaMuxer();
+    Context context;boolean temporary;
+    public final MovieSink mux=new MovieSink();
     boolean full,failOpen,failPublish,published,discarded,closed,recovery;
     ClipStore(Context c){}
-    ClipStore(Context c,boolean temporary){}
-    MediaMuxer open(){if(failOpen)throw new IllegalStateException();return mux;}
+    ClipStore(Context c,boolean temporary){context=c;this.temporary=temporary;}
+    MovieSink output(int rate){if(failOpen)throw new IllegalStateException();return mux;}
     boolean lowSpace(){return full;}
     void publish(){if(failPublish)throw new IllegalStateException();published=true;}
     void discard(){discarded=true;close();}

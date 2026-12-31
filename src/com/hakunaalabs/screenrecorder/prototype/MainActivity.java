@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
     LinearLayout customRow;
 
     TextView countdownValue;
-    TextView heading,hint,banner,status,pause,audioValue,historyTitle,modeNote;
+    TextView protection,heading,hint,banner,status,pause,audioValue,historyTitle,modeNote;
     final TextView[] tabs=new TextView[4];
     Art record,audioIcon,settingsButton;
     Dialog panel;
@@ -105,7 +105,7 @@ public final class MainActivity extends Activity {
         boolean legacyRate=Profiles.legacyRateNotice944(this);
         settings=new Settings(this);
         screen=new Screen(this);
-        if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");}
+        if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");}
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         FrameLayout wrapper=new FrameLayout(this);wrapper.setBackgroundColor(BG);
         if(Build.VERSION.SDK_INT>=30)wrapper.setOnApplyWindowInsetsListener((v,insets)->{
@@ -140,6 +140,9 @@ public final class MainActivity extends Activity {
         banner.setPadding(d(10),d(10),d(10),d(10));banner.setBackground(shape(PANEL,12));
         banner.setVisibility(View.GONE);
         click(banner,v->{
+            if(RecorderService.message.startsWith("Emergency heat")||RecorderService.message.startsWith("Critical heat")||RecorderService.message.startsWith("Phone heated up")){
+                tap();return;
+            }
             if(RecorderService.message.startsWith("Custom recording couldn’t start")&&settings.mode==CUSTOM)recover(new Settings(settings),"Review your video settings or try again.",true);else if(RecorderService.message.startsWith("Saved"))savedReport();else if( !prefs(this).getString("report","").isEmpty())report();
             else {RecorderService.message="";banner.setVisibility(View.GONE);}
         });
@@ -183,6 +186,8 @@ public final class MainActivity extends Activity {
         put(cr,text("Countdown",15,WHITE,true),0,-2,0,1);
         countdownValue=value(cr);space(cr,5);icon(cr,ARROW,DIM,20);space(cr,12);
         click(cr,v->countdownSheet());
+        protection=put(setup,center(recoveryLabel(),12,SUB,false),-1,-2,10,0);
+        click(protection,v->recoverySheet());
         historyBox=put(root,box(true),-1,-2,16,0);
         LinearLayout recent=row(historyBox,48);
         historyTitle=put(recent,text("Recordings",18,WHITE,true),0,-2,0,1);
@@ -228,7 +233,7 @@ public final class MainActivity extends Activity {
     void checkDevice(){
         long now=SystemClock.elapsedRealtime();
         if(!active||reading||requesting||waiting!=0||tuning!=null||RecorderService.current!=null||
-            lastRead>0&&now-lastRead<8000)return;
+            lastRead>0&&now-lastRead<(device!=null&&device.thermal>=3?1500:8000))return;
         reading=true;lastRead=now;
         io.execute(()->{
             DeviceStatus snapshot=DeviceStatus.read(getApplicationContext());
@@ -261,7 +266,7 @@ public final class MainActivity extends Activity {
         boolean constrained=!warning.isEmpty();
         int color=s.thermal>=4||s.storage()?RED:s.thermal>=3?0xffff985b:
             constrained||s.thermal>0?0xffffca74:s.thermal<0?SUB:GREEN;
-        String title=s.storage()?"Storage low":s.thermal>=4?"Cooling recommended":s.thermal>=3?"High thermal pressure":
+        String title=s.storage()?"Storage low":s.thermal>=5?"Cooling required":s.thermal==4?"Critical heat":s.thermal>=3?"High thermal pressure":
             s.saver?"Battery saver":s.low?"Memory pressure":s.thermal==2?"Moderate heat":
             constrained?"Recording target limited":s.thermal==1?"Device warm":s.thermal<0?"Device status":settings.mode==CUSTOM?"Device status":"Device ready";
         String metrics=(s.temp==Integer.MIN_VALUE?"":"Battery "+s.battery()+"   ·   ")+
@@ -311,7 +316,7 @@ public final class MainActivity extends Activity {
         String reason=settings.mode==CUSTOM?"Exact settings checked before capture":decision;
         if(!s.warning().isEmpty())reason=s.warning()+"\n"+reason;
         put(p,text(reason,14,SUB,false),-1,-2,7,0);
-        if(!prefs(this).getString("savedReport","").isEmpty())option(p,"Last recording","Actual FPS",this::savedReport);
+        if(!prefs(this).getString("savedReport","").isEmpty())option(p,"Last recording","Encoded FPS",this::savedReport);
     }
     String prepared;
     int requestId;
@@ -352,7 +357,9 @@ public final class MainActivity extends Activity {
         }
     }
     String targetDescription() {
-        if(customTooHot())return "Device too hot. Let your device cool down.";
+        if(device!=null&&device.thermal>=5)return "Let your phone cool down before recording";
+        if(device!=null&&device.thermal==4)return "480p · 30 fps only with your approval";
+        if(device!=null&&device.thermal==3)return "Lighter recording available with confirmation";
         if(settings.mode!=CUSTOM&&prepared!=null)return prepared;
         int edge=Math.min(screen.width,screen.height);
         if(settings.mode==AUTO){
@@ -384,12 +391,17 @@ public final class MainActivity extends Activity {
         audioIcon.invalidate();
         refresh();
     }
+    int recoverySeen=-1;
     void refresh(){
+        if(recoverySeen!=Recovery.generation){
+            recoverySeen=Recovery.generation;
+            if(!Recovery.busy&&!Recovery.status.isEmpty()&&active){loadClips();notice(Recovery.status);}
+        }
         RecorderService s=RecorderService.current;
         if(lastFinished!=RecorderService.finished){lastFinished=RecorderService.finished;if(active){galleryPage=0;preparePreset();scheduleSetup();loadClips();}}
         if(waiting>0 && SystemClock.elapsedRealtime()-waiting>5000){waiting=0;preparePreset();}
         if(s!=null)waiting=0;
-        String key=s==null?("idle"+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
+        String key=s==null?("idle"+Recovery.busy+Recovery.generation+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
                 ("record"+s.countdown+s.running+s.paused+s.stopping+s.liveFps+s.activeUs()/1000000+s.details+s.warning);
         if(key.equals(lastScreen) && !minimize)return;
         lastScreen=key;
@@ -409,16 +421,17 @@ public final class MainActivity extends Activity {
         if(idle){
             if(waiting==0)minimize=false;
             updateCustomHome();
-            boolean hot=customTooHot();
-            record.setEnabled(!hot);
-            record.state=0;record.setContentDescription(hot?"Custom temporarily unavailable":"Start recording");
-            status.setText(hot?"Device too hot":getString(R.string.ready));
+            boolean hot=customTooHot()||device!=null&&device.thermal>=3;
+            boolean critical=device!=null&&device.thermal>=5;
+            record.setEnabled(waiting==0&&!Recovery.blocking());
+            record.state=0;record.setContentDescription(hot?"Review temperature warning":"Start recording");
+            status.setText(hot?(critical?"Too hot":"Phone hot"):getString(R.string.ready));
             status.setTextColor(hot?0xffff985b:GREEN);status.setBackground(shape(hot?PANEL:0xff142e2b,20));
-            if(settings.mode==CUSTOM){if(waiting!=0)status.setText("Starting…");else paintSetup(setupState);}
+            if(settings.mode==CUSTOM&&!hot){if(waiting!=0)status.setText("Starting…");else paintSetup(setupState);}
             boolean unavailable=settings.mode==CUSTOM&&"Unavailable".equals(setupState);
-            heading.setText(waiting>0?"Starting…":hot?"Custom temporarily unavailable":unavailable?"Review settings":"Tap to record");
+            heading.setText(waiting>0?"Starting…":hot?(critical?"Cooling needed":"Review & record"):unavailable?"Review settings":"Tap to record");
             if(unavailable&&!hot)record.setContentDescription("Review unavailable settings");
-            hint.setText(targetDescription());
+            hint.setText(Recovery.busy?Recovery.status:targetDescription());
         } else {
             record.setEnabled(true);
             boolean preparing=!s.running && !s.stopping;
@@ -432,7 +445,7 @@ public final class MainActivity extends Activity {
             hint.setText(preparing?"Switch to the app you want to record":s.details+
                     (s.running && !s.paused?"\n"+s.liveFps+" encoded fps":"")+
                     (s.warning.isEmpty()?"":"\n"+s.warning));
-            if(minimize && !s.stopping){
+            if(minimize && !s.stopping && (!s.lightOnce||s.running)){
                 minimize=false;
                 if(getSystemService(NotificationManager.class).areNotificationsEnabled())moveTaskToBack(true);
             }
@@ -444,6 +457,7 @@ public final class MainActivity extends Activity {
         super.onResume();active=true;lastRead=0;
 
         screen=new Screen(this);
+        if(granted==null&&!requesting&&waiting==0&&RecorderService.current==null)Recovery.scan(getApplicationContext());
         if(granted!=null)launch();
         lastScreen="";if(lastFinished==RecorderService.finished){preparePreset();scheduleSetup();}
         ui.removeCallbacks(tick);ui.post(tick);
@@ -458,10 +472,107 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        out.putBoolean("request",requesting);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
+        out.putBoolean("critical232",requesting&&criticalOnce);out.putBoolean("lightOnce227",requesting&&lightOnce);out.putBoolean("request",requesting);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy(){if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);clipIo.shutdownNow();io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
     boolean allowed(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
+    boolean lightOnce,criticalOnce;
+    int startHeat(){
+        int live=ReadyPlan.heat(this);
+        if(live>=5||Policy.emergencyGate.pending())Policy.emergencyGate.ready(live,SystemClock.elapsedRealtime());
+        return live<0&&device!=null?device.thermal:live;
+    }
+    void heatPrompt(boolean afterConsent){
+        reviewHeat(afterConsent,false);
+    }
+    void heatBlocked(){
+        reviewHeat(false,true);
+    }
+    void reviewHeat(boolean afterConsent,boolean blocked){
+        final Intent[] permission={afterConsent?granted:null};
+        granted=null;lightOnce=false;criticalOnce=false;requesting=false;lastRead=0;
+        int side=Policy.lightSide227(Math.min(screen.width,screen.height));
+        LinearLayout body=sheet("Device temperature","");
+        Dialog dlg=panel;
+        LinearLayout alert=add(body,box(true),-1,-2);
+        alert.setPadding(d(16),d(14),d(16),d(16));
+        LinearLayout titleRow=add(alert,box(false),-1,-2);
+        Art thermometer=icon(titleRow,Art.THERMOMETER,WHITE,24);
+        space(titleRow,9);
+        TextView live=put(titleRow,text("",17,WHITE,true),0,-2,0,1);
+        live.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView explanation=put(alert,text("",15,WHITE,false),-1,-2,10,0);
+        explanation.setLineSpacing(d(2),1);
+        LinearLayout card=put(body,box(true),-1,-2,12,0);
+        card.setPadding(d(16),d(14),d(16),d(14));card.setBackground(shape(BG,16));
+        add(card,text("This recording only",13,SUB,true),-1,-2);
+        TextView target=put(card,text("",20,WHITE,true),-1,-2,5,0);
+        TextView detail=put(card,text("",14,SUB,false),-1,-2,8,0);
+        detail.setLineSpacing(d(2),1);
+        TextView go=put(body,center("",16,BG,true),-1,-2,18,0);
+        go.setMinHeight(d(54));go.setPadding(d(12),d(12),d(12),d(12));
+        TextView cancel=put(body,center("Cancel",15,WHITE,true),-1,-2,6,0);
+        cancel.setMinHeight(d(50));
+        click(cancel,v->dlg.dismiss());
+        Policy.HeatGate231 gate=Policy.emergencyGate;
+        if(blocked)gate.ready(5,SystemClock.elapsedRealtime());
+        class Monitor implements Runnable {
+            int previous=-100;
+            boolean lastReady;
+            long allowAt;
+            boolean check(){
+                int level=ReadyPlan.heat(MainActivity.this);
+                boolean ready=gate.ready(level,SystemClock.elapsedRealtime());
+                boolean changedOffer=(level==4)!=(previous==4);
+                if(changedOffer&&level==4)allowAt=SystemClock.elapsedRealtime()+1000;
+                if(level==4&&SystemClock.elapsedRealtime()<allowAt)ready=false;
+                if(level<0||level>=5)permission[0]=null;
+                if(previous!=level||lastReady!=ready){
+                    previous=level;lastReady=ready;
+                    boolean blockedNow=level>=5||level<0;
+                    int accent=level>=4?RED:level<0||level==3?0xffffbf6a:GREEN;
+                    alert.setBackground(shape((accent&0xffffff)|0x20000000,16));
+                    live.setTextColor(accent);
+                    live.setText(level<0?"Checking temperature":level>=5?"Too hot to record":
+                        level==4?"Critical heat":level==3?"Phone running hot":"Phone cooling down");
+                    live.setContentDescription(live.getText()+". Thermal status "+Policy.heatName231(level));
+                    explanation.setText(level>=5?"Let your phone cool before recording. We’ll keep checking while this panel is open. Recording won’t start automatically.":
+                        level<0?"Can’t read the thermal status yet. You can start once the check succeeds.":
+                        gate.pending()?"Checking for 3 seconds of stable readings. Let your phone cool before recording.":
+                        level==4?"Let your phone cool if you can. Recording may cause lag, shutdown or loss of footage.":
+                        level==3?"Heat can reduce game performance and video quality. Let your phone cool or use a lighter setting.":
+                        "You can use a lighter setting or cancel and try your usual settings again.");
+                    card.setVisibility(blockedNow?View.GONE:View.VISIBLE);
+                    target.setText(side+"p   ·   "+(level==4?30:60)+" fps target");
+                    detail.setText(MODES[settings.mode]+" settings stay saved. Audio stays the same. "+
+                        (level==4?"At emergency heat, we’ll stop and try to save your clip.":"At critical heat, we’ll stop and try to save your clip."));
+                    go.setVisibility(blockedNow?View.GONE:View.VISIBLE);
+                    go.setText(ready?(level==4?"Proceed at 30 fps":"Start lighter recording"):"Checking temperature…");
+                    go.setEnabled(ready);go.setTextColor(ready?BG:SUB);
+                    go.setBackground(shape(ready?(level==4?RED:0xffffbf6a):LIGHT,16));
+                    cancel.setText(blockedNow?"Close":level>=3?"Cancel and cool down":"Cancel");
+                    cancel.setBackground(shape(blockedNow?LIGHT:0,16));
+                    lastRead=0;
+                }
+                // A tap on the former offer must not accept a changed profile.
+                return ready&&!changedOffer;
+            }
+            public void run(){
+                if(!dlg.isShowing()||panel!=dlg||isDestroyed())return;
+                if(active)check();
+                ui.postDelayed(this,750);
+            }
+        }
+        Monitor monitor=new Monitor();
+        click(go,v->{
+            if(!dlg.isShowing()||!active||requesting||waiting!=0||RecorderService.current!=null||!monitor.check())return;
+            Intent token=permission[0];criticalOnce=monitor.previous==4;dlg.dismiss();lightOnce=true;
+            if(token!=null){granted=token;launch();}
+            else{requesting=true;ask();}
+        });
+        dlg.setOnDismissListener(d->{ui.removeCallbacks(monitor);permission[0]=null;});
+        monitor.run();
+    }
     void tap(){
         if(tuning!=null){notice("Encoder test still running. Close the test to cancel.");return;}
         RecorderService s=RecorderService.current;
@@ -470,8 +581,13 @@ public final class MainActivity extends Activity {
         cancelScan();
         screen=new Screen(this);
         if(screen.maxHz<Policy.MIN_CAPTURE){notice("A 60 Hz or faster display is required.");return;}
-        if(device!=null&&device.thermal>=3){notice("High thermal pressure. Let the device cool before starting.");lastRead=0;return;}
+        lightOnce=false;criticalOnce=false;
+        if(Recovery.blocking()){notice("Finishing recovery. Please wait.");return;}
+        if(!Recovery.space(this,0)){notice("Free at least 128 MiB for video and recovery.");return;}
         if(!ClipStore.mounted()){notice("Movies storage is not ready. Try again after it mounts.");return;}
+        int heat=startHeat();
+        if(heat>=5){heatBlocked();return;}
+        if(heat>=3||Policy.emergencyGate.pending()){heatPrompt(false);return;}
         // Initial bounded calibration happens before asking for projection
         // permission, while the user is in the recorder, never during gaming.
         if(settings.mode==CUSTOM){
@@ -507,6 +623,7 @@ public final class MainActivity extends Activity {
         if(settings.audio!=0 && !allowed(Manifest.permission.RECORD_AUDIO)){
             requesting=false;notice("Allow audio access or choose Off to record without sound.");soundSheet();return;
         }
+        if(startHeat()>=5){heatBlocked();return;}
         if(Build.VERSION.SDK_INT>=33 && !allowed(Manifest.permission.POST_NOTIFICATIONS))
             notice("Notifications are off. Return to 1MB Recorder to stop.");
         ask();
@@ -515,12 +632,17 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if(request!=22)return;
         requesting=false;
-        if(result!=RESULT_OK||data==null){preparePreset();return;}
+        if(result!=RESULT_OK||data==null){lightOnce=false;criticalOnce=false;preparePreset();return;}
         granted=data;
         if(active)launch();
     }
     void launch(){
-        Intent i=new Intent(this,RecorderService.class).setAction(RecorderService.START).putExtra("consent",granted);
+        int heat=startHeat();
+        if(heat>=5||lightOnce&&heat<0){heatBlocked();return;}
+        if(heat==4&&!criticalOnce||heat==3&&!lightOnce||Policy.emergencyGate.pending()){heatPrompt(true);return;}
+        Intent i=new Intent(this,RecorderService.class).setAction(RecorderService.START).putExtra("consent",granted)
+                .putExtra("critical232",criticalOnce&&lightOnce).putExtra("lightOnce227",lightOnce).putExtra("heatAtGrant231",heat);
+        lightOnce=false;criticalOnce=false;
         granted=null;waiting=SystemClock.elapsedRealtime();minimize=true;
         try{
             if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);
@@ -643,7 +765,7 @@ public final class MainActivity extends Activity {
         if(wasBlocked!="Unavailable".equals(text))lastScreen="";
         if(settings.mode!=CUSTOM||RecorderService.current!=null||status==null||waiting!=0)return;
         boolean ok=text.equals("Setup checked")||text.equals("Recorded well");
-        status.setText(customTooHot()?"Device too hot":text);
+        status.setText(customTooHot()?(device.thermal>=5?"Too hot":"Phone hot"):text);
         status.setTextColor(customTooHot()?0xffff985b:ok?GREEN:SUB);
         status.setBackground(shape(ok&&!customTooHot()?0xff142e2b:PANEL,20));
     }
@@ -653,7 +775,7 @@ public final class MainActivity extends Activity {
     }
     void scheduleSetup(){
         cancelScan();
-        if(!active||settings.mode!=CUSTOM||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        if(!active||settings.mode!=CUSTOM||customTooHot()||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
         if(optionScan!=null&&optionScan.isShowing()&&optionField>=0){
             int f=optionField;optionScan.dismiss();chooseField(f);return;
         }
@@ -679,7 +801,7 @@ public final class MainActivity extends Activity {
     }
     void scan(Screen d,List<Settings> list,Dialog owner,Map<String,TextView> labels,TextView progress){
         cancelScan();
-        if(!active||settings.mode!=CUSTOM||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
+        if(!active||settings.mode!=CUSTOM||customTooHot()||requesting||waiting!=0||tuning!=null||RecorderService.current!=null)return;
         int ticket=scanGeneration;
         Settings base=new Settings(settings);
         Context app=getApplicationContext();
@@ -800,6 +922,7 @@ public final class MainActivity extends Activity {
             if(CustomScan958.cached(history.get(key.id()),System.currentTimeMillis())==CustomCheck947.UNAVAILABLE)
                 renderOption(state,"Unavailable");
         }
+        if(customTooHot()){progress.setText("Checks paused while your phone is hot.");return;}
         if(!queue.isEmpty()){
             optionScan=owner;optionField=f;
             scan(d,queue,owner,labels,progress);
@@ -891,9 +1014,9 @@ public final class MainActivity extends Activity {
                 if(!CustomMatrix950.key(latest,candidate).equals(CustomMatrix950.key(display,candidate))){
                     recover(candidate,"The display changed. Review your settings and try again.",false);return;
                 }
-                if(ReadyPlan.load(this)==2){
-                    notice("Let your phone cool down before recording.");return;
-                }
+                int nowHeat=startHeat();
+                if(nowHeat>=5){heatBlocked();return;}
+                if(nowHeat>=3||Policy.emergencyGate.pending()){heatPrompt(false);return;}
                 paintSetup(passed?"Setup checked":rejected?"Unavailable":"Not confirmed");
                 if(passed&&CustomGate951.mayRecord(CustomMatrix950.read(this,latest,candidate).values(),CustomMatrix950.tuple(latest,candidate))){
                     requesting=true;ask();
@@ -908,6 +1031,7 @@ public final class MainActivity extends Activity {
     }
     void tune(){beginTune(false);}
     void beginTune(boolean automatic){
+        if(startHeat()>=3){notice("Let your phone cool before testing.");return;}
         if(RecorderService.current!=null || requesting || waiting!=0)return;
         if(tuning!=null){notice("Previous test still finishing.");return;}
         cancelScan();
@@ -932,6 +1056,13 @@ public final class MainActivity extends Activity {
                 if(tuning==test)tuning=null;
                 if(!automatic&&active&&!isDestroyed()&&!isFinishing())preparePreset();
                 if(isDestroyed() || isFinishing() || test.cancelled || !dlg.isShowing())return;
+                if(test.hot||startHeat()>=3){
+                    dlg.dismiss();
+                    if(startHeat()>=5)heatBlocked();
+                    else if(automatic&&active&&startHeat()>=3)heatPrompt(false);
+                    else notice("Test stopped due to heat.");
+                    return;
+                }
                 if(automatic){
                     if(test.result!=null&&test.resultFullyPassed){
                         Choice p=test.result;
@@ -977,11 +1108,44 @@ public final class MainActivity extends Activity {
                 new String[]{"Native first","Balanced"},settings.nativeFirst?0:1,i->settings.nativeFirst=i==0));
         option(content,"Advanced","",this::advancedSheet);
         option(content,"Diagnostics","",this::diagnosticsSheet);
-        option(content,"About","v0.2.26",()->sheet("1MB Recorder",
-            "Version 0.2.26  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+        option(content,"About","v0.2.34",()->sheet("1MB Recorder",
+            "Version 0.2.34  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+    }
+    String recoveryLabel(){
+        return MovieSink.enabled(this)?"Crash recovery on  ·  Fragmented MP4":"Crash recovery off  ·  Standard MP4";
+    }
+    boolean canChangeRecovery(){
+        return RecorderService.current==null&&!requesting&&waiting==0&&granted==null;
+    }
+    void recoveryControl(LinearLayout content){
+        Switch toggle=add(content,new Switch(this),-1,-2);
+        toggle.setText("Crash Recovery");toggle.setTextSize(15);toggle.setTextColor(WHITE);
+        toggle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        toggle.setMinHeight(d(50));toggle.setSwitchPadding(d(12));toggle.setShowText(false);
+        int[][] states={{android.R.attr.state_checked},{}};
+        toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{RED,0xffccd2df}));
+        toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0x88ff7469,0xff454d5d}));
+        toggle.setEnabled(canChangeRecovery());toggle.setChecked(MovieSink.enabled(this));
+        TextView note=add(content,text("",13,SUB,false),-1,-2);
+        note.setPadding(0,0,0,d(14));note.setLineSpacing(d(2),1);
+        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        recoveryNote(note,toggle.isChecked());
+        toggle.setOnCheckedChangeListener((button,on)->{
+            if(!canChangeRecovery()){
+                button.setChecked(MovieSink.enabled(this));button.setEnabled(false);return;
+            }
+            prefs(this).edit().putBoolean(MovieSink.PREF,on).apply();
+            recoveryNote(note,on);protection.setText(recoveryLabel());
+        });
+        line(content);
+    }
+    void recoveryNote(TextView note,boolean enabled){
+        note.setText(enabled?"On · Fragmented MP4. Reopen the app after a crash to recover completed parts.":
+            "Off · Standard MP4. A crash before saving can make the entire recording unusable.");
     }
     void advancedSheet(){
-        LinearLayout content=sheet("Advanced","The default settings work for most recordings.");
+        LinearLayout content=sheet("Advanced","");
+        recoveryControl(content);
         if(settings.mode!=CUSTOM)option(content,"Smart optimize",settings.autoOptimize?"On":"Off",
             ()->picker("Smart optimize","Use device checks and past recordings to choose settings for Auto, Quality and Max.",
                 new String[]{"On","Off"},settings.autoOptimize?0:1,i->settings.autoOptimize=i==0));
@@ -1019,11 +1183,20 @@ public final class MainActivity extends Activity {
             ()->showReport("Last interruption",p.getString("crashReport","")));
         String lastCheck=prefs(this).getString("check957","");
         if(!lastCheck.isEmpty())option(content,"Last Custom check","",()->showReport("Custom setup",lastCheck));
+        option(content,"Recovery",Recovery.status.isEmpty()?(MovieSink.enabled(this)?"On":"Off"):Recovery.status,this::recoverySheet);
         option(content,"Test encoder","",this::tune);
         option(content,"Test recording performance","",()->{panel.dismiss();startActivity(new Intent(this,DeviceBenchmark.class));});
         if(!p.getString("performanceReport","").isEmpty())option(content,"Last performance test","Report",
             ()->showReport("Performance test",p.getString("performanceReport","")));
         option(content,"Reset tuning","",this::resetSheet);
+    }
+    void recoverySheet(){
+        LinearLayout content=sheet("Crash Recovery",recoveryLabel()+"\n\n"+
+            (MovieSink.enabled(this)?"After an interruption, reopen the app to recover completed fragments. The most recent frames may be lost.":
+            "New recordings use standard MP4. A crash can make the entire file unusable. Earlier protected clips can still be recovered.")+
+            "\n\nThis setting applies to all four modes. Keep the app installed until recovery finishes."+
+            (Recovery.status.isEmpty()?"":"\n\n"+Recovery.status));
+        option(content,"Advanced","",this::advancedSheet);
     }
     void resetSheet(){
         LinearLayout content=sheet("Reset tuning?","Clears learned performance data for all modes. Your recordings and saved settings stay on this device.");

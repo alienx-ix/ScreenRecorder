@@ -44,6 +44,7 @@ public final class DeviceBenchmark extends Activity {
     private int shownPhase=-1;
     private final Runnable ticker=new Runnable(){public void run(){
         if(run==null)return;
+        if(run.phase==BASELINE&&ReadyPlan.heat(DeviceBenchmark.this)>=3){complete("Test stopped due to heat.");return;}
         int phase=run.phase;if(phase==shownPhase){ui.postDelayed(this,300);return;}shownPhase=phase;
         switch(phase){
             case BASELINE:state.setText(Profiles.MODES[run.mode]+" · Measuring baseline animation…");break;
@@ -78,6 +79,8 @@ public final class DeviceBenchmark extends Activity {
         v.setPadding(0,4,0,8);return v;
     }
     private void begin(){
+        if(Recovery.busy){state.setText("Wait for recording recovery to finish.");return;}
+        if(ReadyPlan.heat(this)>=3){state.setText("Let the phone cool before testing.");return;}
         if(RecorderService.current!=null){state.setText("Stop the current recording before testing.");return;}
         Profiles.Settings s=new Profiles.Settings(this);Profiles.Screen screen=new Profiles.Screen(this);
         run=new Run(s.mode==Profiles.CUSTOM?Profiles.AUTO:s.mode,screen.hz);active=run;serviceRequested=false;pendingConsent=null;shownPhase=-1;

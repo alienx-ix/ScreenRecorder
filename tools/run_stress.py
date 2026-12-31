@@ -3,8 +3,8 @@ from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parent.parent
-main = root / "app/src/main/java/com/hakunaalabs/screenrecorder/studio"
-sources = [main / "Policy.java", main / "Writer.java"]
+main = root / "app/src/main/java/com/hakunaalabs/screenrecorder/prototype"
+sources = [main / "Policy.java", main / "Writer.java", main / "ReplayLog.java"]
 sources.extend(sorted((root / "tools/writer-tests").rglob("*.java")))
 sources.append(root / "tools/verification-tests/Stress.java")
 with TemporaryDirectory() as out:

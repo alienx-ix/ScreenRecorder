@@ -104,6 +104,37 @@ public class AutoOptions947{
    }
    test(CustomCheck947.check(c,d,migrated,budget(),()->false,(p,w,v)->CustomCheck947.PASS)==CustomCheck947.SETUP,"auto can pass after manual rejection");
   }
+  data.clear();
+  for(int heat=-1;heat<=6;heat++)for(boolean ok:new boolean[]{false,true})for(boolean bench:new boolean[]{false,true})
+   test(Policy.startAllowed227(heat,ok,bench)==(heat<3||(heat==3&&ok&&!bench)),"start gate");
+  for(int mode=0;mode<4;mode++){
+   Profiles.Settings saved=new Profiles.Settings(c);saved.mode=mode;saved.codec=2;saved.side=1080;saved.fps=120;saved.audio=3;saved.load=2;
+   Profiles.Settings light=Profiles.lightCopy227(saved,d);
+   test(light.mode==Profiles.CUSTOM&&light.fps==60&&light.side==480&&light.codec==0&&light.audio==3&&light.mbps==0,"temporary profile");
+   Profiles.Plan hotPlan=Profiles.list(c,light,d,false);
+   for(Profiles.Choice q:hotPlan.candidates)if(Policy.lightRoute227(q))for(int z=0;z<3;z++)test(q.format(120,z).getFloat("max-fps-to-encoder")==60,"Level 3 input cap");
+   test(hotPlan.candidates.stream().anyMatch(p->Policy.lightRoute227(p)),"direct route");
+   Profiles.Settings critical=Profiles.lightCopy232(saved,d,true);
+   test(critical.fps==30&&critical.criticalOnce&&critical.side==480&&critical.audio==3&&critical.codec==0,"critical-only session");
+   Profiles.Plan criticalPlan=Profiles.list(c,critical,d,false);
+   test(criticalPlan.candidates.stream().anyMatch(p->Policy.lightRoute232(p,true)),"critical direct route");
+   for(Profiles.Choice q:criticalPlan.candidates){
+    test(!q.rotated&&q.hardware&&q.rate==30&&q.edge()==480,"critical direct only");
+    for(int variant=0;variant<=2;variant++){
+     android.media.MediaFormat f=q.format(120,variant);
+     test(f.getInteger("frame-rate")==30&&f.getFloat("max-fps-to-encoder")==30,"surface cap on all options");
+    }
+   }
+   critical.criticalOnce=false;
+   test(Profiles.list(c,critical,d,false).candidates.isEmpty(),"no unauthorised 30 FPS");
+   test(saved.mode==mode&&saved.codec==2&&saved.side==1080&&saved.fps==120&&saved.audio==3,"original unchanged");
+  }
+  Policy.Candidate route=new Policy.Candidate();route.w=480;route.h=1066;route.rate=60;route.hardware=true;
+  test(Policy.lightRoute227(route),"direct");route.rotated=true;test(!Policy.lightRoute227(route),"gpu");
+  route.rotated=false;route.hardware=false;test(!Policy.lightRoute227(route),"software");
+  route.hardware=true;route.rate=120;test(!Policy.lightRoute227(route),"high fps");
+  route.rate=60;route.probe=true;test(!Policy.lightRoute227(route),"unverified");
+  System.out.println("PASS thermal policy and session copy");
   System.out.println("PASS "+n+" production automatic setup picker/cache/cancellation and exact tuple checks");
  }
 }

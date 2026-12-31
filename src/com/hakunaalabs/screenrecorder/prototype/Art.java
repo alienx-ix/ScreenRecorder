@@ -6,7 +6,7 @@ import android.graphics.*;
 
 final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
-            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16;
+            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17;
     int kind;
     final int color;
     long progress;
@@ -38,6 +38,13 @@ final class Art extends View {
         float scale=size/(kind==RECORD?200f:24f);canvas.scale(scale,scale);
         stroke(color,1.75f);
         switch(kind){
+            case THERMOMETER:
+                path.reset();path.moveTo(7,13);path.lineTo(7,5);
+                path.arcTo(7,2,13,8,180,180,false);path.lineTo(13,13);
+                path.arcTo(5,12,15,22,-53.13f,286.26f,false);path.close();
+                canvas.drawPath(path,p);line(canvas,10,9,10,17);
+                line(canvas,17,5,20,5);line(canvas,17,9,19,9);
+                fill(color);canvas.drawCircle(10,17,2,p);break;
             case INFO:
                 canvas.drawCircle(12,12,9,p);line(canvas,12,11,12,16);
                 fill(color);canvas.drawCircle(12,7.6f,1.1f,p);break;

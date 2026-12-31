@@ -8,8 +8,57 @@ final class Policy {
     // Missing metadata is common. Treat 59.94 as the normal 60 Hz family.
     static boolean belowFloor943(double fps){return fps>0&&fps<MIN_CAPTURE-.5;}
     static int migrateRate943(int value){return value>0&&value<MIN_CAPTURE?MIN_CAPTURE:value;}
-    // Severe heat blocks a new session. Battery saver remains explicit. Moderate
-    // pressure limits discovery and Auto pixels, not every mode's frame rate.
+    // A hot session needs explicit consent. An emergency report disables the
+    // action until fresh readings have remained below critical for three seconds.
+    // One gate per app process, shared across activities, sheets and service.
+    static final HeatGate231 emergencyGate=new HeatGate231(false);
+    static final class HeatGate231 {
+        private boolean hold;
+        private long since=-1,last=-1;
+        HeatGate231(boolean blocked){hold=blocked;}
+        synchronized boolean pending(){return hold;}
+        synchronized boolean ready(int status,long now){
+            if(status<0||status>=5){hold=true;since=-1;last=now;return false;}
+            if(!hold)return true;
+            if(since<0||now<last||now-last>1600)since=now;
+            last=now;
+            if(now-since<3000)return false;
+            hold=false;return true;
+        }
+    }
+    static String heatName231(int heat){
+        switch(heat){
+            case 0:return "Normal";
+            case 1:return "Light";
+            case 2:return "Moderate";
+            case 3:return "Severe";
+            case 4:return "Critical";
+            case 5:return "Emergency";
+            case 6:return "Shutdown";
+            default:return "Unavailable";
+        }
+    }
+    static int lightVariant231(int known,int attempt){
+        int first=known>=0&&known<=2?known:1;
+        return attempt==0?first:first==2?1:2;
+    }
+    static int lightSide227(int edge){return Math.min(480,edge)&~1;}
+    static boolean startAllowed227(int status,boolean confirmed,boolean benchmark){
+        return status<3||status==3&&confirmed&&!benchmark;
+    }
+    static boolean startAllowed232(int status,boolean light,boolean critical,boolean benchmark){
+        if(status>=5||critical&&(!light||benchmark)||light&&status<0)return false;
+        if(status==4)return critical;
+        return startAllowed227(status,light,benchmark);
+    }
+    static boolean stop232(int status,boolean critical){
+        return status>=5||status==4&&!critical;
+    }
+    static boolean lightRoute227(Candidate p){return lightRoute232(p,false);}
+    static boolean lightRoute232(Candidate p,boolean critical){
+        return p.hardware&&!p.rotated&&p.rate==(critical?30:60)&&p.edge()<=480&&
+            (!p.probe||p.preferred>=0||p.configured>=0||p.setupVariant947>=0);
+    }
     static int resource943(int heat,boolean saver,boolean memory){
         return heat>=3?2:saver?1:heat==2||memory?3:0;
     }
@@ -578,6 +627,19 @@ final class Policy {
         return mode+"."+route+"."+audio+"."+color+"."+codec;
     }
     static boolean codecAllowed(int requested,boolean hevc){return requested==0 || hevc==(requested==2);}
+    // An exact, already measured Auto route can avoid an extra EGL pass.
+    static <T extends Candidate> T equivalentDirect(List<T> all,T current){
+        if(current==null||!current.rotated)return current;
+        for(T p:all){
+            if(!safeDirect944(p,current.rate)||p.rate!=current.rate||p.w!=current.w||p.h!=current.h||
+                p.hevc()!=current.hevc()||p.bits<current.bits||p.qualityRatio<current.qualityRatio||
+                p.blockedMask!=0||p.detailCooldown931||p.liveFactor<current.liveFactor||
+                (current.benchKnown&&(!p.benchKnown||p.benchRetention<current.benchRetention||p.benchJank>current.benchJank)))continue;
+            if(actual944(p,current.rate)>=Math.min(current.rate,sustainableRate(current))&&
+                actual944(p,current.rate)>=current.rate*.98&&p.autoStability934>=.98)return p;
+        }
+        return current;
+    }
     static boolean preferDirect(Candidate proposed,Candidate top){
         return top.rotated&&proposed.hardware&&!proposed.rotated&&!proposed.benchImpact&&trusted(proposed)&&
             proposed.w==top.w&&proposed.h==top.h&&proposed.rate==top.rate&&
@@ -1285,8 +1347,16 @@ final class Policy {
     }
     // A clean EOS must follow a stop request. Android revocation and codec
     // interruption never masquerade as an intentional user stop.
+    static boolean controlledEnd(boolean clean,boolean thermal,boolean eos,boolean requested,String error){
+        return clean || (thermal && eos && requested && error.isEmpty());
+    }
     static boolean cleanUserStop(String reason,boolean eos,boolean signalled,String error){
         return eos && signalled && ("User stopped".equals(reason)||"Benchmark complete".equals(reason)) && error.isEmpty();
+    }
+    // A static screen can legitimately be idle. Bound the wait after a resume,
+    // with an earlier exit when the codec is producing unusable samples.
+    static boolean resumeExpired(long waited,int rejected){
+        return waited>=15000 || waited>=8000&&rejected>=3;
     }
     static boolean syncExpired(boolean firstFrame,long waitedMs){
         // Static screens after resume can legitimately produce no fresh frame.

@@ -25,6 +25,7 @@ final class Profiles {
     static final String[] ROUTES={"Adaptive HD","Direct only","Direct · up to 60 fps","480p Direct","720p Lock","Legacy","720p Direct","Legacy","Legacy","540p Direct","600p Direct","640p Direct"};
     static final class Settings {
         int route,smoothCodec,smoothLimit,load;
+        boolean reducedSession,criticalOnce; // Session only. Never serialized.
         boolean baselineScope929;
         int effectiveCodec(){return mode==AUTO?smoothCodec:mode==CUSTOM?codec:0;}
         boolean small(){return mode==AUTO && route==Policy.DIRECT_480;}
@@ -134,6 +135,15 @@ final class Profiles {
         }
     }
 
+    static Settings lightCopy227(Settings saved,Screen screen){
+        return lightCopy232(saved,screen,false);
+    }
+    static Settings lightCopy232(Settings saved,Screen screen,boolean critical){
+        Settings session=new Settings(saved);session.reducedSession=true;session.criticalOnce=critical;
+        session.mode=CUSTOM;session.side=Policy.lightSide227(Math.min(screen.width,screen.height));
+        session.fps=critical?30:60;session.codec=0;session.mbps=0;
+        return session;
+    }
     static int rateCeiling(Settings s,Screen screen) {
         // The current display can be at 60 Hz during countdown and switch
         // higher once a game is foreground. Explicit Custom rates may use the
@@ -531,7 +541,7 @@ final class Profiles {
             f.setInteger(KEY_BIT_RATE,bits);
             f.setInteger(KEY_FRAME_RATE,rate);
             f.setInteger(KEY_I_FRAME_INTERVAL,2);
-            if((variant<2||directOnly) && Build.VERSION.SDK_INT>=29 && !rotated && (displayHz>rate || !hardware))
+            if((variant<2||directOnly) && Build.VERSION.SDK_INT>=29 && !rotated && (displayHz>rate || !hardware || rate==30))
                 f.setFloat(KEY_MAX_FPS_TO_ENCODER,rate);
             if(variant<2 && natural){
                 f.setInteger(KEY_COLOR_STANDARD,COLOR_STANDARD_BT709);
@@ -673,7 +683,8 @@ final class Profiles {
         int target=requested(c,s,screen);
         int nativeSide=Math.min(screen.width,screen.height);
         boolean detail=s.mode==QUALITY || s.mode==CUSTOM;
-        if(target<Policy.MIN_CAPTURE||target>screen.maxHz)
+        boolean critical=s.criticalOnce&&s.mode==CUSTOM&&!tuning&&maxSide<=480&&target==30;
+        if((target<Policy.MIN_CAPTURE&&!critical)||target>screen.maxHz)
             return new Plan(new ArrayList<>(),all,"Unavailable: minimum 60 fps, display or thermal constraint",null);
         int[] rates=s.mode==CUSTOM?new int[]{target}:Policy.captureRates943(rateCeiling(s,screen),target);
         for(MediaCodecInfo info:new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
@@ -716,7 +727,7 @@ final class Profiles {
                     for(int side:sizes) {
                         double scale=Math.min(1.0,side/(double)nativeSide);
                         int rawW=(int)Math.round(screen.width*scale),rawH=(int)Math.round(screen.height*scale);
-                        int paths=hw && screen.width<screen.height?2:1;
+                        int paths=!critical&&hw && screen.width<screen.height?2:1;
                         for(int path=0;path<paths;path++){
                             boolean rotate=path==1;
                             if(!Policy.allowRoute(s.mode==AUTO,s.direct(),hw,rotate))continue;
@@ -744,7 +755,7 @@ final class Profiles {
                                     p.unverifiedHardware=hw&&Build.VERSION.SDK_INT>=29&&!p.verifiedHardware;p.rotated=rotate;p.lowImpact=impact;p.probe=!advertised;p.level=advertised?confidence(v,cw,ch,rate):0;
                                     if(enforceSmooth&&!tuning&&Policy.adaptiveRoute921(s.route)&&advertised&&hw&&!rotate&&p.edge()>480&&rate==rates[0])
                                         p.detailReserve931=detailReserve931(v,cw,ch,rate);
-                                    p.directOnly=s.mode==AUTO&&hw&&!rotate;
+                                    p.directOnly=(s.reducedSession||critical||s.mode==AUTO)&&hw&&!rotate;
                                     p.smoothGpu=s.mode==AUTO&&hw&&rotate;
                                     p.throughput=false; // No recorder route explicitly raises codec priority.
                                     p.neutral946=s.mode!=AUTO&&hw;
@@ -833,6 +844,8 @@ final class Profiles {
             boolean recentPressure=Policy.recent942(System.currentTimeMillis(),prefs(c).getLong(screen.key(s)+".pressureAt",0));
             boolean adaptive=!tuning&&s.autoOptimize&&Policy.adaptiveRoute921(s.route)&&s.load==0&&!recentPressure;
             Choice winner=adaptive?Policy.autoLeader944(all,balanced,target):balanced;
+            if(!tuning&&s.autoOptimize&&Policy.adaptiveRoute921(s.route))
+                winner=Policy.equivalentDirect(all,winner);
             List<Choice> attempts=Policy.adaptiveAttempts921(all,s.direct());
             if(winner!=null){
                 attempts.remove(winner);attempts.add(0,winner);

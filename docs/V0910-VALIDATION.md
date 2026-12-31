@@ -1,0 +1,21 @@
+# v0.9.10 implementation and release gates
+
+## What changed
+1. Strict Direct path remains direct and avoids automatic synthetic calibration, priority and operating-rate hints. Normal recording never adds framebuffer readback or duplicate frames.
+2. Smooth codec selection is user-selectable without converting to Custom. Automatic ranking uses recent per-profile real capture and benchmark evidence; known high foreground impact is a constraint. Ties without comparable evidence retain the previous default behavior rather than inventing an AVC/HEVC winner. User-triggered Device performance checks compare actual captures; compare only reports with matching dimensions/FPS/audio/color. The built-in check uses its own animation, not a particular game.
+3. The new explicit strict Test & tune tests the exact direct format, tries at most three setups within a bounded time, including one smaller adjacent step to higher detail and optionally a matching codec candidate. Successful configuration is cached. Strict normal recording still does not probe arbitrary unverified high-FPS sizes.
+4. Pressure uses separate mode/route/codec/audio/color/display keys. Direct capture results apply to the exact profile instead of imposing a global path limit. Recent pressure can lower the next Smooth session target; up-to-60 remains a ceiling. Custom remains exact.
+5. Auto/Quality can prefer a comparable trusted direct route over GPU rotation, but do not silently lower resolution/FPS for that bias.
+6. Quality bitrate is protected from pressure levels 1–2 regardless of route; severe safety pressure can reduce bitrate with a warning. Fixed Custom bitrate remains locked. Overshoot control in Auto/Smooth avoids bitrate-starved candidates and reordered timing observations. This is still a bitrate heuristic, not measured perceptual quality.
+7. On API 25+, keep original presentation timestamps for reordered compressed samples, submitting encoder order to MP4 MediaMuxer. Prefer zero B frames on enhanced and compatible variants on API 29+, basic compatible fallback still omits optional keys. Preserve the maximum PTS for final duration. Equal timestamp codec samples retain the earlier 100us compatibility nudge and are reported; no artificial samples. Unsupported older-device reordering or stale segment timestamps return an explicit partial-clip error. Test on vendor hardware before treating this as fully validated.
+8. On Android 10+, strict route requires positive hardware acceleration flag, not vendor label alone. Older API classification is inferred and shown as such. Adaptive remains available as an explicit compatibility route.
+9. Custom reports when supported format metadata is missing; does not assert an exact measured content rate or exact variable bitrate. Existing format mismatch error remains.
+10. Existing UI/feature set, writer pool, audio capture, pause/resume, crash reporting and storage recovery remain. Added targeted UI controls and reporting, not a broad rewrite.
+
+## Safe side-by-side test
+The delivered APK uses com.hakunaalabs.screenrecorder.studio.v0910, versionCode 110, versionName 0.9.10. It does not overwrite the v0.9.9 .v097 installation or inherit its preferences. Keep v0.9.9 installed and recordings intact. Choose Smooth → Smooth capture → Direct only (or Direct up to 60), Smooth codec Auto initially. Compare the same moving scene to v0.9.9. For a real in-place upgrade, build the continuity variant and sign with the original v0.9.9 certificate; the original key is not included in this project.
+
+## Outstanding release verification
+The real device must verify 30–60s matched high-motion captures and longer sessions, foreground gaming frame times, encoded cadence, actual dimensions, size/quality, audio sync, pause/resume, revocation, and codec fallbacks, on multiple devices. No theoretical guarantee of 120 distinct motion FPS, zero lag, no crash, exact VBR size or original-lossless video. Keep known-good baseline; regression results are software tests, not hardware proof.
+
+Platform references: Android MediaMuxer (https://developer.android.com/reference/android/media/MediaMuxer), MediaFormat (https://developer.android.com/reference/android/media/MediaFormat), MediaCodecInfo (https://developer.android.com/reference/android/media/MediaCodecInfo).

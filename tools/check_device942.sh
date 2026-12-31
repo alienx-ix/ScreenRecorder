@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 o=$(mktemp -d)
 trap 'rm -rf "$o"' EXIT
-d=app/src/main/java/com/hakunaalabs/screenrecorder/studio
+d=app/src/main/java/com/hakunaalabs/screenrecorder/prototype
 cat >"$o/StatusTest.java" <<'JAVA'
 package com.hakunaalabs.screenrecorder.prototype;
 class StatusTest {
@@ -22,7 +22,7 @@ class StatusTest {
   s.saver=true;verify(s.warning().contains("saver"));
   s.thermal=3;verify(s.load()==2&&s.warning().contains("heat"));
   s.free=95L*1024*1024;verify(s.storage()&&s.warning().contains("storage"));
-  s.free=96L*1024*1024;verify(!s.storage());
+  s.free=127L*1024*1024;verify(s.storage());s.free=128L*1024*1024;verify(!s.storage());
   s.low=false;s.saver=false;s.thermal=0;verify(s.load()==0&&s.warning().isEmpty());
   System.out.println("PASS "+checks+" device status, missing data, temperature and warning checks");
  }

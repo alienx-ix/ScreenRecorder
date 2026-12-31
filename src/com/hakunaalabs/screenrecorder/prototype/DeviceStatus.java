@@ -36,7 +36,7 @@ final class DeviceStatus {
         return s;
     }
     int load(){return Policy.resource943(thermal,saver,low);}
-    boolean storage(){return free>=0&&free<96L*1024*1024;}
+    boolean storage(){return free>=0&&free<128L*1024*1024;}
     String heat(){
         if(thermal<0)return "Unavailable";
         String[] levels={"Normal","Light","Moderate","Severe","Critical","Emergency","Shutdown"};
@@ -50,7 +50,9 @@ final class DeviceStatus {
     }
     String warning(){
         if(storage())return "Low storage. Free space before recording.";
-        if(thermal>=3)return "High heat may cause lag and frame drops. Let the device cool.";
+        if(thermal>=5)return "Emergency heat. Recording is blocked until the phone cools.";
+        if(thermal==4)return "Critical heat. Cooling is recommended. Tap Record to review 480p at 30 fps.";
+        if(thermal==3)return "High heat. Tap Record to review a lighter one-time setup.";
         if(saver)return "Battery saver may limit refresh rate and recording FPS.";
         if(thermal==2)return "Thermal pressure may reduce FPS during recording.";
         if(low)return "Low available memory may cause stutter.";
