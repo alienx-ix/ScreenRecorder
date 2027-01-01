@@ -8,7 +8,7 @@ final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
             CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17,
             PROFILE=18, HELP=19, GEAR=20, SHIELD=21, LEAFBAT=22, DIAG=23, SEARCH=24,
-            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30;
+            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30, CROWN=31;
     int kind;
     int color;
     long progress;
@@ -207,6 +207,24 @@ final class Art extends View {
                 path.cubicTo(15.6f,18.7f,14,20.3f,12,20.3f);path.close();
                 canvas.drawPath(path,p);path.setFillType(Path.FillType.WINDING);
                 canvas.restore();break;
+            case CROWN:
+                // v0.2.101 (Alien): straight upright gold crown, exact
+                // symmetric about x=12, only in the Recorded Videos
+                // bottom Compress button. Filled gold with tip dots
+                // and a base band; no tilt.
+                fill(color);path.reset();
+                path.moveTo(3,18);path.lineTo(4.2f,7.5f);path.lineTo(8.6f,12);
+                path.lineTo(12,5);path.lineTo(15.4f,12);path.lineTo(19.8f,7.5f);
+                path.lineTo(21,18);path.close();canvas.drawPath(path,p);
+                canvas.drawRoundRect(3,18.6f,21,20.8f,1.1f,1.1f,p);
+                canvas.drawCircle(4.2f,6.2f,1.5f,p);
+                canvas.drawCircle(12,3.8f,1.6f,p);
+                canvas.drawCircle(19.8f,6.2f,1.5f,p);
+                fill(0xffe09a2b);
+                canvas.drawCircle(7.6f,15.8f,1.15f,p);
+                canvas.drawCircle(12,14.6f,1.3f,p);
+                canvas.drawCircle(16.4f,15.8f,1.15f,p);
+                break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);

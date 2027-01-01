@@ -37,15 +37,17 @@ public final class MainActivity extends Activity {
     boolean galleryOpen,galleryLoading;
     Object galleryBack;
     LinearLayout customRow,modePrimary,modeSecondary,settingsCard,audioRow,countdownRow;
-    FrameLayout videosButton289;float shine289;long shineStart289;
+    FrameLayout videosButton289,compressButton101;float shine289;long shineStart289;
     final Runnable shineTick289=new Runnable(){public void run(){
         if(!active||videosButton289==null||RecorderService.current!=null||waiting!=0||requesting)return;
         long t=(SystemClock.elapsedRealtime()-shineStart289)%5200;
         shine289=t<1400?t/1400f:-1f;videosButton289.invalidate();
+        if(compressButton101!=null)compressButton101.invalidate();
         ui.postDelayed(this,shine289>=0?33:250);
     }};
     void shine289(boolean on){ui.removeCallbacks(shineTick289);shine289=-1;
         if(videosButton289!=null)videosButton289.invalidate();
+        if(compressButton101!=null)compressButton101.invalidate();
         if(on&&active&&RecorderService.current==null&&waiting==0&&!requesting){
             shineStart289=SystemClock.elapsedRealtime();ui.post(shineTick289);}}
 
@@ -1678,7 +1680,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.100  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.101  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1689,13 +1691,13 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.100",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.100  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.101",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.101  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
             Intent launch=getPackageManager().getLaunchIntentForPackage("com.femilaa.app");
-            if(launch!=null){panel.dismiss();startActivity(launch);return;}
+            if(launch!=null){if(panel!=null&&panel.isShowing())panel.dismiss();startActivity(launch);return;}
         }catch(RuntimeException unavailable){}
         try{startActivity(new Intent(Intent.ACTION_VIEW,
             android.net.Uri.parse("market://details?id=com.femilaa.app")));}
@@ -2020,14 +2022,64 @@ public final class MainActivity extends Activity {
         }
         paintGalleryChips();
         clipList=put(list,box(true),-1,-2,12,0);
+        // v0.2.101 (Alien): Recorded Videos bottom fixed button, simple
+        // professional dark panel. Left straight gold crown only here,
+        // "Compress video" + clear "With Femilaa \u00b7 keep original
+        // quality", right arrow, same lite shine sweep as the Home
+        // Recorded Videos button (shine289, stops while recording).
+        // Fixed below the scroll list with the same 12dp gap above the
+        // navigation inset as Home, so it never overlaps the list or
+        // the navigation area in gesture/button modes.
+        FrameLayout compressButton=new FrameLayout(this){
+            @Override protected void dispatchDraw(Canvas canvas){
+                super.dispatchDraw(canvas);
+                if(shine289<0)return;
+                float w=getWidth(),h=getHeight(),x=-w*.35f+shine289*w*1.7f;
+                Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setShader(new LinearGradient(x,0,x+w*.35f,h,
+                    new int[]{0x00ffffff,0x14ffffff,0x00ffffff},null,Shader.TileMode.CLAMP));
+                canvas.save();Path clip=new Path();
+                clip.addRoundRect(new RectF(0,0,w,h),d(20),d(20),Path.Direction.CW);
+                canvas.clipPath(clip);canvas.drawRect(0,0,w,h,paint);canvas.restore();
+            }
+        };
+        compressButton101=compressButton;
+        put(historyBox,compressButton,-1,68,10,0);
+        ((LinearLayout.LayoutParams)compressButton.getLayoutParams()).bottomMargin=d(12);
+        GradientDrawable compressShape=shape(0xff202733,20);
+        compressShape.setStroke(d(1),0xff374353);
+        compressButton.setBackground(compressShape);
+        LinearLayout compressRow=box(false);
+        compressRow.setGravity(Gravity.CENTER_VERTICAL);
+        compressRow.setPadding(d(16),0,d(12),0);
+        compressButton.addView(compressRow,
+            new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        icon(compressRow,CROWN,0xffffc94d,34);space(compressRow,14);
+        LinearLayout compressTexts=put(compressRow,box(true),0,-2,0,1);
+        TextView compressTitle=add(compressTexts,text("Compress video",17,WHITE,true),-1,-2);
+        compressTitle.setSingleLine(true);
+        TextView compressSub=put(compressTexts,
+            text("With Femilaa \u00b7 keep original quality",13,0xffc7d0de,false),-1,-2,4,0);
+        compressSub.setSingleLine(true);
+        icon(compressRow,ARROW,SUB,20);
+        compressButton.setContentDescription("Compress video with Femilaa");
+        click(compressButton,v->openFemilaa());
         historyBox.setVisibility(View.GONE);
     }
     void paintGalleryChips(){
         for(int i=0;i<galleryChips.length;i++){
             boolean picked=i==galleryFilter275;
             galleryChips[i].setTextColor(picked?WHITE:SUB);
-            GradientDrawable g=shape(picked?0xffff5f4d:PANEL,14);
-            if(!picked)g.setStroke(d(1),0xff2b3444);
+            // v0.2.101 (Alien): selected chip soft coral professional,
+            // not harsh red. Gentle salmon gradient, white bold text.
+            GradientDrawable g;
+            if(picked){
+                g=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xffff9d7e,0xfff67c66});
+                g.setCornerRadius(d(14));g.setStroke(d(1),0x33ffffff);
+            }else{
+                g=shape(PANEL,14);g.setStroke(d(1),0xff2b3444);
+            }
             galleryChips[i].setBackground(g);galleryChips[i].setSelected(picked);
         }
     }
