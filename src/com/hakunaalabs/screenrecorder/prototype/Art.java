@@ -6,9 +6,11 @@ import android.graphics.*;
 
 final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
-            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17;
+            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17,
+            PROFILE=18, HELP=19, GEAR=20, SHIELD=21, LEAFBAT=22, DIAG=23, SEARCH=24,
+            HEART=25, REFRESH=26, DB=27;
     int kind;
-    final int color;
+    int color;
     long progress;
     final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     final Path path=new Path();
@@ -94,6 +96,53 @@ final class Art extends View {
             case MORE: fill(color);for(int i=0;i<3;i++)canvas.drawCircle(12,5+7*i,1.7f,p);break;
             case CLOSE: line(canvas,6,6,18,18);line(canvas,6,18,18,6);break;
             case CHECK: stroke(color,2.3f);line(canvas,4,12,10,18);line(canvas,10,18,20,6);break;
+            case PROFILE:
+                canvas.drawCircle(12,8,3.6f,p);
+                path.reset();path.moveTo(4.5f,20);path.quadTo(5,14.5f,12,14.5f);
+                path.quadTo(19,14.5f,19.5f,20);canvas.drawPath(path,p);break;
+            case HELP:
+                fill(color);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(17);
+                p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+                canvas.drawText("?",12,17.5f,p);break;
+            case GEAR:
+                canvas.drawCircle(12,12,3.2f,p);
+                for(int i=0;i<8;i++){double a=Math.toRadians(45*i);
+                    line(canvas,12+(float)Math.cos(a)*6.2f,12+(float)Math.sin(a)*6.2f,
+                            12+(float)Math.cos(a)*9.2f,12+(float)Math.sin(a)*9.2f);}
+                break;
+            case SHIELD:
+                path.reset();path.moveTo(12,3);path.lineTo(19,5.5f);path.lineTo(19,11);
+                path.quadTo(19,17.5f,12,21);path.quadTo(5,17.5f,5,11);
+                path.lineTo(5,5.5f);path.close();canvas.drawPath(path,p);
+                line(canvas,9,11.5f,11.2f,13.7f);line(canvas,11.2f,13.7f,15.2f,9.3f);break;
+            case LEAFBAT:
+                path.reset();path.moveTo(5,19);path.quadTo(4,9,14,4.5f);
+                path.quadTo(15,14,6,18);path.close();canvas.drawPath(path,p);
+                line(canvas,5.5f,18.5f,12,11);
+                canvas.drawRoundRect(14.5f,14,21,20,1.6f,1.6f,p);
+                line(canvas,17.7f,12.8f,17.7f,14);break;
+            case DIAG:
+                canvas.drawCircle(12,12,9,p);
+                path.reset();path.moveTo(5,12);path.lineTo(9,12);path.lineTo(11,8);
+                path.lineTo(13.5f,16);path.lineTo(15.5f,12);path.lineTo(19,12);
+                canvas.drawPath(path,p);break;
+            case SEARCH:
+                canvas.drawCircle(10.5f,10.5f,6.5f,p);line(canvas,15.5f,15.5f,20.5f,20.5f);break;
+            case HEART:
+                fill(color);path.reset();path.moveTo(12,20);
+                path.cubicTo(4,14.5f,3,10,5.5f,6.8f);path.cubicTo(7.8f,4,11,5,12,7.6f);
+                path.cubicTo(13,5,16.2f,4,18.5f,6.8f);path.cubicTo(21,10,20,14.5f,12,20);
+                path.close();canvas.drawPath(path,p);break;
+            case REFRESH:
+                path.reset();path.arcTo(4.5f,4.5f,19.5f,19.5f,-40,285,false);
+                canvas.drawPath(path,p);
+                line(canvas,18.8f,3.8f,18.9f,8.6f);line(canvas,18.9f,8.6f,14.2f,8.2f);break;
+            case DB:
+                canvas.drawOval(4,3.5f,20,9.5f,p);
+                path.reset();path.moveTo(4,6.5f);path.lineTo(4,17.5f);
+                path.arcTo(4,14.5f,20,20.5f,180,-180,false);path.lineTo(20,6.5f);
+                canvas.drawPath(path,p);
+                path.reset();path.arcTo(4,9,20,15,0,180,false);canvas.drawPath(path,p);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);
