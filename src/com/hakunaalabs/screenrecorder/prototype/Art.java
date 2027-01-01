@@ -8,7 +8,7 @@ final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
             CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17,
             PROFILE=18, HELP=19, GEAR=20, SHIELD=21, LEAFBAT=22, DIAG=23, SEARCH=24,
-            HEART=25, REFRESH=26, DB=27;
+            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, GAUGE=30;
     int kind;
     int color;
     long progress;
@@ -162,6 +162,26 @@ final class Art extends View {
                 path.arcTo(4,14.5f,20,20.5f,180,-180,false);path.lineTo(20,6.5f);
                 canvas.drawPath(path,p);
                 path.reset();path.arcTo(4,9,20,15,0,180,false);canvas.drawPath(path,p);break;
+            case SPARKLE:
+                // v0.2.92 (Alien): Auto mode magic-wand sparkle.
+                line(canvas,6,18,15,9);
+                path.reset();path.moveTo(17,3);path.lineTo(18.2f,6.8f);path.lineTo(22,8);
+                path.lineTo(18.2f,9.2f);path.lineTo(17,13);path.lineTo(15.8f,9.2f);
+                path.lineTo(12,8);path.lineTo(15.8f,6.8f);path.close();canvas.drawPath(path,p);
+                fill(color);canvas.drawCircle(6,6,1.3f,p);canvas.drawCircle(20,16,1.1f,p);break;
+            case DIAMOND:
+                // v0.2.92 (Alien): Quality mode diamond.
+                path.reset();path.moveTo(7,4);path.lineTo(17,4);path.lineTo(21,9);
+                path.lineTo(12,20);path.lineTo(3,9);path.close();canvas.drawPath(path,p);
+                line(canvas,3,9,21,9);line(canvas,7,4,9.5f,9);line(canvas,17,4,14.5f,9);
+                line(canvas,9.5f,9,12,20);line(canvas,14.5f,9,12,20);break;
+            case GAUGE:
+                // v0.2.92 (Alien): Max mode speed gauge.
+                path.reset();path.arcTo(3.5f,5,20.5f,22,-180,180,false);canvas.drawPath(path,p);
+                line(canvas,12,13.5f,16.5f,8.5f);
+                fill(color);canvas.drawCircle(12,13.5f,1.7f,p);
+                stroke(color,1.75f);line(canvas,5.5f,13.5f,7,13.5f);line(canvas,17,13.5f,18.5f,13.5f);
+                line(canvas,12,6.5f,12,8);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);

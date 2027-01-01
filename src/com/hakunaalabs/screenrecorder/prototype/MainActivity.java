@@ -52,6 +52,8 @@ public final class MainActivity extends Activity {
     TextView countdownValue;
     TextView protection,heading,hint,status,pause,audioValue,historyTitle,modeNote;
     final TextView[] tabs=new TextView[4];
+    final LinearLayout[] tabCells=new LinearLayout[4];
+    final Art[] tabIcons=new Art[4];
     Art record,audioIcon,settingsButton;
     Dialog panel,batteryPanel;
     TextView batteryDetails,batteryGuidance;
@@ -184,7 +186,7 @@ public final class MainActivity extends Activity {
                 if(budget==0)return;
                 int recordCap=Math.max(0,Math.min(width,d(HomeLayout272.MAX_RECORD_DP))-preferred);
                 int[] caps={recordCap,d(20),d(20),d(12),modeSecondary==null?0:d(12),
-                        d(11),d(11),d(8),d(6),d(6),0};
+                        d(11),d(6),d(8),d(6),d(6),0}; // v0.2.92 temp gap tiny remove
                 int[] extra=HomeLayout272.distribute(budget,caps,new int[]{1,3,3,2,2,2,2,1,2,2,1});
                 int allocated=0;for(int n:extra)allocated+=n;
                 int rest=budget-allocated;
@@ -194,10 +196,10 @@ public final class MainActivity extends Activity {
                 homeSquare(preferred+extra[0]);
                 homeHeight(audioRow,audioRow.getMeasuredHeight()+extra[1]);
                 homeHeight(countdownRow,countdownRow.getMeasuredHeight()+extra[2]);
-                homeHeight(modePrimary,d(52)+extra[3]);
-                if(modeSecondary!=null)homeHeight(modeSecondary,d(52)+extra[4]);
+                homeHeight(modePrimary,d(62)+extra[3]);
+                if(modeSecondary!=null)homeHeight(modeSecondary,d(62)+extra[4]);
                 homeTop(deviceLine,0);
-                homeTop(displayLine,d(5)+extra[6]);
+                homeTop(displayLine,d(3)+extra[6]);
                 homeTop(status,d(2)+extra[7]+HomeLayout272.remainingPart(rest,0,5));
                 homeTop(setup,d(14)+extra[8]+HomeLayout272.remainingPart(rest,1,5));
                 homeTop(modePrimary,d(12)+HomeLayout272.remainingPart(rest,2,5));
@@ -234,7 +236,7 @@ public final class MainActivity extends Activity {
         int diameter=HomeScreen271.recordSize(getResources().getConfiguration().screenHeightDp,settings.mode==CUSTOM);
         record=put(root,new Art(this,RECORD,RED),diameter,diameter,0,0);
         record.setContentDescription("Start recording");record.setFocusable(true);record.setOnClickListener(v->tap());
-        heading=put(root,center("Tap to record",22,WHITE,true),-1,-2,0,0);
+        heading=put(root,center("Tap to record",22,WHITE,true),-1,-2,2,0); // v0.2.92 tiny gap below record button (Alien)
         heading.setLetterSpacing(-.025f);heading.setFontFeatureSettings("tnum");
         hint=put(root,center("",12,SUB,false),-1,-2,4,0);
         // v0.2.82 (Alien): no warning/result banner above the temp box;
@@ -249,19 +251,27 @@ public final class MainActivity extends Activity {
         createDeviceCard();
         boolean twoRows=getResources().getConfiguration().fontScale>1.16f ||
                 getResources().getConfiguration().screenWidthDp<345;
-        LinearLayout modes=put(setup,box(false),-1,52,12,0);modePrimary=modes;
+        // v0.2.92 (Alien): old mode bar + icons above text (sparkle/
+        // diamond/gauge/sliders), perfect padding: uniform 4dp inset on
+        // every side, selected radius 14 = outer 18 - inset 4, so the
+        // selected pill matches the bar exactly with no mismatch.
+        LinearLayout modes=put(setup,box(false),-1,62,12,0);modePrimary=modes;
         GradientDrawable modeShape=shape(PANEL,18);modeShape.setStroke(d(1),0xff2b3444);
-        modes.setBackground(modeShape);modes.setPadding(d(4),d(2),d(4),d(2));
+        modes.setBackground(modeShape);modes.setPadding(d(4),d(4),d(4),d(4));
+        int[] modeIcons={SPARKLE,DIAMOND,GAUGE,TUNE};
         for(int i=0;i<4;i++){
             final int index=i;
             if(twoRows && i==2) {
-                modes=put(setup,box(false),-1,52,4,0);modeSecondary=modes;
+                modes=put(setup,box(false),-1,62,4,0);modeSecondary=modes;
                 GradientDrawable modeShape2=shape(PANEL,18);modeShape2.setStroke(d(1),0xff2b3444);
-                modes.setBackground(modeShape2);modes.setPadding(d(4),d(2),d(4),d(2));
+                modes.setBackground(modeShape2);modes.setPadding(d(4),d(4),d(4),d(4));
             }
-            TextView tab=put(modes,center(MODES[i],13,SUB,true),0,-1,0,1);
-            tab.setContentDescription(MODES[i]+" mode");
-            tabs[i]=tab;click(tab,v->{
+            LinearLayout cell=put(modes,box(true),0,-1,0,1);
+            cell.setGravity(Gravity.CENTER);
+            Art tabIcon=add(cell,new Art(this,modeIcons[i],SUB),19,19);
+            TextView tab=put(cell,center(MODES[i],13,SUB,true),-1,-2,2,0);
+            cell.setContentDescription(MODES[i]+" mode");
+            tabs[i]=tab;tabCells[i]=cell;tabIcons[i]=tabIcon;click(cell,v->{
                 if(index==CUSTOM){selectCustom();return;}
                 if(settings.mode!=index){settings.preset(index);changed();}
             });
@@ -372,8 +382,8 @@ public final class MainActivity extends Activity {
     }
     void homeBase(int preferred){
         homeSquare(preferred);homeHeight(audioRow,-2);homeHeight(countdownRow,-2);
-        homeHeight(modePrimary,d(52));homeHeight(modeSecondary,d(52));homeTop(modePrimary,d(12));
-        homeTop(deviceLine,0);homeTop(displayLine,d(5));homeTop(status,d(2));
+        homeHeight(modePrimary,d(62));homeHeight(modeSecondary,d(62));homeTop(modePrimary,d(12));
+        homeTop(deviceLine,0);homeTop(displayLine,d(3));homeTop(status,d(2));
         homeTop(setup,d(14));homeTop(settingsCard,d(12));homeHeight(protection,-2);homeTop(protection,d(8));homeBottom(protection,0);
     }
     int homeUsed(){
@@ -420,7 +430,7 @@ public final class MainActivity extends Activity {
         deviceLine=add(deviceTexts,text("Device status",15,SUB,false),-1,-2);
         deviceLine.setSingleLine(true);
         deviceLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",14,0xffc3cfe0,true),-1,-2,3,0); // v0.2.91 lite reduce + gap lite reduce (Alien)
+        displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",14,0xffc3cfe0,true),-1,-2,3,0); // v0.2.92 lite reduce + gap lite reduce (Alien)
         displayLine.setSingleLine(true);
         displayLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if(android.os.Build.VERSION.SDK_INT>=26){
@@ -618,8 +628,9 @@ public final class MainActivity extends Activity {
         for(int i=0;i<4;i++) {
             boolean picked=i==settings.mode;
             tabs[i].setTextColor(picked?0xff201414:SUB);
-            tabs[i].setBackground(shape(picked?RED:Color.TRANSPARENT,13));
-            tabs[i].setSelected(picked);
+            tabCells[i].setBackground(shape(picked?RED:Color.TRANSPARENT,14));
+            tabCells[i].setSelected(picked);
+            tabIcons[i].color=picked?0xff201414:SUB;tabIcons[i].invalidate();
         }
         updateCustomHome();
         countdownValue.setText(settings.delay==0?"Off":settings.delay+" seconds");
@@ -1064,7 +1075,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // v0.2.91 (Alien): professional icon-card picker for Audio/Countdown.
+    // v0.2.92 (Alien): professional icon-card picker for Audio/Countdown.
     // Presentation only: same selected index and same chosen callback/logic.
     void cardPicker(String title,String detail,String[] options,String[] notes,int[] icons,int selected,Select chosen){
         LinearLayout content=sheet(title,detail);
@@ -1640,7 +1651,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.91  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.92  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1651,8 +1662,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.91",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.91  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.92",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.92  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
