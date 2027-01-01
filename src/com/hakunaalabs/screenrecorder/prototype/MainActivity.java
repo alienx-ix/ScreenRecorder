@@ -312,11 +312,18 @@ public final class MainActivity extends Activity {
         // in Settings. The hidden view keeps layout/recovery code unchanged.
         protection=put(setup,center("",12,SUB,false),-2,-2,0,0);
         protection.setVisibility(View.GONE);
-        int windowHeight=getResources().getConfiguration().screenHeightDp;
         recordingsFooter=add(homePage,box(false),-1,-2);
-        recordingsFooter.setMinimumHeight(d(HomeLayout272.footerHeight(windowHeight)));
+        // v0.2.100 (Alien): bottom content perfect lower in every
+        // navigation mode. The wrapper already applies the measured
+        // systemBars bottom inset (gesture pill / button bar), so the
+        // old extra 34dp footer bottom double-counted it and left a
+        // large dead gap. Fixed 12dp above the inset boundary instead:
+        // buttons sit exactly 12dp above the navigation area in both
+        // gesture and button modes, never overlapping or cut. On
+        // API < 30 the system fits the window itself, same 12dp gap.
+        recordingsFooter.setMinimumHeight(d(72));
         recordingsFooter.setGravity(Gravity.CENTER);
-        recordingsFooter.setPadding(d(16),d(8),d(16),d(HomeLayout272.footerBottom(windowHeight)));
+        recordingsFooter.setPadding(d(16),d(8),d(16),d(12));
         Art helpButton=icon(recordingsFooter,HELP,WHITE,52);
         GradientDrawable helpShape=shape(0xff202733,28);helpShape.setStroke(d(1),0xff374353);
         helpButton.setBackground(helpShape);helpButton.setPadding(d(14),0,d(14),0);
@@ -1671,7 +1678,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.99  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.100  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1682,8 +1689,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.99",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.99  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.100",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.100  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
