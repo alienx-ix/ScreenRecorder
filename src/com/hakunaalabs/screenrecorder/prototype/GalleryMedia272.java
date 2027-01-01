@@ -9,9 +9,12 @@ import android.provider.MediaStore;
 import java.io.*;
 import java.util.Locale;
 
-/** Only used on visible recording-library pages. All operations are read-only. */
+/** Only used on visible recording-library pages. All operations are read-only.
+ * v0.2.90 (Alien): thumbnail request raised 256x192 -> 512x640 so the
+ * 100x76dp card (about 275x209px on Alien phone, portrait video) is
+ * downscaled sharp instead of upscaled blurry. Visible page only. */
 final class GalleryMedia272 {
-    static final int MAX_W=256,MAX_H=192;
+    static final int MAX_W=512,MAX_H=640;
     static final class Info{
         Bitmap image;long durationMs,samples;
         int width,height;

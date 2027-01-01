@@ -420,13 +420,13 @@ public final class MainActivity extends Activity {
         deviceLine=add(deviceTexts,text("Device status",15,SUB,false),-1,-2);
         deviceLine.setSingleLine(true);
         deviceLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",14,0xffc3cfe0,true),-1,-2,5,0);
+        displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",15,0xffc3cfe0,true),-1,-2,5,0); // v0.2.90 lite increase (Alien)
         displayLine.setSingleLine(true);
         displayLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if(android.os.Build.VERSION.SDK_INT>=26){
             deviceLine.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,
                 android.util.TypedValue.COMPLEX_UNIT_SP);
-            displayLine.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,
+            displayLine.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,
                 android.util.TypedValue.COMPLEX_UNIT_SP);
         }
         space(deviceCard,4);
@@ -1614,7 +1614,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.89  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.90  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1625,8 +1625,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.89",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.89  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.90",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.90  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1696,9 +1696,22 @@ public final class MainActivity extends Activity {
         Switch toggle=add(card,new Switch(this),-2,-2);
         toggle.setContentDescription("Crash Recovery");
         toggle.setShowText(false);toggle.setSwitchPadding(d(8));
-        int[][] states={{android.R.attr.state_checked},{}};
-        toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{WHITE,0xffccd2df}));
-        toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{RED,0xff454d5d}));
+        // v0.2.90 (Alien): tinted default switch made On look dull like
+        // Off. Explicit drawables: On = bright green track + white knob,
+        // Off = dull grey track + light knob. Logic/pref unchanged.
+        GradientDrawable trackOn=shape(0xff1fc98b,14);trackOn.setSize(d(52),d(30));
+        GradientDrawable trackOff=shape(0xff454d5d,14);trackOff.setSize(d(52),d(30));
+        android.graphics.drawable.StateListDrawable track=new android.graphics.drawable.StateListDrawable();
+        track.addState(new int[]{android.R.attr.state_checked},trackOn);
+        track.addState(new int[]{},trackOff);
+        GradientDrawable thumbOn=shape(WHITE,12);thumbOn.setSize(d(24),d(24));
+        thumbOn.setStroke(d(1),0xff0e7a52);
+        GradientDrawable thumbOff=shape(0xffccd2df,12);thumbOff.setSize(d(24),d(24));
+        android.graphics.drawable.StateListDrawable thumb=new android.graphics.drawable.StateListDrawable();
+        thumb.addState(new int[]{android.R.attr.state_checked},thumbOn);
+        thumb.addState(new int[]{},thumbOff);
+        toggle.setTrackDrawable(track);toggle.setThumbDrawable(thumb);
+        toggle.setTrackTintList(null);toggle.setThumbTintList(null);
         toggle.setEnabled(canChangeRecovery());toggle.setChecked(MovieSink.enabled(this));
         Runnable paint=()->{
             boolean on=toggle.isChecked();
@@ -1930,8 +1943,9 @@ public final class MainActivity extends Activity {
         for(int i=0;i<chipLabels.length;i++){
             final int index=i;
             if(i>0)space(chips,10);
-            TextView chip=add(chips,center(chipLabels[i],14,SUB,true),-2,42);
-            chip.setPadding(d(20),0,d(20),0);chip.setMinWidth(d(72));
+            // v0.2.90 (Alien): chips equal thirds, centre balanced full width.
+            TextView chip=put(chips,center(chipLabels[i],14,SUB,true),0,42,0,1);
+            chip.setPadding(d(6),0,d(6),0);
             galleryChips[i]=chip;
             chip.setContentDescription(chipLabels[i]+" recordings");
             click(chip,v->{galleryFilter275=index;paintGalleryChips();filterChanged284();});
@@ -2083,9 +2097,10 @@ public final class MainActivity extends Activity {
             ClipStore.Clip clip=clips.get(i);
             LinearLayout row=put(clipList,box(false),-1,-2,i==0?0:10,0);
             row.setMinimumHeight(d(104));row.setPadding(d(10),d(10),d(8),d(10));
-            boolean justSaved=!highlightName276.isEmpty()&&clip.name.equals(highlightName276);
-            GradientDrawable rowShape=shape(justSaved?0xff2a1e26:PANEL,18);
-            rowShape.setStroke(d(justSaved?2:1),justSaved?0xffff5f4d:0xff2b3444);
+            // v0.2.90 (Alien): no red border/tint on the new video; every
+            // card uses the same normal panel + thin border.
+            GradientDrawable rowShape=shape(PANEL,18);
+            rowShape.setStroke(d(1),0xff2b3444);
             row.setBackground(rowShape);
             FrameLayout thumb=add(row,new FrameLayout(this),100,76);
             thumb.setBackground(shape(0xff10151e,12));thumb.setClipToOutline(true);
