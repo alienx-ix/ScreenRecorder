@@ -252,13 +252,13 @@ public final class MainActivity extends Activity {
         boolean twoRows=getResources().getConfiguration().fontScale>1.16f ||
                 getResources().getConfiguration().screenWidthDp<345;
         // v0.2.92 (Alien): old mode bar + icons above text (sparkle/
-        // diamond/gauge/sliders), perfect padding: uniform 4dp inset on
+        // diamond/flame/sliders), perfect padding: uniform 4dp inset on
         // every side, selected radius 14 = outer 18 - inset 4, so the
         // selected pill matches the bar exactly with no mismatch.
         LinearLayout modes=put(setup,box(false),-1,62,12,0);modePrimary=modes;
         GradientDrawable modeShape=shape(PANEL,18);modeShape.setStroke(d(1),0xff2b3444);
         modes.setBackground(modeShape);modes.setPadding(d(4),d(4),d(4),d(4));
-        int[] modeIcons={SPARKLE,DIAMOND,GAUGE,TUNE};
+        int[] modeIcons={SPARKLE,DIAMOND,FLAME,TUNE};
         for(int i=0;i<4;i++){
             final int index=i;
             if(twoRows && i==2) {
@@ -1652,7 +1652,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.94  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.95  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1663,8 +1663,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.94",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.94  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.95",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.95  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{

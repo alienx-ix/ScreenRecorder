@@ -8,7 +8,7 @@ final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
             CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17,
             PROFILE=18, HELP=19, GEAR=20, SHIELD=21, LEAFBAT=22, DIAG=23, SEARCH=24,
-            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, GAUGE=30;
+            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30;
     int kind;
     int color;
     long progress;
@@ -163,37 +163,45 @@ final class Art extends View {
                 canvas.drawPath(path,p);
                 path.reset();path.arcTo(4,9,20,15,0,180,false);canvas.drawPath(path,p);break;
             case SPARKLE:
-                // v0.2.94 (Alien): Auto magic wand stronger/clearer, like
-                // approved image: bold diagonal wand + three sparkles.
-                stroke(color,2.35f);line(canvas,5.5f,18.5f,14.5f,9.5f);
+                // v0.2.95 (Alien): Auto sparkle fixed exactly like approved
+                // image: one large filled four-point star + one small star
+                // top-right. No wand (old wand read damaged at 20dp).
                 fill(color);
-                path.reset();path.moveTo(17.5f,2.5f);path.lineTo(18.7f,6.3f);path.lineTo(22.5f,7.5f);
-                path.lineTo(18.7f,8.7f);path.lineTo(17.5f,12.5f);path.lineTo(16.3f,8.7f);
-                path.lineTo(12.5f,7.5f);path.lineTo(16.3f,6.3f);path.close();canvas.drawPath(path,p);
-                path.reset();path.moveTo(6,3);path.lineTo(6.8f,5.2f);path.lineTo(9,6);
-                path.lineTo(6.8f,6.8f);path.lineTo(6,9);path.lineTo(5.2f,6.8f);
-                path.lineTo(3,6);path.lineTo(5.2f,5.2f);path.close();canvas.drawPath(path,p);
-                path.reset();path.moveTo(20,14);path.lineTo(20.7f,15.8f);path.lineTo(22.5f,16.5f);
-                path.lineTo(20.7f,17.2f);path.lineTo(20,19);path.lineTo(19.3f,17.2f);
-                path.lineTo(17.5f,16.5f);path.lineTo(19.3f,15.8f);path.close();canvas.drawPath(path,p);break;
+                path.reset();path.moveTo(10.5f,5);
+                path.quadTo(12.2f,11.3f,17,13);path.quadTo(12.2f,14.7f,10.5f,21);
+                path.quadTo(8.8f,14.7f,4,13);path.quadTo(8.8f,11.3f,10.5f,5);
+                path.close();canvas.drawPath(path,p);
+                path.reset();path.moveTo(18.5f,2);
+                path.quadTo(19.2f,4.3f,21,5);path.quadTo(19.2f,5.7f,18.5f,8);
+                path.quadTo(17.8f,5.7f,16,5);path.quadTo(17.8f,4.3f,18.5f,2);
+                path.close();canvas.drawPath(path,p);break;
             case DIAMOND:
                 // v0.2.92 (Alien): Quality mode diamond.
                 path.reset();path.moveTo(7,4);path.lineTo(17,4);path.lineTo(21,9);
                 path.lineTo(12,20);path.lineTo(3,9);path.close();canvas.drawPath(path,p);
                 line(canvas,3,9,21,9);line(canvas,7,4,9.5f,9);line(canvas,17,4,14.5f,9);
                 line(canvas,9.5f,9,12,20);line(canvas,14.5f,9,12,20);break;
-            case GAUGE:
-                // v0.2.94 (Alien): Max gauge exactly like approved image,
-                // stronger: bold semicircle, clear ticks, needle to upper
-                // right, solid centre hub and short base line.
-                stroke(color,2.35f);
-                path.reset();path.arcTo(3,4.5f,21,22.5f,-180,180,false);canvas.drawPath(path,p);
-                line(canvas,4.6f,13.5f,6.6f,13.5f);line(canvas,17.4f,13.5f,19.4f,13.5f);
-                line(canvas,6.2f,8.2f,7.6f,9.6f);line(canvas,17.8f,8.2f,16.4f,9.6f);
-                line(canvas,12,6.3f,12,8.3f);
-                stroke(color,2.5f);line(canvas,12,13.5f,16.8f,8.7f);
-                fill(color);canvas.drawCircle(12,13.5f,2.1f,p);
-                stroke(color,2.1f);line(canvas,7,19.5f,17,19.5f);break;
+            case FLAME:
+                // v0.2.95 (Alien): Max flame fixed exactly like approved
+                // image: bold filled flame, inner teardrop cut out with
+                // EVEN_ODD so it reads on coral and dark alike. No gauge
+                // (old gauge read damaged at 20dp).
+                fill(color);path.reset();path.setFillType(Path.FillType.EVEN_ODD);
+                path.moveTo(12.8f,2.2f);
+                path.cubicTo(14.5f,6,19,8.5f,19,13.5f);
+                path.cubicTo(19,18,16,21.5f,12,21.5f);
+                path.cubicTo(8,21.5f,5,18.2f,5,14);
+                path.cubicTo(5,11,6.5f,9,8,7.2f);
+                path.cubicTo(8.2f,9.5f,9.2f,10.8f,10.6f,11.2f);
+                path.cubicTo(10,8,11,4.8f,12.8f,2.2f);path.close();
+                path.moveTo(12,20.3f);
+                path.cubicTo(10,20.3f,8.4f,18.7f,8.4f,16.6f);
+                path.cubicTo(8.4f,14.9f,9.5f,13.7f,10.6f,12.5f);
+                path.cubicTo(10.8f,14,11.6f,15,12.8f,15.4f);
+                path.cubicTo(12.4f,13.5f,13,11.8f,14.1f,10.4f);
+                path.cubicTo(15.2f,12.1f,15.6f,14.2f,15.6f,16.4f);
+                path.cubicTo(15.6f,18.7f,14,20.3f,12,20.3f);path.close();
+                canvas.drawPath(path,p);path.setFillType(Path.FillType.WINDING);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);
