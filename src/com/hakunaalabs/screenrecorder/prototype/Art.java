@@ -163,12 +163,19 @@ final class Art extends View {
                 canvas.drawPath(path,p);
                 path.reset();path.arcTo(4,9,20,15,0,180,false);canvas.drawPath(path,p);break;
             case SPARKLE:
-                // v0.2.92 (Alien): Auto mode magic-wand sparkle.
-                line(canvas,6,18,15,9);
-                path.reset();path.moveTo(17,3);path.lineTo(18.2f,6.8f);path.lineTo(22,8);
-                path.lineTo(18.2f,9.2f);path.lineTo(17,13);path.lineTo(15.8f,9.2f);
-                path.lineTo(12,8);path.lineTo(15.8f,6.8f);path.close();canvas.drawPath(path,p);
-                fill(color);canvas.drawCircle(6,6,1.3f,p);canvas.drawCircle(20,16,1.1f,p);break;
+                // v0.2.94 (Alien): Auto magic wand stronger/clearer, like
+                // approved image: bold diagonal wand + three sparkles.
+                stroke(color,2.35f);line(canvas,5.5f,18.5f,14.5f,9.5f);
+                fill(color);
+                path.reset();path.moveTo(17.5f,2.5f);path.lineTo(18.7f,6.3f);path.lineTo(22.5f,7.5f);
+                path.lineTo(18.7f,8.7f);path.lineTo(17.5f,12.5f);path.lineTo(16.3f,8.7f);
+                path.lineTo(12.5f,7.5f);path.lineTo(16.3f,6.3f);path.close();canvas.drawPath(path,p);
+                path.reset();path.moveTo(6,3);path.lineTo(6.8f,5.2f);path.lineTo(9,6);
+                path.lineTo(6.8f,6.8f);path.lineTo(6,9);path.lineTo(5.2f,6.8f);
+                path.lineTo(3,6);path.lineTo(5.2f,5.2f);path.close();canvas.drawPath(path,p);
+                path.reset();path.moveTo(20,14);path.lineTo(20.7f,15.8f);path.lineTo(22.5f,16.5f);
+                path.lineTo(20.7f,17.2f);path.lineTo(20,19);path.lineTo(19.3f,17.2f);
+                path.lineTo(17.5f,16.5f);path.lineTo(19.3f,15.8f);path.close();canvas.drawPath(path,p);break;
             case DIAMOND:
                 // v0.2.92 (Alien): Quality mode diamond.
                 path.reset();path.moveTo(7,4);path.lineTo(17,4);path.lineTo(21,9);
@@ -176,12 +183,17 @@ final class Art extends View {
                 line(canvas,3,9,21,9);line(canvas,7,4,9.5f,9);line(canvas,17,4,14.5f,9);
                 line(canvas,9.5f,9,12,20);line(canvas,14.5f,9,12,20);break;
             case GAUGE:
-                // v0.2.92 (Alien): Max mode speed gauge.
-                path.reset();path.arcTo(3.5f,5,20.5f,22,-180,180,false);canvas.drawPath(path,p);
-                line(canvas,12,13.5f,16.5f,8.5f);
-                fill(color);canvas.drawCircle(12,13.5f,1.7f,p);
-                stroke(color,1.75f);line(canvas,5.5f,13.5f,7,13.5f);line(canvas,17,13.5f,18.5f,13.5f);
-                line(canvas,12,6.5f,12,8);break;
+                // v0.2.94 (Alien): Max gauge exactly like approved image,
+                // stronger: bold semicircle, clear ticks, needle to upper
+                // right, solid centre hub and short base line.
+                stroke(color,2.35f);
+                path.reset();path.arcTo(3,4.5f,21,22.5f,-180,180,false);canvas.drawPath(path,p);
+                line(canvas,4.6f,13.5f,6.6f,13.5f);line(canvas,17.4f,13.5f,19.4f,13.5f);
+                line(canvas,6.2f,8.2f,7.6f,9.6f);line(canvas,17.8f,8.2f,16.4f,9.6f);
+                line(canvas,12,6.3f,12,8.3f);
+                stroke(color,2.5f);line(canvas,12,13.5f,16.8f,8.7f);
+                fill(color);canvas.drawCircle(12,13.5f,2.1f,p);
+                stroke(color,2.1f);line(canvas,7,19.5f,17,19.5f);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);
