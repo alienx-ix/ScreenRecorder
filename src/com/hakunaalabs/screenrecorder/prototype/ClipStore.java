@@ -548,12 +548,15 @@ final class ClipStore {
     }
     static final class Page {
         final List<Clip> rows=new ArrayList<>();
-        int total,start;
+        int total,start,libraryTotal;
         final HomeScreen271.Storage storage=new HomeScreen271.Storage();
         long free=-1,volumeTotal=-1;
         boolean available;
     }
     static Page recent(Context c,boolean all,int page,CancellationSignal stop) {
+        return recent(c,all,page,stop,GalleryFilter284.ALL,"");
+    }
+    static Page recent(Context c,boolean all,int page,CancellationSignal stop,int filter,String query) {
         Page out=new Page();
         stop.throwIfCanceled();
         if(!mounted())return out;
@@ -563,6 +566,9 @@ final class ClipStore {
                 DATA+" LIKE ? AND "+DISPLAY_NAME+" LIKE ?";
         String where=q?FOLDER:new File(Environment.getExternalStorageDirectory(),FOLDER).getAbsolutePath()+"/%";
         ClipPage960 selectionPage=new ClipPage960(all,page);
+        boolean filtering=filter!=GalleryFilter284.ALL||!query.trim().isEmpty();
+        GalleryFilter284 predicate=filtering?new GalleryFilter284(filter,query,Profiles.prefs(c).getAll(),
+                System.currentTimeMillis(),java.util.Locale.getDefault(),java.util.TimeZone.getDefault()):null;
         stop.throwIfCanceled();
         try(Cursor cur=c.getContentResolver().query(COLLECTION,
                 new String[]{_ID,DISPLAY_NAME,SIZE,MediaStore.Video.Media.DURATION,DATE_ADDED},
@@ -572,8 +578,10 @@ final class ClipStore {
                 stop.throwIfCanceled();
                 String name=cur.getString(1);
                 if(name==null||!NAME.matcher(name).matches())continue;
-                selectionPage.match(cur.getPosition());
+                out.libraryTotal++;
                 out.storage.add(cur.isNull(2)?-1:cur.getLong(2));
+                if(predicate==null||predicate.matches(ContentUris.withAppendedId(COLLECTION,cur.getLong(0)).toString(),
+                        name,cur.getLong(4)*1000L))selectionPage.match(cur.getPosition());
             }
             out.start=selectionPage.start;out.total=selectionPage.total;out.available=true;
             for(int i=0;i<selectionPage.count;i++){

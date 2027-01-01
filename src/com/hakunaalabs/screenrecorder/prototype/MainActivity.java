@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     ScrollView galleryScroll;
     TextView galleryBytes,galleryCount,galleryFree,galleryUsed,galleryCapacity;
     EditText gallerySearch;String galleryQuery="";int galleryFilter275;
+    final Runnable galleryReload284=this::loadClips;
     final TextView[] galleryChips=new TextView[3];
     StorageBar272 storageBar;
     android.net.Uri exportSource;
@@ -303,7 +304,13 @@ public final class MainActivity extends Activity {
         createVideosPage(wrapper,lp.width);
         setContentView(wrapper);
         changed();refresh();renderClips();
-        if(b!=null&&b.getBoolean("galleryOpen271")&&!requesting&&RecorderService.current==null){openVideos();galleryPage=Math.max(0,b.getInt("galleryPage271"));}
+        if(b!=null&&b.getBoolean("galleryOpen271")&&!requesting&&RecorderService.current==null){
+            galleryFilter275=Math.max(0,Math.min(2,b.getInt("galleryFilter285")));
+            gallerySearch.setText(b.getString("galleryText285",""));
+            gallerySearch.setSelection(gallerySearch.length());
+            paintGalleryChips();
+            openVideos();galleryPage=Math.max(0,b.getInt("galleryPage271"));
+        }
         if(legacyRate&&!prefs(this).getBoolean("rateNotice944",false)){
             prefs(this).edit().putBoolean("rateNotice944",true).apply();
             notice("Saved rates below 60 FPS are raised to 60. Review Custom or Advanced settings.");
@@ -768,6 +775,10 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onSaveInstanceState(Bundle out){
+        if(galleryOpen&&gallerySearch!=null){
+            out.putInt("galleryFilter285",galleryFilter275);
+            out.putString("galleryText285",gallerySearch.getText().toString());
+        }
         if(exportSource!=null)out.putString("exportSource272",exportSource.toString());out.putBoolean("galleryOpen271",galleryOpen);out.putInt("galleryPage271",galleryPage);out.putBoolean("critical232",requesting&&criticalOnce);out.putBoolean("lightOnce227",requesting&&lightOnce);out.putBoolean("request",requesting);out.putBoolean("compatibleOnce256",requesting&&compatibleOnce256);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
     }
     @Override protected void onDestroy(){cancelThumbs(true);thumbnailIo.shutdownNow();unregisterGalleryBack();if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);clipIo.shutdownNow();io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
@@ -1572,7 +1583,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.83  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.86  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recording Videos","",SUB,
@@ -1583,8 +1594,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.83",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.83  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.86",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.86  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1812,6 +1823,7 @@ public final class MainActivity extends Activity {
         search.setBackground(searchShape);search.setPadding(d(15),0,d(10),0);
         icon(search,SEARCH,DIM,21);space(search,10);
         gallerySearch=put(search,new EditText(this),0,-1,0,1);
+        gallerySearch.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
         gallerySearch.setHint("Search recordings…");gallerySearch.setHintTextColor(DIM);
         gallerySearch.setTextColor(WHITE);gallerySearch.setTextSize(14);
         gallerySearch.setSingleLine(true);gallerySearch.setBackgroundColor(Color.TRANSPARENT);
@@ -1820,8 +1832,8 @@ public final class MainActivity extends Activity {
         gallerySearch.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence t,int a,int b,int c){}
             public void onTextChanged(CharSequence t,int a,int b,int c){
-                galleryQuery=t.toString().trim().toLowerCase(Locale.getDefault());
-                if(galleryOpen)renderClips();
+                galleryQuery=t.toString().trim();
+                if(galleryOpen)filterChanged284();
             }
             public void afterTextChanged(android.text.Editable t){}
         });
@@ -1834,7 +1846,7 @@ public final class MainActivity extends Activity {
             chip.setPadding(d(20),0,d(20),0);chip.setMinWidth(d(72));
             galleryChips[i]=chip;
             chip.setContentDescription(chipLabels[i]+" recordings");
-            click(chip,v->{galleryFilter275=index;paintGalleryChips();renderClips();});
+            click(chip,v->{galleryFilter275=index;paintGalleryChips();filterChanged284();});
         }
         paintGalleryChips();
         clipList=put(list,box(true),-1,-2,12,0);
@@ -1892,7 +1904,14 @@ public final class MainActivity extends Activity {
             a.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback)callback);
         }
     }
+    void filterChanged284(){
+        if(!galleryOpen)return;
+        cancelClips();galleryPage=0;galleryLoading=true;galleryScroll.scrollTo(0,0);
+        renderClips();
+        if(active)ui.postDelayed(galleryReload284,180);
+    }
     void cancelClips(){
+        ui.removeCallbacks(galleryReload284);
         cancelThumbs(false);loadVersion++;
         if(clipQuery!=null){clipQuery.cancel();clipQuery=null;}
     }
@@ -1903,14 +1922,15 @@ public final class MainActivity extends Activity {
         // Preserve the previous idle publication retry without enumerating
         // videos or opening media metadata while the home page is visible.
         if(!galleryOpen){clipIo.execute(()->{try{ClipStore.retryPublish(app);}catch(RuntimeException unavailable){/* retry on next idle check */}});return;}
-        final int id=loadVersion,page=galleryPage;
+        final int id=loadVersion,page=galleryPage,filter=galleryFilter275;
+        final String query=galleryQuery;
         final boolean all=true;
-        galleryLoading=true;
+        galleryLoading=true;renderClips();
         final CancellationSignal signal=new CancellationSignal();
         clipQuery=signal;
         clipIo.execute(()->{
             try{
-                ClipStore.Page found=ClipStore.recent(app,all,page,signal);
+                ClipStore.Page found=ClipStore.recent(app,all,page,signal,filter,query);
                 ui.post(()->{
                     if(!galleryOpen||!active||isDestroyed()||id!=loadVersion||RecorderService.current!=null||waiting!=0)return;
                     clipQuery=null;galleryLoading=false;
@@ -1938,7 +1958,7 @@ public final class MainActivity extends Activity {
             put(clipList,center(galleryLoading?"Loading recordings…":"Could not read recordings. Reopen Recording Videos to retry.",14,SUB,false),-1,-2,18,0);
             return;
         }
-        galleryBytes.setText(gallery.total+(gallery.total==1?" video : ":" videos : ")+
+        galleryBytes.setText(gallery.libraryTotal+(gallery.libraryTotal==1?" video : ":" videos : ")+
             HomeScreen271.recordedSize(gallery.storage));
         galleryFree.setText(HomeScreen271.bytes(gallery.free));
         long usedBytes=gallery.volumeTotal>0&&gallery.free>=0&&gallery.free<=gallery.volumeTotal?gallery.volumeTotal-gallery.free:-1;
@@ -1946,27 +1966,11 @@ public final class MainActivity extends Activity {
         galleryCount.setText(usedBytes<0?"":"Total "+HomeScreen271.bytes(gallery.volumeTotal));
         galleryUsed.setText(HomeScreen271.bytes(usedBytes));
         storageBar.volume(gallery.volumeTotal,gallery.free,gallery.storage.bytes);
-        boolean filtering=galleryFilter275!=0||!galleryQuery.isEmpty();
-        if(filtering){
-            List<ClipStore.Clip> visible=new ArrayList<>();
-            java.util.Calendar today=java.util.Calendar.getInstance();
-            for(ClipStore.Clip clip:clips){
-                if(galleryFilter275==2&&!favorite275(clip))continue;
-                if(galleryFilter275==1){
-                    java.util.Calendar when=java.util.Calendar.getInstance();
-                    when.setTimeInMillis(clip.date);
-                    if(when.get(java.util.Calendar.YEAR)!=today.get(java.util.Calendar.YEAR)||
-                        when.get(java.util.Calendar.DAY_OF_YEAR)!=today.get(java.util.Calendar.DAY_OF_YEAR))continue;
-                }
-                if(!galleryQuery.isEmpty()&&
-                    !displayName277(clip).toLowerCase(Locale.getDefault()).contains(galleryQuery)&&
-                    !clipTitle(clip).toLowerCase(Locale.getDefault()).contains(galleryQuery)&&
-                    !clip.name.toLowerCase(Locale.getDefault()).contains(galleryQuery))continue;
-                visible.add(clip);
-            }
-            clips=visible;
+        if(galleryLoading){
+            put(clipList,center("Loading recordings…",14,SUB,false),-1,-2,18,0);
+            return;
         }
-        if(!filtering&&gallery.total>ClipPage960.SIZE){
+        if(gallery.total>ClipPage960.SIZE){
             LinearLayout nav=row(clipList,52);
             TextView prev=put(nav,center("Previous",14,RED,true),0,48,0,1);
             put(nav,center((gallery.start+1)+"–"+(gallery.start+clips.size())+" / "+gallery.total,13,SUB,false),0,48,0,1);
@@ -1980,7 +1984,8 @@ public final class MainActivity extends Activity {
             GradientDrawable emptyShape=shape(PANEL,18);emptyShape.setStroke(d(1),0xff2b3444);
             empty.setBackground(emptyShape);
             space(empty,17);icon(empty,FILES,DIM,26);space(empty,14);
-            String emptyText=gallery.total==0?"Your recordings will appear here":
+            String emptyText=gallery.libraryTotal==0?"Your recordings will appear here":
+                !galleryQuery.isEmpty()?"No matches in this filter":
                 galleryFilter275==2?"No favorite recordings yet":
                 galleryFilter275==1?"No recordings today":"No recordings match your search";
             put(empty,text(emptyText,14,SUB,false),0,-2,0,1);return;
@@ -2041,7 +2046,7 @@ public final class MainActivity extends Activity {
             if(cached!=null)paintThumb(job,cached);else jobs.add(job);
         }
         loadThumbnails(jobs);
-        if(!filtering&&gallery.start+clips.size()<gallery.total){
+        if(gallery.start+clips.size()<gallery.total){
             TextView next=put(clipList,center("Next page  ›",14,RED,true),-1,48,12,0);
             click(next,v->stepPage(1));
         }
@@ -2109,11 +2114,15 @@ public final class MainActivity extends Activity {
         String[] labels={"Open",favorite275(clip)?"Remove favorite":"Add to favorites",
             "Rename","Save","Save as","Details","Share","Delete"};
         for(int i=0;i<labels.length;i++)menu.getMenu().add(0,i, i,labels[i]);
+        if(Build.VERSION.SDK_INT>=29)menu.getMenu().add(0,8,6,"Fix idle seeking…");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
+                case 8:new AlertDialog.Builder(this).setTitle("Fix idle seeking?")
+                    .setMessage("Use this if you can’t seek through a still ending. Keep this screen open while a separate copy is checked. You’ll need space for another video. The original stays unchanged.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Create copy",(d,w)->seekCopy285(clip)).show();break;
                 case 0:open(clip,false);break;
                 case 1:prefs(this).edit().putBoolean("fav275."+clipKey(clip),!favorite275(clip)).apply();
-                    if(galleryOpen)renderClips();break;
+                    if(galleryOpen){if(galleryFilter275==GalleryFilter284.FAVORITES)loadClips();else renderClips();}break;
                 case 2:renameClip(clip);break;
                 case 3:new AlertDialog.Builder(this).setTitle("Already saved").setMessage("Movies / 1MB Recorder / "+clip.name)
                         .setPositiveButton("OK",null).show();break;
@@ -2139,7 +2148,7 @@ public final class MainActivity extends Activity {
                 name.setError("Enter a valid file title");return;
             }
             if(!value.toLowerCase(Locale.ROOT).endsWith(".mp4"))value+=".mp4";
-            prefs(this).edit().putString("clipTitle272."+clipKey(clip),value).apply();dialog.dismiss();renderClips();
+            prefs(this).edit().putString("clipTitle272."+clipKey(clip),value).apply();dialog.dismiss();if(galleryOpen){if(!galleryQuery.isEmpty())loadClips();else renderClips();}
         }));
         dialog.show();
     }
@@ -2178,6 +2187,27 @@ public final class MainActivity extends Activity {
             final String done=message;ui.post(()->{if(!isDestroyed()){notice(done);loadClips();}
                 else Toast.makeText(app,done,Toast.LENGTH_LONG).show();});
         },"Save recording copy").start();}catch(RuntimeException|OutOfMemoryError e){GalleryExport272.busy.set(false);notice("Could not start copy. Original unchanged.");}
+    }
+    void seekCopy285(ClipStore.Clip clip){
+        if(requesting||waiting!=0||RecorderService.current!=null||RecorderService.savingLate()){
+            notice("Finish recording first.");return;
+        }
+        if(!GalleryExport272.busy.compareAndSet(false,true)){notice("A copy is already being saved.");return;}
+        Context app=getApplicationContext();
+        try{
+            Thread worker=new Thread(()->{
+                String message;
+                try{message=IdleTail264.seekCopy285(app,clip);}
+                catch(Exception|OutOfMemoryError failure){message="Could not verify a playback copy. Original unchanged.";}
+                finally{GalleryExport272.busy.set(false);}
+                String result=message;
+                ui.post(()->{
+                    if(!isDestroyed()){notice(result);if(galleryOpen&&active)loadClips();}
+                    else Toast.makeText(app,result,Toast.LENGTH_LONG).show();
+                });
+            },"Verify idle playback");
+            worker.start();notice("Checking the still ending…");
+        }catch(RuntimeException|OutOfMemoryError failure){GalleryExport272.busy.set(false);notice("Could not start copy.");}
     }
     void deleteClip(ClipStore.Clip clip){
         if(GalleryExport272.busy.get()){notice("Finish saving the copy first.");return;}

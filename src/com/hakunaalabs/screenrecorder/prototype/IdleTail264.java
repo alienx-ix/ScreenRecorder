@@ -41,7 +41,15 @@ final class IdleTail264 {
         Picture(int w,int h,Color267 color){this.w=w;this.h=h;this.color=color;yuv=new byte[][]{new byte[w*h],new byte[w*h/4],new byte[w*h/4]};}
         boolean same(Picture p){return p!=null&&w==p.w&&h==p.h&&color.same(p.color)&&Arrays.deepEquals(yuv,p.yuv);}
     }
+    // Only the explicit Gallery job has this guard. No polling in live capture.
+    private static volatile Thread manualWorker;
+    private static android.content.Context manualApp;
+    private static long nextPoll;
     static void time(long deadline)throws IOException{
+        if(Thread.currentThread()==manualWorker&&SystemClock.elapsedRealtime()>=nextPoll){
+            if(RecorderService.current!=null||ReadyPlan.heat(manualApp)>=3)throw new IOException("Playback copy paused for device load");
+            nextPoll=SystemClock.elapsedRealtime()+500;
+        }
         if(SystemClock.elapsedRealtime()>=deadline)throw new IOException("Idle compatibility time limit");
     }
     static void planes(Image image, Picture p, boolean write)throws IOException{
@@ -339,12 +347,46 @@ final class IdleTail264 {
         return attempt(original,mux,last,end,samples,true);
     }
     private static ClipStore attempt(ClipStore original,MovieSink mux,long last,long end,long samples,boolean lossless)throws IOException{
-        Fragments movie=mux.movie;
+        return attempt285(original,mux,last,end,samples,lossless,SystemClock.elapsedRealtime()+6500);
+    }
+    // A published URI is read-only here. Never pass it to the replacement journal.
+    static String seekCopy285(android.content.Context app,ClipStore.Clip clip)throws IOException{
+        if(Build.VERSION.SDK_INT<29||clip.uri==null)throw new IOException("Unavailable source");
+        if(ReadyPlan.heat(app)>=3)return "Let the phone cool before making a playback copy.";
+        if(clip.bytes>0&&(clip.bytes>MAX_COPY||!Recovery.space(app,clip.bytes+LIMIT)))
+            return "Free up space for another copy and try again.";
+        long deadline=SystemClock.elapsedRealtime()+120000;
+        ClipStore source=new ClipStore(app);source.uri=clip.uri;
+        manualApp=app;nextPoll=0;manualWorker=Thread.currentThread();
+        try{
+            long last=-1,count=0,end;
+            try(ReadFile file=new ReadFile(source)){
+                MediaExtractor e=file.extractor();
+                try{
+                    int track=videoTrack(e);
+                    end=e.getTrackFormat(track).getLong(MediaFormat.KEY_DURATION);
+                    e.selectTrack(track);
+                    while(e.getSampleTime()>=0){
+                        time(deadline);last=Math.max(last,e.getSampleTime());count++;
+                        if(!e.advance())break;
+                    }
+                }finally{e.release();}
+            }
+            if(last<0||end<=0)throw new IOException("Missing timing");
+            if(end-last<GAP)return "No long still ending found. No copy created.";
+            ClipStore copy=attempt285(source,null,last,end,count,true,deadline);
+            if(copy==null)return "Could not verify this copy. Check heat and free space. Original unchanged.";
+            return "Playback copy saved in All. Original unchanged.";
+        }finally{manualWorker=null;manualApp=null;}
+    }
+    private static ClipStore attempt285(ClipStore original,MovieSink mux,long last,long end,long samples,boolean lossless,long deadline)throws IOException{
+        boolean separate=mux==null;
+        Fragments movie=separate?null:mux.movie;
         if(original.temporary||end-last<GAP||ReadyPlan.heat(original.context)>=3)return null;
-        if(movie==null){if(!lossless||mux.standard==null)return null;}
+        if(movie==null){if(!lossless||(!separate&&mux.standard==null))return null;}
         else if(movie.finalHold264<0||Math.abs(movie.index.end-end)>50000L)return null;
         try{android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();original.context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);if(memory.lowMemory)return null;}catch(RuntimeException unavailable){return null;}
-        if(movie!=null)end=movie.index.end;long deadline=SystemClock.elapsedRealtime()+6500;long anchor=end-1000;
+        if(movie!=null)end=movie.index.end;long anchor=end-1000;
         long lastPts=movie==null?last:Fragments.ticks(last,Fragments.UNIT)*Fragments.UNIT;
         ClipStore candidate=null;boolean published=false;
         try(ReadFile file=new ReadFile(original)){
@@ -419,6 +461,12 @@ final class IdleTail264 {
                 }finally{check.release();}
             }
             time(deadline);
+            if(separate){
+                if(ReadyPlan.heat(original.context)>=3||RecorderService.current!=null||
+                    !verified.same(candidate.prepareSeal270(deadline-SystemClock.elapsedRealtime())))return null;
+                time(deadline);
+                candidate.publish();published=true;return candidate;
+            }
             ClipStore result=candidate.commitReplacement270(original,verified,deadline-SystemClock.elapsedRealtime());published=true;return result;
         }catch(RuntimeException|OutOfMemoryError failure){return null;}
         finally{if(candidate!=null&&!published){
