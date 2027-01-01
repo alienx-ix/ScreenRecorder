@@ -1671,20 +1671,82 @@ public final class MainActivity extends Activity {
         settingRow(second,TUNE,SUB,0xff2a3240,"Advanced","",SUB,this::advancedSheet,true);
         settingRow(second,DIAG,RED,0xff3a2226,"Diagnostics","",SUB,this::diagnosticsSheet,false);
     }
-    void helpSheet(){
-        LinearLayout content=sheet("Help and guide","");
-        String[][] topics={
-            {"Record","\u2022 Tap the red button to start.\n\u2022 Countdown 3-2-1 shows inside the app.\n\u2022 Then recording starts outside the app.\n\u2022 Stop from the notification or inside the app.\n\u2022 After stopping, Recorded Videos opens."},
-            {"Modes","\u2022 Auto \u2014 balanced detail and smooth motion.\n\u2022 Quality \u2014 sharper detail.\n\u2022 Max \u2014 full resolution, phone works hardest.\n\u2022 Custom \u2014 you choose resolution and frame rate."},
-            {"Audio","\u2022 Off \u2014 no sound.\n\u2022 Device \u2014 phone sound only (apps that allow it).\n\u2022 Microphone \u2014 your voice.\n\u2022 Both \u2014 device sound + microphone."},
-            {"Recorded Videos","\u2022 Tap a video to play it.\n\u2022 Green dot \u2014 not opened yet. White dot \u2014 opened.\n\u2022 3-dot menu \u2014 Favorite, Rename, Share, Details, Delete."},
-            {"Heat and battery","\u2022 Phone hot \u2014 let it cool before recording.\n\u2022 Recording stops in background \u2014 check Background reliability in Settings."},
-            {"Crash recovery","\u2022 Keep Crash Recovery On in Settings.\n\u2022 If the app crashes, reopen it to recover your video."}};
-        for(String[] topic:topics){
-            put(content,text(topic[0],15,WHITE,true),-1,-2,12,0);
-            TextView body=put(content,text(topic[1],13,SUB,false),-1,-2,4,0);
-            body.setLineSpacing(d(4),1);
+    // v0.2.105 (Alien): minimal professional Help. Presentation only;
+    // existing accurate guide text is kept, grouped into light rows.
+    void helpSection105(LinearLayout content,String label){
+        TextView section=put(content,text(label,11,DIM,true),-1,-2,16,0);
+        section.setLetterSpacing(.12f);
+    }
+    void helpRow105(LinearLayout group,int kind,String title,String subtitle,
+            String detail,boolean divider){
+        LinearLayout row=row(group,62);row.setPadding(0,d(7),0,d(7));
+        FrameLayout badge=add(row,new FrameLayout(this),42,42);
+        badge.setBackground(shape(0xff2a3240,21));
+        badge.addView(new Art(this,kind,RED),
+            new FrameLayout.LayoutParams(d(23),d(23),Gravity.CENTER));
+        space(row,12);
+        LinearLayout texts=put(row,box(true),0,-2,0,1);
+        add(texts,text(title,15,WHITE,true),-1,-2);
+        put(texts,text(subtitle,12,SUB,false),-1,-2,3,0);
+        icon(row,ARROW,DIM,19);
+        row.setContentDescription(title+", "+subtitle);
+        click(row,v->helpTopic105(title,detail));
+        if(divider)line(group);
+    }
+    void helpTopic105(String title,String detail){
+        LinearLayout content=sheet(title,"");
+        TextView body=put(content,text(detail,14,SUB,false),-1,-2,2,0);
+        body.setLineSpacing(d(5),1);
+        LinearLayout back=put(content,box(false),-1,50,20,0);
+        back.setGravity(Gravity.CENTER);
+        GradientDrawable bg=shape(0xff202733,16);bg.setStroke(d(1),0xff2b3444);
+        back.setBackground(bg);
+        add(back,text("Back to Help",14,WHITE,true),-2,-2);
+        back.setContentDescription("Back to Help");
+        click(back,v->helpSheet());
+    }
+    void contactUs105(){
+        Intent mail=new Intent(Intent.ACTION_SENDTO,
+            android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.105)");
+        try{startActivity(mail);}
+        catch(RuntimeException unavailable){
+            notice("Email us at black.ix.dev@gmail.com");
         }
+    }
+    void helpSheet(){
+        LinearLayout content=sheet("Help and guide","Guides, answers and support");
+        helpSection105(content,"QUICK GUIDE");
+        LinearLayout quick=settingGroup(content);
+        helpRow105(quick,VIDEO,"Record","Start, stop and save",
+            "• Tap the red button to start.\n• Countdown 3-2-1 shows inside the app.\n• Then recording starts outside the app.\n• Stop from the notification or inside the app.\n• After stopping, Recorded Videos opens.",true);
+        helpRow105(quick,SPARKLE,"Modes","Auto, Quality, Max and Custom",
+            "• Auto — balanced detail and smooth motion.\n• Quality — sharper detail.\n• Max — full resolution, phone works hardest.\n• Custom — you choose resolution and frame rate.",true);
+        helpRow105(quick,SOUND,"Audio","Device sound and microphone",
+            "• Off — no sound.\n• Device — phone sound only (apps that allow it).\n• Microphone — your voice.\n• Both — device sound + microphone.",false);
+        helpSection105(content,"COMMON QUESTIONS");
+        LinearLayout common=settingGroup(content);
+        helpRow105(common,FILES,"Recorded Videos","Play, favorite and manage",
+            "• Tap a video to play it.\n• Green dot — not opened yet. White dot — opened.\n• 3-dot menu — Favorite, Rename, Share, Details, Delete.",true);
+        helpRow105(common,THERMOMETER,"Heat and battery","Keep recording reliable",
+            "• Phone hot — let it cool before recording.\n• Recording stops in background — check Background reliability in Settings.",true);
+        helpRow105(common,SHIELD,"Crash recovery","Protect an interrupted recording",
+            "• Keep Crash Recovery On in Settings.\n• If the app crashes, reopen it to recover your video.",false);
+        helpSection105(content,"SUPPORT");
+        LinearLayout contact=put(content,box(false),-1,-2,12,0);
+        contact.setMinimumHeight(d(76));
+        contact.setPadding(d(15),d(13),d(15),d(13));
+        GradientDrawable contactBg=shape(0xff2a2027,20);
+        contactBg.setStroke(d(1),0xff6b3a3d);contact.setBackground(contactBg);
+        LinearLayout texts=put(contact,box(true),0,-2,0,1);
+        add(texts,text("Still need help?",16,WHITE,true),-1,-2);
+        put(texts,text("black.ix.dev@gmail.com",12,SUB,false),-1,-2,4,0);
+        space(contact,12);
+        TextView button=add(contact,center("Contact us",13,WHITE,true),104,42);
+        button.setBackground(shape(0xfff06455,21));
+        contact.setContentDescription("Contact us, black.ix.dev@gmail.com");
+        click(contact,v->contactUs105());
+        click(button,v->contactUs105());
     }
     void profileSheet(){
         LinearLayout content=sheet("Profile","");
@@ -1695,7 +1757,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.104  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.105  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1706,8 +1768,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.104",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.104  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.105",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.105  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
