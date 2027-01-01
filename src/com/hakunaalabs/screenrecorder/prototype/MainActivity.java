@@ -1680,7 +1680,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.101  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.102  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1691,8 +1691,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.101",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.101  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.102",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.102  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1959,31 +1959,33 @@ public final class MainActivity extends Activity {
         stats.setBackground(statsShape);stats.setPadding(d(14),d(11),d(14),d(11));
         LinearLayout storageHead=row(stats,28);
         FrameLayout dbBadge=add(storageHead,new FrameLayout(this),28,28);
-        dbBadge.setBackground(shape(0xff3a2226,9));
-        dbBadge.addView(new Art(this,DB,RED),
+        dbBadge.setBackground(shape(0xff2a3352,9)); // v0.2.102: soft blue badge, no harsh red
+        dbBadge.addView(new Art(this,DB,0xff93aaff),
             new FrameLayout.LayoutParams(d(17),d(17),Gravity.CENTER));
         space(storageHead,9);
         TextView storageTitle=put(storageHead,text("Storage",15,WHITE,true),0,-2,0,1);
         storageTitle.setSingleLine(true);
         galleryCapacity=add(storageHead,text("—",14,WHITE,true),-2,-2);
         galleryCapacity.setSingleLine(true);
-        // v0.2.79: small horizontal 3-colour bar (used red, videos blue,
+        // v0.2.102 (Alien): storage soft professional colours, no harsh
+        // red: used periwinkle blue, videos sky blue, free mint.
+        // v0.2.79: small horizontal 3-colour bar (used blue, videos blue,
         // free green), exactly proportional. Text is fixed readable size
         // (autosize shrank it unreadably small in v0.2.78) and every line
         // is short enough to never cut on a narrow phone.
         storageBar=put(stats,new StorageBar272(this),-1,6,9,0); // v0.2.80: thin bar (Alien)
         LinearLayout legend=put(stats,box(false),-1,-2,8,0);
-        View usedDot=add(legend,new View(this),8,8);usedDot.setBackground(shape(0xffff5f4d,4));
+        View usedDot=add(legend,new View(this),8,8);usedDot.setBackground(shape(0xff8aa6ff,4));
         space(legend,6);TextView usedLabel=add(legend,text("Used",13,SUB,false),-2,-2);
         usedLabel.setSingleLine(true);space(legend,6);
-        galleryUsed=add(legend,text("—",14,RED,true),-2,-2);galleryUsed.setSingleLine(true);
+        galleryUsed=add(legend,text("—",14,0xff8aa6ff,true),-2,-2);galleryUsed.setSingleLine(true);
         put(legend,new View(this),0,1,0,1);
         View freeDot=add(legend,new View(this),8,8);freeDot.setBackground(shape(GREEN,4));
         space(legend,6);TextView freeLabel=add(legend,text("Free",13,SUB,false),-2,-2);
         freeLabel.setSingleLine(true);space(legend,6);
         galleryFree=add(legend,text("—",14,GREEN,true),-2,-2);galleryFree.setSingleLine(true);
         LinearLayout totals=put(stats,box(false),-1,-2,7,0);
-        View videosDot=add(totals,new View(this),8,8);videosDot.setBackground(shape(0xff4da3ff,4));
+        View videosDot=add(totals,new View(this),8,8);videosDot.setBackground(shape(0xff5db9ff,4));
         space(totals,7);
         galleryBytes=put(totals,text("…",14,WHITE,true),0,-2,0,1);
         galleryBytes.setSingleLine(true);

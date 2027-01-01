@@ -4,7 +4,8 @@ import android.graphics.*;
 import android.view.View;
 
 /** Storage bar presentation only (v0.2.79): small horizontal 3-colour bar.
- *  Used (other) red, recording videos blue, free green. Every segment is
+ *  Used (other) soft periwinkle blue, recording videos sky blue,
+ *  free mint (v0.2.102 Alien: no harsh red in storage analyze). Every segment is
  *  exactly proportional to real bytes with NO minimum width: a few MB of
  *  videos on a 116 GB volume is a sub-pixel blue sliver, which is the
  *  honest proportion (the legend text carries the exact size). */
@@ -37,9 +38,9 @@ final class StorageBar272 extends View {
             float videosW=w*videosFrac; // exact proportion, no exaggeration
             float usedW=Math.max(0,Math.min(w-videosW,w*usedFrac));
             float x=0;
-            paint.setColor(0xffff5f4d);canvas.drawRect(x,0,x+usedW,h,paint);x+=usedW;
-            if(videosW>0){paint.setColor(0xff4da3ff);canvas.drawRect(x,0,x+videosW,h,paint);x+=videosW;}
-            paint.setColor(0xff2e8f76);canvas.drawRect(x,0,w,h,paint);
+            paint.setColor(0xff8aa6ff);canvas.drawRect(x,0,x+usedW,h,paint);x+=usedW;
+            if(videosW>0){paint.setColor(0xff5db9ff);canvas.drawRect(x,0,x+videosW,h,paint);x+=videosW;}
+            paint.setColor(0xff4fc9ae);canvas.drawRect(x,0,w,h,paint);
         }
         canvas.restore();
     }

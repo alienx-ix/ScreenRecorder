@@ -208,22 +208,82 @@ final class Art extends View {
                 canvas.drawPath(path,p);path.setFillType(Path.FillType.WINDING);
                 canvas.restore();break;
             case CROWN:
-                // v0.2.101 (Alien): straight upright gold crown, exact
-                // symmetric about x=12, only in the Recorded Videos
-                // bottom Compress button. Filled gold with tip dots
-                // and a base band; no tilt.
-                fill(color);path.reset();
-                path.moveTo(3,18);path.lineTo(4.2f,7.5f);path.lineTo(8.6f,12);
-                path.lineTo(12,5);path.lineTo(15.4f,12);path.lineTo(19.8f,7.5f);
-                path.lineTo(21,18);path.close();canvas.drawPath(path,p);
-                canvas.drawRoundRect(3,18.6f,21,20.8f,1.1f,1.1f,p);
-                canvas.drawCircle(4.2f,6.2f,1.5f,p);
-                canvas.drawCircle(12,3.8f,1.6f,p);
-                canvas.drawCircle(19.8f,6.2f,1.5f,p);
-                fill(0xffe09a2b);
-                canvas.drawCircle(7.6f,15.8f,1.15f,p);
-                canvas.drawCircle(12,14.6f,1.3f,p);
-                canvas.drawCircle(16.4f,15.8f,1.15f,p);
+                // v0.2.102 (Alien): premium detailed gold crown, straight
+                // upright and exact symmetric about x=12, only in the
+                // Recorded Videos bottom Compress button. Five points
+                // with tip orbs, gold gradient, facet shading, gems and
+                // a base band (v0.2.101 flat crown read poor on phone).
+                // Soft shadow under the base.
+                fill(0x33000000);canvas.drawOval(3.2f,20.2f,20.8f,22.2f,p);
+                // Crown body: five points, gradient gold.
+                fill(color);
+                p.setShader(new LinearGradient(12,3.5f,12,21,
+                    new int[]{0xffffe89a,0xffffc94d,0xffe8941f},
+                    new float[]{0,.55f,1},Shader.TileMode.CLAMP));
+                path.reset();
+                path.moveTo(3.8f,17.8f);
+                path.lineTo(2.6f,8.2f);path.lineTo(5.0f,11.0f);
+                path.lineTo(7.2f,5.6f);path.lineTo(9.6f,9.2f);
+                path.lineTo(12,3.9f);path.lineTo(14.4f,9.2f);
+                path.lineTo(16.8f,5.6f);path.lineTo(19.0f,11.0f);
+                path.lineTo(21.4f,8.2f);path.lineTo(20.2f,17.8f);
+                path.close();canvas.drawPath(path,p);p.setShader(null);
+                // Facet shading: darker side facets, bright centre facet.
+                fill(0x2e9a5b00);path.reset();
+                path.moveTo(3.8f,17.8f);path.lineTo(2.6f,8.2f);
+                path.lineTo(5.0f,11.0f);path.lineTo(7.2f,5.6f);
+                path.lineTo(8.4f,17.8f);path.close();canvas.drawPath(path,p);
+                path.reset();
+                path.moveTo(20.2f,17.8f);path.lineTo(21.4f,8.2f);
+                path.lineTo(19.0f,11.0f);path.lineTo(16.8f,5.6f);
+                path.lineTo(15.6f,17.8f);path.close();canvas.drawPath(path,p);
+                fill(0x33ffffff);path.reset();
+                path.moveTo(12,3.9f);path.lineTo(14.4f,9.2f);
+                path.lineTo(13.2f,17.8f);path.lineTo(10.8f,17.8f);
+                path.lineTo(9.6f,9.2f);path.close();canvas.drawPath(path,p);
+                // Deep amber outline for definition at 34dp.
+                stroke(0xff9a5b00,.55f);path.reset();
+                path.moveTo(3.8f,17.8f);
+                path.lineTo(2.6f,8.2f);path.lineTo(5.0f,11.0f);
+                path.lineTo(7.2f,5.6f);path.lineTo(9.6f,9.2f);
+                path.lineTo(12,3.9f);path.lineTo(14.4f,9.2f);
+                path.lineTo(16.8f,5.6f);path.lineTo(19.0f,11.0f);
+                path.lineTo(21.4f,8.2f);path.lineTo(20.2f,17.8f);
+                path.close();canvas.drawPath(path,p);
+                // Tip orbs with highlight.
+                float[][] orbs={{2.6f,7.5f,.82f},{7.2f,5.0f,.9f},
+                    {12,3.3f,.98f},{16.8f,5.0f,.9f},{21.4f,7.5f,.82f}};
+                for(float[] o:orbs){
+                    fill(0xffffd873);canvas.drawCircle(o[0],o[1],o[2],p);
+                    stroke(0xff9a5b00,.45f);canvas.drawCircle(o[0],o[1],o[2],p);
+                    fill(0xccffffff);
+                    canvas.drawCircle(o[0]-o[2]*.35f,o[1]-o[2]*.35f,o[2]*.32f,p);
+                }
+                // Gems: coral centre diamond, mint side gems.
+                fill(0xffff5f6d);path.reset();
+                path.moveTo(12,12.2f);path.lineTo(13.5f,14.4f);
+                path.lineTo(12,16.6f);path.lineTo(10.5f,14.4f);
+                path.close();canvas.drawPath(path,p);
+                fill(0xccffffff);canvas.drawCircle(11.6f,13.8f,.38f,p);
+                fill(0xff35c4a5);
+                canvas.drawCircle(6.6f,14.9f,.85f,p);
+                canvas.drawCircle(17.4f,14.9f,.85f,p);
+                fill(0xccffffff);
+                canvas.drawCircle(6.3f,14.55f,.32f,p);
+                canvas.drawCircle(17.1f,14.55f,.32f,p);
+                // Base band: darker gold, top highlight, three studs.
+                fill(color);
+                p.setShader(new LinearGradient(12,17.8f,12,21.2f,
+                    new int[]{0xffffd873,0xffe8941f},null,Shader.TileMode.CLAMP));
+                canvas.drawRoundRect(3.4f,17.9f,20.6f,21.1f,1.2f,1.2f,p);
+                p.setShader(null);
+                stroke(0xff9a5b00,.55f);
+                canvas.drawRoundRect(3.4f,17.9f,20.6f,21.1f,1.2f,1.2f,p);
+                stroke(0x99ffffff,.5f);line(canvas,4.4f,18.55f,19.6f,18.55f);
+                fill(0xff9a5b00);
+                canvas.drawCircle(7.2f,19.7f,.62f,p);
+                canvas.drawCircle(12,19.7f,.72f,p);
+                canvas.drawCircle(16.8f,19.7f,.62f,p);
                 break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
