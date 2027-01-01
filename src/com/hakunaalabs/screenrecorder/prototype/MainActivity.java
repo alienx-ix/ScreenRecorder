@@ -341,7 +341,7 @@ public final class MainActivity extends Activity {
         recordingsFooter.setMinimumHeight(d(72));
         recordingsFooter.setGravity(Gravity.CENTER);
         recordingsFooter.setPadding(d(16),d(8),d(16),d(12));
-        Art helpButton=icon(recordingsFooter,HEADSET,WHITE,52); // v0.2.106 headset Help icon
+        Art helpButton=icon(recordingsFooter,HEADSET,WHITE,52); // v0.2.107 unbroken headset Help icon
         GradientDrawable helpShape=shape(0xff202733,28);helpShape.setStroke(d(1),0xff374353);
         helpButton.setBackground(helpShape);helpButton.setPadding(d(13),0,d(13),0);
         helpButton.setContentDescription("Help and guide");click(helpButton,v->helpSheet());
@@ -1708,7 +1708,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.106)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.107)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1740,11 +1740,11 @@ public final class MainActivity extends Activity {
         contactBg.setStroke(d(1),0xff6b3a3d);contact.setBackground(contactBg);
         LinearLayout texts=put(contact,box(true),0,-2,0,1);
         add(texts,text("Still need help?",16,WHITE,true),-1,-2);
-        put(texts,text("Our team will reply",12,SUB,false),-1,-2,4,0); // v0.2.106 mail hidden
+        put(texts,text("Our team will reply within 24 hours",12,SUB,false),-1,-2,4,0); // v0.2.107 mail hidden, 24 hours
         space(contact,12);
         TextView button=add(contact,center("Contact us",13,WHITE,true),104,42);
         button.setBackground(shape(0xfff06455,21));
-        contact.setContentDescription("Contact us. Our team will reply");
+        contact.setContentDescription("Contact us. Our team will reply within 24 hours");
         click(contact,v->contactUs105());
         click(button,v->contactUs105());
     }
@@ -1757,7 +1757,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.106  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.107  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1768,8 +1768,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.106",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.106  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.107",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.107  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{

@@ -105,19 +105,21 @@ final class Art extends View {
                 p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
                 canvas.drawText("?",12,17.5f,p);break;
             case HEADSET:
-                // v0.2.106 (Alien): headset support icon, bottom-left Help
-                // only. Headband arc, two ear cups, mic boom to centre.
-                stroke(color,1.9f);
-                path.reset();path.moveTo(4.5f,15);path.lineTo(4.5f,12);
-                path.arcTo(4.5f,3.5f,19.5f,18.5f,180,180,false);
-                path.lineTo(19.5f,15);canvas.drawPath(path,p);
+                // v0.2.107 (Alien): headset support icon, bottom-left Help
+                // only. One unbroken piece: thicker headband legs run deep
+                // INTO both ear cups, mic boom starts inside the right cup
+                // and ends inside the mic dot, so no join can read broken.
+                stroke(color,2.3f);
+                path.reset();path.moveTo(4.6f,16.5f);path.lineTo(4.6f,11);
+                path.arcTo(4.6f,3.6f,19.4f,18.4f,180,180,false);
+                path.lineTo(19.4f,16.5f);canvas.drawPath(path,p);
                 fill(color);
-                canvas.drawRoundRect(2.8f,12.5f,6.4f,19,1.8f,1.8f,p);
-                canvas.drawRoundRect(17.6f,12.5f,21.2f,19,1.8f,1.8f,p);
-                stroke(color,1.9f);
-                path.reset();path.moveTo(19.5f,18.5f);
-                path.quadTo(19.5f,21.5f,15.5f,21.5f);canvas.drawPath(path,p);
-                fill(color);canvas.drawCircle(14.2f,21.5f,1.5f,p);break;
+                canvas.drawRoundRect(2.6f,11.9f,6.6f,19.3f,2f,2f,p);
+                canvas.drawRoundRect(17.4f,11.9f,21.4f,19.3f,2f,2f,p);
+                stroke(color,2.3f);
+                path.reset();path.moveTo(19.4f,17.6f);
+                path.quadTo(19.4f,21.2f,15.4f,21.2f);canvas.drawPath(path,p);
+                fill(color);canvas.drawCircle(14.1f,21.2f,1.7f,p);break;
             case GEAR:
                 // Proper settings gear: eight trapezoidal teeth, solid rim,
                 // punched hub. The old spoke drawing read as a sun icon.
