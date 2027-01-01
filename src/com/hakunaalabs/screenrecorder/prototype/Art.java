@@ -186,6 +186,10 @@ final class Art extends View {
                 // image: bold filled flame, inner teardrop cut out with
                 // EVEN_ODD so it reads on coral and dark alike. No gauge
                 // (old gauge read damaged at 20dp).
+                // v0.2.96 (Alien): same flame, romba minimal big only:
+                // 1.08x about its centre (12,11.85); bounds stay inside
+                // the 24 grid (x 4.4..19.6, y 1.4..22.3), no clip.
+                canvas.save();canvas.scale(1.08f,1.08f,12f,11.85f);
                 fill(color);path.reset();path.setFillType(Path.FillType.EVEN_ODD);
                 path.moveTo(12.8f,2.2f);
                 path.cubicTo(14.5f,6,19,8.5f,19,13.5f);
@@ -201,7 +205,8 @@ final class Art extends View {
                 path.cubicTo(12.4f,13.5f,13,11.8f,14.1f,10.4f);
                 path.cubicTo(15.2f,12.1f,15.6f,14.2f,15.6f,16.4f);
                 path.cubicTo(15.6f,18.7f,14,20.3f,12,20.3f);path.close();
-                canvas.drawPath(path,p);path.setFillType(Path.FillType.WINDING);break;
+                canvas.drawPath(path,p);path.setFillType(Path.FillType.WINDING);
+                canvas.restore();break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);
