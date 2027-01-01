@@ -113,6 +113,21 @@ public final class MainActivity extends Activity {
     Art icon(LinearLayout parent,int kind,int color,int size){
         return add(parent,new Art(this,kind,color),size,size);
     }
+    ImageView appIcon(LinearLayout parent,int size){
+        // v0.2.99 (Alien): every in-app app-icon place uses the exact
+        // final v0.2.98 centre icon resource, not the old drawn LOGO.
+        ImageView v=new ImageView(this);
+        v.setImageResource(R.drawable.app_icon);
+        v.setScaleType(ImageView.ScaleType.FIT_XY);
+        v.setContentDescription("1MB Recorder icon");
+        v.setClipToOutline(true);
+        v.setOutlineProvider(new ViewOutlineProvider(){
+            @Override public void getOutline(View view,Outline outline){
+                outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),d(size*.22f));
+            }
+        });
+        return add(parent,v,size,size);
+    }
     void click(View v,View.OnClickListener action){
         v.setFocusable(true);v.setOnClickListener(action);
         v.setForeground(new android.graphics.drawable.RippleDrawable(
@@ -220,7 +235,7 @@ public final class MainActivity extends Activity {
         put(homePage,scroll,-1,0,0,1);
         root=box(true);root.setPadding(d(20),d(4),d(20),d(6));scroll.addView(root);
         LinearLayout header=row(root,50);headerRow=header;
-        icon(header,LOGO,WHITE,26);space(header,10);
+        appIcon(header,26);space(header,10);
         
         LinearLayout brand=put(header,box(true),0,-2,0,1);
         TextView title=add(brand,text("1MB Recorder",21,WHITE,true),-1,-2);
@@ -1601,10 +1616,14 @@ public final class MainActivity extends Activity {
     void settingRow(LinearLayout group,int kind,int iconColor,int iconBg,String label,
             String value,int valueColor,Runnable choose,boolean divider){
         LinearLayout row=row(group,64);
-        FrameLayout badge=add(row,new FrameLayout(this),44,44);
-        badge.setBackground(shape(iconBg,22));
-        Art art=new Art(this,kind,iconColor);
-        badge.addView(art,new FrameLayout.LayoutParams(d(24),d(24),Gravity.CENTER));
+        if(kind==LOGO){
+            appIcon(row,44);
+        }else{
+            FrameLayout badge=add(row,new FrameLayout(this),44,44);
+            badge.setBackground(shape(iconBg,22));
+            Art art=new Art(this,kind,iconColor);
+            badge.addView(art,new FrameLayout.LayoutParams(d(24),d(24),Gravity.CENTER));
+        }
         space(row,13);
         put(row,text(label,15,WHITE,true),0,-2,0,1);
         if(!value.isEmpty()){
@@ -1649,10 +1668,10 @@ public final class MainActivity extends Activity {
         app.setPadding(d(16),d(14),d(16),d(14));
         GradientDrawable appShape=shape(0xff202733,20);appShape.setStroke(d(1),0xff2b3444);
         app.setBackground(appShape);
-        icon(app,LOGO,WHITE,34);space(app,13);
+        appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.98  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.99  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1663,8 +1682,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.98",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.98  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.99",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.99  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
