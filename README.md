@@ -1,4 +1,4 @@
-v0.2.63: UI-only professional redesign — bottom Home/Files/center Big Record/Advanced/Profile, Home no recent, estimate/temperature/storage/background, Files search/filters/Compress with Femilaa, Advanced/Profile pages, clear Pause+Stop above details, Light+Dark+System. Algorithm files unchanged from v0.2.62. Phone test owed; Partially Completed.
+v0.2.64: UI-only professional redesign — bottom Home/Files/center Big Record/Advanced/Profile, Home no recent, estimate/temperature/storage/background, Files search/filters/Compress with Femilaa, Advanced/Profile pages, clear Pause+Stop above details, Light+Dark+System. Algorithm files unchanged from v0.2.62. Phone test owed; Partially Completed.
 
 v0.2.62: v0.2.61 complete-source exact copy UI/algorithm/battery-reliability/Max-joint-ranking/Custom-first-frame/learning/thermal/crash-recovery/fragmented-MP4/settings/custom/report; only package prototype (install-over v0.2.50), version 0.2.62/66, label 1MB Recorder, prefs/action prototype, manual build/signing ours. No Compress-with-Femilaa button added. Source docs in docs/, tests in tools/. Phone test owed; not claimed smooth/perfect.
 

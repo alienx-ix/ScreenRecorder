@@ -6,7 +6,7 @@ import android.graphics.*;
 
 final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
-            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17;
+            CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17, HOME=18, FOLDER=19, PROFILE=20, HEART=21, SHIELD=22, SEARCH=23, STAR=24, GEAR=25, MIC=26, BOLT=27;
     int kind;
     final int color;
     long progress;
@@ -94,6 +94,26 @@ final class Art extends View {
             case MORE: fill(color);for(int i=0;i<3;i++)canvas.drawCircle(12,5+7*i,1.7f,p);break;
             case CLOSE: line(canvas,6,6,18,18);line(canvas,6,18,18,6);break;
             case CHECK: stroke(color,2.3f);line(canvas,4,12,10,18);line(canvas,10,18,20,6);break;
+            case HOME:
+                path.reset();path.moveTo(4,11);path.lineTo(12,4);path.lineTo(20,11);path.lineTo(20,20);path.lineTo(15,20);path.lineTo(15,14);path.lineTo(9,14);path.lineTo(9,20);path.lineTo(4,20);path.close();fill(color);canvas.drawPath(path,p);break;
+            case FOLDER:
+                path.reset();path.moveTo(3,7);path.lineTo(10,7);path.lineTo(12,10);path.lineTo(21,10);path.lineTo(21,19);path.lineTo(3,19);path.close();canvas.drawPath(path,p);break;
+            case PROFILE:
+                canvas.drawCircle(12,8,4,p);path.reset();path.moveTo(4,21);path.quadTo(12,13,20,21);canvas.drawPath(path,p);break;
+            case HEART:
+                path.reset();path.moveTo(12,20);path.cubicTo(4,14,3,9,6,6);path.cubicTo(9,3,12,6,12,8);path.cubicTo(12,6,15,3,18,6);path.cubicTo(21,9,20,14,12,20);path.close();fill(color);canvas.drawPath(path,p);break;
+            case SHIELD:
+                path.reset();path.moveTo(12,3);path.lineTo(19,6);path.lineTo(19,12);path.quadTo(19,18,12,21);path.quadTo(5,18,5,12);path.lineTo(5,6);path.close();canvas.drawPath(path,p);line(canvas,8.5f,12,11,14.5f);line(canvas,11,14.5f,16,9);break;
+            case SEARCH:
+                canvas.drawCircle(10,10,6,p);line(canvas,15,15,21,21);break;
+            case STAR:
+                path.reset();for(int i=0;i<10;i++){double a=-Math.PI/2+i*Math.PI/5;float r=i%2==0?9:4;float x=12+(float)Math.cos(a)*r,y=12+(float)Math.sin(a)*r;if(i==0)path.moveTo(x,y);else path.lineTo(x,y);}path.close();fill(color);canvas.drawPath(path,p);break;
+            case GEAR:
+                canvas.drawCircle(12,12,3.5f,p);for(int i=0;i<8;i++){double a=i*Math.PI/4;line(canvas,12+(float)Math.cos(a)*6,12+(float)Math.sin(a)*6,12+(float)Math.cos(a)*9,12+(float)Math.sin(a)*9);}break;
+            case MIC:
+                canvas.drawRoundRect(9,3,15,14,3,3,p);path.reset();path.moveTo(5,11);path.quadTo(5,19,12,19);path.quadTo(19,19,19,11);canvas.drawPath(path,p);line(canvas,12,19,12,22);break;
+            case BOLT:
+                path.reset();path.moveTo(13,2);path.lineTo(5,13);path.lineTo(11,13);path.lineTo(9,22);path.lineTo(19,10);path.lineTo(13,10);path.close();fill(color);canvas.drawPath(path,p);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);
