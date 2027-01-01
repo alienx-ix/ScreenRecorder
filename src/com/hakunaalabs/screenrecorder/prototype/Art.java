@@ -175,8 +175,12 @@ final class Art extends View {
                 if(state==0) {
                     stroke(Color.WHITE,5);
                     for(int i=0;i<4;i++){
-                        path.rewind();path.moveTo(76,93);path.lineTo(76,85);
-                        path.quadTo(76,79,82,79);path.lineTo(91,79);canvas.drawPath(path,p);
+                        // v0.2.82 (Alien): exact square brackets measured
+                    // around centre (100,100): bounds 79..121 on BOTH
+                    // axes (was 76..124 x 79..121, a 48x42 rectangle,
+                    // so the box read misaligned around the centre dot).
+                    path.rewind();path.moveTo(79,93);path.lineTo(79,85);
+                        path.quadTo(79,79,85,79);path.lineTo(93,79);canvas.drawPath(path,p);
                         canvas.rotate(90,100,100);
                     }
                     fill(Color.WHITE);canvas.drawCircle(100,100,11,p);
