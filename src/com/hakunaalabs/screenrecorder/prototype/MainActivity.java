@@ -371,7 +371,19 @@ public final class MainActivity extends Activity {
     long lastRead,previewPressureAt;
     boolean reading;
     void createDeviceCard(){
-        deviceCard=put(setup,box(true),-1,-2,0,0);
+        // v0.2.80 (Alien): warning is a subtle theme pill ABOVE the temp
+        // box; the temp box itself is old-exact. Fixed height + INVISIBLE
+        // when empty reserves the space, so warning show/hide never jumps
+        // the layout. Normal weight, dark amber, thin border.
+        deviceWarning=put(setup,center("",12,0xffffca74,false),-1,34,0,0);
+        deviceWarning.setPadding(d(14),d(3),d(14),d(3));
+        deviceWarning.setMaxLines(2);
+        deviceWarning.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        GradientDrawable warnShape=shape(0xff2a2114,17);
+        warnShape.setStroke(d(1),0x59ffca74);
+        deviceWarning.setBackground(warnShape);
+        deviceWarning.setVisibility(View.INVISIBLE);
+        deviceCard=put(setup,box(true),-1,-2,8,0);
         deviceCard.setPadding(d(15),d(10),d(14),d(10));
         LinearLayout top=add(deviceCard,box(false),-1,-2);
         deviceDot=add(top,new View(this),8,8);space(top,9);
@@ -379,8 +391,6 @@ public final class MainActivity extends Activity {
         icon(top,INFO,SUB,20);
         deviceLine=put(deviceCard,text("Checking device…",13,SUB,false),-1,-2,4,0);
         displayLine=put(deviceCard,text("Display · Checking…",13,SUB,false),-1,-2,3,0);
-        deviceWarning=put(deviceCard,text("",13,WHITE,false),-1,-2,6,0);
-        deviceWarning.setVisibility(View.GONE);
         GradientDrawable deviceShape=shape(PANEL,20);deviceShape.setStroke(d(1),0xff2b3444);
         deviceCard.setBackground(deviceShape);
         click(deviceCard,v->deviceSheet());
@@ -436,7 +446,18 @@ public final class MainActivity extends Activity {
             deviceCard.setBackground(g);
         }
         setLabel(deviceLine,metrics);
-        setLabel(deviceWarning,warning);deviceWarning.setVisibility(constrained?View.VISIBLE:View.GONE);
+        setLabel(deviceWarning,warning);
+        deviceWarning.setVisibility(constrained?View.VISIBLE:View.INVISIBLE);
+        if(constrained){
+            boolean severe=s.thermal>=4||s.storage();
+            int warnText=severe?0xffffa79b:0xffffca74;
+            if(deviceWarning.getCurrentTextColor()!=warnText){
+                deviceWarning.setTextColor(warnText);
+                GradientDrawable wg=shape(severe?0xff2c1b1e:0xff2a2114,17);
+                wg.setStroke(d(1),severe?0x59ff8070:0x59ffca74);
+                deviceWarning.setBackground(wg);
+            }
+        }
         refreshDisplayStatus();
         deviceCard.setContentDescription(title+". "+metrics+". "+displayLine.getText()+". "+warning+" Tap for device details.");
     }
@@ -1541,7 +1562,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.79  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.80  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         LinearLayout stats=put(content,box(false),-1,-2,12,0);
         String[][] values={
             {"Recordings",gallery.available?""+gallery.total:"—"},
@@ -1565,8 +1586,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.79",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.79  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.80",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.80  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1771,7 +1792,7 @@ public final class MainActivity extends Activity {
         // free green), exactly proportional. Text is fixed readable size
         // (autosize shrank it unreadably small in v0.2.78) and every line
         // is short enough to never cut on a narrow phone.
-        storageBar=put(stats,new StorageBar272(this),-1,12,9,0);
+        storageBar=put(stats,new StorageBar272(this),-1,6,9,0); // v0.2.80: thin bar (Alien)
         LinearLayout legend=put(stats,box(false),-1,-2,8,0);
         View usedDot=add(legend,new View(this),8,8);usedDot.setBackground(shape(0xffff5f4d,4));
         space(legend,6);TextView usedLabel=add(legend,text("Used",13,SUB,false),-2,-2);
