@@ -384,7 +384,7 @@ public final class MainActivity extends Activity {
         deviceBadgeBox.setBackground(shape(0x26ffca74,19));
         deviceBadge=new Art(this,THERMOMETER,0xffffca74);
         deviceBadgeBox.addView(deviceBadge,new FrameLayout.LayoutParams(d(22),d(22),Gravity.CENTER));
-        space(deviceCard,12); // v0.2.87 (Alien): lite space after temp icon
+        space(deviceCard,12); // v0.2.88 (Alien): lite space after temp icon
         LinearLayout deviceTexts=put(deviceCard,box(true),0,-2,0,1);
         deviceTexts.setGravity(Gravity.CENTER_VERTICAL);
         deviceLine=add(deviceTexts,text("Device status",15,SUB,false),-1,-2);
@@ -1562,16 +1562,16 @@ public final class MainActivity extends Activity {
     void helpSheet(){
         LinearLayout content=sheet("Help and guide","");
         String[][] topics={
-            {"Record","Tap the red button to start. The countdown shows inside the app, then recording starts as the app moves to the background. Use Pause or Stop while recording, or from the notification. After stopping, your video opens in Recording Videos."},
-            {"Modes","Auto balances detail and smooth motion. Quality keeps finer detail. Max pushes the phone hardest. Custom lets you choose resolution, frame rate and encoder."},
-            {"Audio","Choose Device, Microphone, both, or Off from the Audio row on Home."},
-            {"Recording Videos","Play, share, rename, save a copy or delete recordings from the Recording Videos page."},
-            {"Heat and battery","If the phone gets hot, let it cool before recording. Background reliability in Settings helps if recordings stop in the background."},
-            {"Crash recovery","With Crash Recovery on, reopen the app after a crash to recover completed parts of the recording."}};
+            {"Record","\u2022 Tap the red button to start.\n\u2022 Countdown 3-2-1 shows inside the app.\n\u2022 Then recording starts outside the app.\n\u2022 Stop from the notification or inside the app.\n\u2022 After stopping, Recording Videos opens."},
+            {"Modes","\u2022 Auto \u2014 balanced detail and smooth motion.\n\u2022 Quality \u2014 sharper detail.\n\u2022 Max \u2014 full resolution, phone works hardest.\n\u2022 Custom \u2014 you choose resolution and frame rate."},
+            {"Audio","\u2022 Off \u2014 no sound.\n\u2022 Device \u2014 phone sound only (apps that allow it).\n\u2022 Microphone \u2014 your voice.\n\u2022 Both \u2014 device sound + microphone."},
+            {"Recording Videos","\u2022 Tap a video to play it.\n\u2022 Green dot \u2014 not opened yet. White dot \u2014 opened.\n\u2022 3-dot menu \u2014 Favorite, Rename, Share, Details, Delete."},
+            {"Heat and battery","\u2022 Phone hot \u2014 let it cool before recording.\n\u2022 Recording stops in background \u2014 check Background reliability in Settings."},
+            {"Crash recovery","\u2022 Keep Crash Recovery On in Settings.\n\u2022 If the app crashes, reopen it to recover your video."}};
         for(String[] topic:topics){
             put(content,text(topic[0],15,WHITE,true),-1,-2,12,0);
             TextView body=put(content,text(topic[1],13,SUB,false),-1,-2,4,0);
-            body.setLineSpacing(d(3),1);
+            body.setLineSpacing(d(4),1);
         }
     }
     void profileSheet(){
@@ -1583,7 +1583,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.87  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.88  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recording Videos","",SUB,
@@ -1594,8 +1594,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.87",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.87  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.88",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.88  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1639,8 +1639,8 @@ public final class MainActivity extends Activity {
         line(content);
     }
     void recoveryNote(TextView note,boolean enabled){
-        note.setText(enabled?"On · Fragmented MP4. Reopen the app after a crash to recover completed parts.":
-            "Off · Standard MP4. A crash before saving can make the entire recording unusable.");
+        note.setText(enabled?"On \u2014 protection active. Reopen the app after a crash to recover your video.":
+            "Off \u2014 no protection. A crash can make the whole recording unusable.");
     }
     void advancedSheet(){
         LinearLayout content=sheet("Advanced","");
@@ -1648,13 +1648,11 @@ public final class MainActivity extends Activity {
             ()->picker("Max priority","Native first prefers full resolution when cadence is competitive. Balanced gives motion more weight.",
                 new String[]{"Native first","Balanced"},settings.nativeFirst?0:1,i->settings.nativeFirst=i==0));
         if(settings.mode==CUSTOM)option(content,"Encoder fallback",customFallback259()==1?"On":"Exact only",this::customFallbackSheet259);
-        recoveryControl(content);
         int idle=prefs(this).getInt("idleMode265",1)==0?0:1;
         String[] idleOptions={"Previous behavior","Automatic"};
         option(content,"Idle seeking",idleOptions[idle],()->picker("Idle seeking",
             "Automatic requests a keyframe during long pauses in motion and verifies an optional still after recording. It never disconnects the screen. Previous behavior keeps the original post-stop check only.",
             idleOptions,idle,i->prefs(this).edit().putInt("idleMode265",i).apply()));
-        option(content,"Background reliability",BatteryReliability.read(this).summary(),this::batteryReliabilitySheet);
         if(settings.mode!=CUSTOM)option(content,"Smart optimize",settings.autoOptimize?"On":"Off",
             ()->picker("Smart optimize","On uses measured performance to choose settings. Off keeps hardware compatibility checks, but ignores past performance. Live safety limits always apply.",
                 new String[]{"On","Off"},settings.autoOptimize?0:1,i->settings.autoOptimize=i==0));
@@ -1669,7 +1667,7 @@ public final class MainActivity extends Activity {
     }
     void batteryReliabilitySheet(){
         LinearLayout content=sheet("Background reliability",
-            "Optional. Recording works with normal battery settings. Review these options only if your phone interrupts recordings in the background.");
+            "\u2022 Some phones stop background recording to save battery.\n\u2022 If your recording stops by itself, allow background usage below.\n\u2022 If recording works fine, change nothing.\n\u2022 Allowing background usage can use more battery.");
         batteryDetails=put(content,text("",14,WHITE,true),-1,-2,4,0);
         batteryDetails.setLineSpacing(d(5),1);
         batteryDetails.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1677,11 +1675,9 @@ public final class MainActivity extends Activity {
         batteryGuidance.setLineSpacing(d(3),1);
         batteryGuidance.setPadding(0,0,0,d(12));
         batteryGuidance.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        put(content,text("In app info, look for App battery usage / Battery and Allow background usage or Unrestricted, if available. This can increase battery use. No setting prevents every Android or manufacturer stop.",13,SUB,false),-1,-2,2,0);
+        put(content,text("In app info, look for Battery, then Allow background usage or Unrestricted.",13,SUB,false),-1,-2,2,0);
         option(content,"Open app settings","Battery",()->openBatteryReliability(false));
         option(content,"Battery optimization","System list",()->openBatteryReliability(true));
-        option(content,"Settings","",this::settingsSheet);
-        option(content,"Advanced","",this::advancedSheet);
         final Dialog dlg=panel;batteryPanel=dlg;
         dlg.setOnDismissListener(v->{if(batteryPanel==dlg){batteryPanel=null;batteryDetails=null;batteryGuidance=null;}});
         refreshBatteryReliability();
@@ -1725,7 +1721,6 @@ public final class MainActivity extends Activity {
             ()->showReport("Last interruption",p.getString("crashReport","")));
         String lastCheck=prefs(this).getString("check957","");
         if(!lastCheck.isEmpty())option(content,"Last Custom check","",()->showReport("Custom setup",lastCheck));
-        option(content,"Recovery",Recovery.status.isEmpty()?(MovieSink.enabled(this)?"On":"Off"):Recovery.status,this::recoverySheet);
         option(content,"Test encoder","",this::tune);
         option(content,"Test recording performance","",()->{panel.dismiss();startActivity(new Intent(this,DeviceBenchmark.class));});
         if(!p.getString("performanceReport","").isEmpty())option(content,"Last performance test","Report",
@@ -1734,18 +1729,27 @@ public final class MainActivity extends Activity {
     }
     void recoverySheet(){
         LinearLayout content=sheet("Crash Recovery",recoveryLabel()+"\n\n"+
-            (MovieSink.enabled(this)?"After an interruption, reopen the app to recover completed fragments. The most recent frames may be lost.":
-            "New recordings use standard MP4. A crash can make the entire file unusable. Earlier protected clips can still be recovered.")+
-            "\n\nThis setting applies to all four modes. Keep the app installed until recovery finishes."+
+            "\u2022 If the app crashes while recording, your video is protected.\n"+
+            "\u2022 Reopen the app to recover the completed part.\n"+
+            "\u2022 The last few frames may be lost.\n"+
+            "\u2022 On is recommended for all modes."+
             (Recovery.status.isEmpty()?"":"\n\n"+Recovery.status));
         recoveryControl(content);
-        option(content,"Settings","",this::settingsSheet);
-        option(content,"Advanced","",this::advancedSheet);
     }
     void resetSheet(){
-        LinearLayout content=sheet("Reset tuning?","Clears learned performance data for all modes. Your recordings and saved settings stay on this device.");
-        option(content,"Cancel","",this::diagnosticsSheet);
-        option(content,"Reset tuning","",()->{
+        LinearLayout content=sheet("Reset tuning?",
+            "\u2022 Clears learned phone performance data.\n\u2022 Auto and Max will test again and choose fresh settings.\n\u2022 Your videos and saved settings stay safe.");
+        LinearLayout buttons=row(content,52);
+        TextView cancel=put(buttons,text("Cancel",15,WHITE,true),0,-2,0,1);
+        cancel.setGravity(Gravity.CENTER);cancel.setMinHeight(d(52));
+        GradientDrawable cancelShape=shape(0xff2a3240,16);cancel.setBackground(cancelShape);
+        cancel.setContentDescription("Cancel");click(cancel,v->diagnosticsSheet());
+        space(buttons,12);
+        TextView reset=put(buttons,text("Reset tuning",15,WHITE,true),0,-2,0,1);
+        reset.setGravity(Gravity.CENTER);reset.setMinHeight(d(52));
+        GradientDrawable resetShape=shape(RED,16);reset.setBackground(resetShape);
+        reset.setContentDescription("Reset tuning");
+        click(reset,v->{
             SharedPreferences p=prefs(this);
             SharedPreferences.Editor edit=p.edit();
             for(String key:p.getAll().keySet())if(key.equals("check957")||key.startsWith("good956.")||key.startsWith("adaptive5.") || key.startsWith("adaptive52.") || key.startsWith("adaptive8.") || key.startsWith("adaptive81.") || key.startsWith("tested8.") || key.startsWith("smart9.") || key.startsWith("learn9.") || key.startsWith("adaptive9.") || key.startsWith("real96.")||key.startsWith("impact94.")||key.startsWith("custom93.")||key.startsWith("capture92.")||key.startsWith("adaptive10.") || key.startsWith("smart10.") || key.startsWith("learn10.") || key.startsWith("tested10.")||key.startsWith("pressure910.")||key.startsWith("real910.")||key.startsWith("impact910.")||key.startsWith("customMatrix950.")||key.startsWith("customMatrix953."))edit.remove(key);
