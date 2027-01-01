@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
             if(!active)return;
             refresh();checkDevice();refreshDisplayStatus();
             RecorderService svc=RecorderService.current;
-            ui.postDelayed(this,svc==null && waiting==0?1000:svc!=null&&!svc.running&&svc.countdown>0?100:350);
+            ui.postDelayed(this,svc==null && waiting==0?1000:svc!=null&&!svc.running&&!svc.stopping?50:350);
         }
     };
 
@@ -609,7 +609,7 @@ public final class MainActivity extends Activity {
         if(s!=null)waiting=0;
         String key=s==null?("idle"+Recovery.busy+Recovery.generation+RecorderService.savingLate()+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
                 ("record"+s.countdown+s.running+s.paused+s.stopping+s.liveFps+s.activeUs()/1000000+s.details+s.warning+s.outputNotice);
-        if(key.equals(lastScreen) && !minimize)return;
+        if(key.equals(lastScreen))return; // v0.2.78: minimize no longer forces full refresh each tick
         lastScreen=key;
         boolean idle=s==null;
         setup.setVisibility(idle?View.VISIBLE:View.GONE);
@@ -617,7 +617,7 @@ public final class MainActivity extends Activity {
         actions.setVisibility(!idle && s.running && !s.stopping?View.VISIBLE:View.GONE);
         recordingsFooter.setVisibility(idle?View.VISIBLE:View.GONE);
         // v0.2.77: countdown is the same big button, centered, number only.
-        boolean counting=!idle&&!s.running&&!s.stopping&&s.countdown>0;
+        boolean counting=!idle&&!s.running&&!s.stopping; // v0.2.78: incl. setup after zero, no flip
         headerRow.setVisibility(counting?View.GONE:View.VISIBLE);
         status.setVisibility(counting?View.GONE:View.VISIBLE);
         heading.setVisibility(counting?View.GONE:View.VISIBLE);
@@ -662,7 +662,7 @@ public final class MainActivity extends Activity {
         } else {
             record.setEnabled(!s.stopping);
             boolean preparing=!s.running && !s.stopping;
-            record.state=preparing && s.countdown>0?1:2;record.number=""+s.countdown;
+            record.state=preparing?(s.countdown>0?1:0):2;record.number=""+s.countdown;
             record.setContentDescription(s.stopping?"Saving recording":preparing?"Cancel countdown":"Stop recording");
             setLabel(status,s.stopping?"Finishing":s.paused?"Paused":preparing?(s.countdown>0?"Starting in "+s.countdown+"s":"Preparing"):"●   Recording");
             if(!recordStyle){status.setBackground(shape(0xff382027,20));status.setTextColor(RED);recordStyle=true;}
@@ -678,7 +678,14 @@ public final class MainActivity extends Activity {
             // instead of the user waiting outside with missing seconds.
             if(minimize && !s.stopping && s.countdown==0 && (!s.lightOnce||s.running)){
                 minimize=false;
-                if(getSystemService(NotificationManager.class).areNotificationsEnabled())moveTaskToBack(true);
+                if(getSystemService(NotificationManager.class).areNotificationsEnabled()){
+                    // v0.2.78: let the final countdown frame draw, then leave
+                    // with no window animation (the animated transition plus
+                    // the layout flip at zero read as ~1s lag).
+                    record.postOnAnimation(()->{
+                        if(!isFinishing()){overridePendingTransition(0,0);moveTaskToBack(true);}
+                    });
+                }
             }
         }
         long progress=idle || !s.running ? 0 : (s.activeUs()/1000000)%60;
@@ -1500,7 +1507,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.77  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.78  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         LinearLayout stats=put(content,box(false),-1,-2,12,0);
         String[][] values={
             {"Recordings",gallery.available?""+gallery.total:"—"},
@@ -1524,8 +1531,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.77",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.77  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.78",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.78  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1714,35 +1721,44 @@ public final class MainActivity extends Activity {
         galleryScroll.setFillViewport(true);galleryScroll.setVerticalScrollBarEnabled(false);galleryScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout list=box(true);list.setPadding(0,0,0,d(20));galleryScroll.addView(list);
         LinearLayout stats=put(list,box(true),-1,-2,10,0);
-        GradientDrawable statsShape=shape(PANEL,22);statsShape.setStroke(d(1),0xff374353);
-        stats.setBackground(statsShape);stats.setPadding(d(16),d(15),d(16),d(15));
-        LinearLayout storageHead=row(stats,34);
-        FrameLayout dbBadge=add(storageHead,new FrameLayout(this),34,34);
-        dbBadge.setBackground(shape(0xff3a2226,10));
+        GradientDrawable statsShape=shape(PANEL,18);statsShape.setStroke(d(1),0xff374353);
+        stats.setBackground(statsShape);stats.setPadding(d(14),d(11),d(14),d(11));
+        LinearLayout storageHead=row(stats,28);
+        FrameLayout dbBadge=add(storageHead,new FrameLayout(this),28,28);
+        dbBadge.setBackground(shape(0xff3a2226,9));
         dbBadge.addView(new Art(this,DB,RED),
-            new FrameLayout.LayoutParams(d(20),d(20),Gravity.CENTER));
-        space(storageHead,11);
-        TextView storageTitle=put(storageHead,text("Storage analysis",16,WHITE,true),0,-2,0,1);storageTitle.setSingleLine(true);
-        galleryCapacity=add(storageHead,text("Total —",11,SUB,false),-2,-2);galleryCapacity.setSingleLine(true);
-        LinearLayout storageBody=put(stats,box(false),-1,-2,10,0);
-        storageBar=add(storageBody,new StorageBar272(this),104,104);
-        space(storageBody,16);
-        LinearLayout storageRows=put(storageBody,box(true),0,-2,0,1);
-        LinearLayout usedRow=row(storageRows,40);
-        View usedDot=add(usedRow,new View(this),9,9);usedDot.setBackground(shape(0xffff5f4d,5));
-        space(usedRow,9);put(usedRow,text("Used",14,SUB,false),0,-2,0,1);
-        galleryUsed=add(usedRow,text("—",15,RED,true),-2,-2);
-        line(storageRows);
-        LinearLayout freeRow=row(storageRows,40);
-        View freeDot=add(freeRow,new View(this),9,9);freeDot.setBackground(shape(GREEN,5));
-        space(freeRow,9);put(freeRow,text("Free",14,SUB,false),0,-2,0,1);
-        galleryFree=add(freeRow,text("—",15,GREEN,true),-2,-2);
-        line(storageRows);
-        LinearLayout totals=row(storageRows,44);
-        icon(totals,VIDEO,SUB,20);
-        galleryBytes=put(totals,text("…",14,WHITE,true),0,-2,0,1);
-        galleryBytes.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            new FrameLayout.LayoutParams(d(17),d(17),Gravity.CENTER));
+        space(storageHead,9);
+        TextView storageTitle=put(storageHead,text("Storage",15,WHITE,true),0,-2,0,1);
+        storageTitle.setSingleLine(true);
+        galleryCapacity=add(storageHead,text("—",12,SUB,true),-2,-2);
+        galleryCapacity.setSingleLine(true);
+        // v0.2.78: small horizontal 3-colour bar (used red, videos blue,
+        // free green) instead of the big ring. Text never cuts: single
+        // line + autosize where supported.
+        storageBar=put(stats,new StorageBar272(this),-1,10,9,0);
+        LinearLayout legend=put(stats,box(false),-1,-2,8,0);
+        View usedDot=add(legend,new View(this),8,8);usedDot.setBackground(shape(0xffff5f4d,4));
+        space(legend,6);TextView usedLabel=add(legend,text("Used",12,SUB,false),-2,-2);
+        usedLabel.setSingleLine(true);space(legend,6);
+        galleryUsed=add(legend,text("—",13,RED,true),-2,-2);galleryUsed.setSingleLine(true);
+        put(legend,new View(this),0,1,0,1);
+        View freeDot=add(legend,new View(this),8,8);freeDot.setBackground(shape(GREEN,4));
+        space(legend,6);TextView freeLabel=add(legend,text("Free",12,SUB,false),-2,-2);
+        freeLabel.setSingleLine(true);space(legend,6);
+        galleryFree=add(legend,text("—",13,GREEN,true),-2,-2);galleryFree.setSingleLine(true);
+        LinearLayout totals=put(stats,box(false),-1,-2,7,0);
+        totals.setGravity(Gravity.CENTER);
+        View videosDot=add(totals,new View(this),8,8);videosDot.setBackground(shape(0xff4da3ff,4));
+        space(totals,7);
+        galleryBytes=add(totals,text("…",13,WHITE,true),-2,-2);
         galleryBytes.setSingleLine(true);
+        if(Build.VERSION.SDK_INT>=26){
+            galleryUsed.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,0);
+            galleryFree.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,0);
+            galleryBytes.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,0);
+            galleryCapacity.setAutoSizeTextTypeUniformWithConfiguration(10,12,1,0);
+        }
         galleryCount=center("",12,SUB,true);galleryCount.setVisibility(View.GONE);
         LinearLayout search=put(list,box(false),-1,54,14,0);
         GradientDrawable searchShape=shape(PANEL,18);searchShape.setStroke(d(1),0xff2b3444);
@@ -1871,16 +1887,17 @@ public final class MainActivity extends Activity {
         cancelThumbs(false);clipList.removeAllViews();
         if(!gallery.available){
             galleryBytes.setText("…");
-            galleryFree.setText("—");galleryUsed.setText("—");galleryCapacity.setText("Total —");storageBar.volume(-1,-1);
+            galleryFree.setText("—");galleryUsed.setText("—");galleryCapacity.setText("—");storageBar.volume(-1,-1,0);
             put(clipList,center(galleryLoading?"Loading recordings…":"Could not read recordings. Reopen Recording Videos to retry.",14,SUB,false),-1,-2,18,0);
             return;
         }
         galleryBytes.setText(gallery.total+(gallery.total==1?" video : ":" videos : ")+
             HomeScreen271.recordedSize(gallery.storage));
         galleryFree.setText(HomeScreen271.bytes(gallery.free));
-        galleryCapacity.setText("Total "+HomeScreen271.bytes(gallery.volumeTotal));
-        galleryUsed.setText(HomeScreen271.bytes(gallery.volumeTotal>0&&gallery.free>=0&&gallery.free<=gallery.volumeTotal?gallery.volumeTotal-gallery.free:-1));
-        storageBar.volume(gallery.volumeTotal,gallery.free);
+        long usedBytes=gallery.volumeTotal>0&&gallery.free>=0&&gallery.free<=gallery.volumeTotal?gallery.volumeTotal-gallery.free:-1;
+        galleryCapacity.setText(usedBytes<0?"—":Math.round(100.0*usedBytes/gallery.volumeTotal)+"% used · Total "+HomeScreen271.bytes(gallery.volumeTotal));
+        galleryUsed.setText(HomeScreen271.bytes(usedBytes));
+        storageBar.volume(gallery.volumeTotal,gallery.free,gallery.storage.bytes);
         boolean filtering=galleryFilter275!=0||!galleryQuery.isEmpty();
         if(filtering){
             List<ClipStore.Clip> visible=new ArrayList<>();
@@ -1947,23 +1964,22 @@ public final class MainActivity extends Activity {
                 Gravity.END|Gravity.BOTTOM);
             durationLp.setMargins(0,0,d(5),d(5));thumb.addView(duration,durationLp);
             space(row,12);
-            LinearLayout meta=put(row,box(true),0,-2,0,1);
+            LinearLayout meta=put(row,box(true),0,-1,0,1);meta.setGravity(Gravity.CENTER_VERTICAL);
             String name=displayName277(clip);
-            if(justSaved)add(meta,text("● Just saved",11,GREEN,true),-1,-2);
             TextView title=add(meta,text(name,14,WHITE,true),-1,-2);
-            title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             TextView timing=put(meta,text(clipDate275(clip),12,SUB,false),-1,-2,5,0);
             TextView facts=put(meta,text(HomeScreen271.bytes(clip.bytes)+" · Checking FPS…",12,SUB,false),-1,-2,4,0);
             row.setContentDescription(name+", "+clipDate275(clip));
             click(row,v->open(clip,false));
-            LinearLayout side=put(row,box(true),-2,-2,0,0);side.setGravity(Gravity.END|Gravity.CENTER_HORIZONTAL);
+            LinearLayout side=put(row,box(true),-2,-1,0,0);side.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
             // v0.2.77: green dot = not opened yet, white dot = opened.
             boolean opened=prefs(this).getBoolean("opened277."+clipKey(clip),false);
             View dot=add(side,new View(this),10,10);
             dot.setBackground(shape(opened?WHITE:GREEN,5));
             dot.setContentDescription(opened?"Opened":"Not opened yet");
             LinearLayout.LayoutParams dotLp=(LinearLayout.LayoutParams)dot.getLayoutParams();
-            dotLp.topMargin=d(6);dotLp.bottomMargin=d(2);dotLp.gravity=Gravity.CENTER_HORIZONTAL;
+            dotLp.topMargin=d(4);dotLp.bottomMargin=d(4);dotLp.gravity=Gravity.CENTER_HORIZONTAL;
             Art options=icon(side,MORE,SUB,40);options.setPadding(d(10),0,d(10),0);
             options.setContentDescription("Options for "+name);click(options,v->clipMenu(options,clip));
             ThumbJob job=new ThumbJob(clip,picture,fallback,timing,facts);
@@ -1996,7 +2012,7 @@ public final class MainActivity extends Activity {
     String displayName277(ClipStore.Clip clip){
         String custom=prefs(this).getString("clipTitle272."+clipKey(clip),null);
         if(custom!=null)return custom;
-        return new SimpleDateFormat("dd-MM-yy-HH:mm",Locale.getDefault()).format(new Date(clip.date));
+        return "Record "+new SimpleDateFormat("dd-MM-yy-HH:mm",Locale.getDefault()).format(new Date(clip.date));
     }
     String mediaKey(ClipStore.Clip clip){return clipKey(clip)+"|"+clip.bytes+"|"+clip.durationMillis;}
     final class ThumbJob{
