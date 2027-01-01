@@ -1075,7 +1075,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // v0.2.92 (Alien): professional icon-card picker for Audio/Countdown.
+    // v0.2.91 (Alien): professional icon-card picker for Audio.
     // Presentation only: same selected index and same chosen callback/logic.
     void cardPicker(String title,String detail,String[] options,String[] notes,int[] icons,int selected,Select chosen){
         LinearLayout content=sheet(title,detail);
@@ -1584,11 +1584,12 @@ public final class MainActivity extends Activity {
         });
     }
     void countdownSheet(){
+        // v0.2.93 (Alien): Countdown back to the old first simple list
+        // design (picker); the awkward icon cards are removed here.
+        // Audio keeps its card design. Selection logic exact as before.
         int[] delays={0,3,5,10};
-        cardPicker("Countdown","Countdown shows inside the app, then recording starts as the app moves to the background.",
+        picker("Countdown","Countdown shows inside the app, then recording starts as the app moves to the background.",
             new String[]{"Off","3 seconds","5 seconds","10 seconds"},
-            new String[]{"Recording starts immediately.","Recommended for most recordings.","More time to get ready.","Longest preparation time."},
-            new int[]{TIMER,TIMER,TIMER,TIMER},
             indexOf(delays,settings.delay),i->settings.delay=delays[i]);
     }
     LinearLayout settingGroup(LinearLayout content){
@@ -1651,7 +1652,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.92  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.93  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1662,8 +1663,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.92",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.92  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.93",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.93  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
