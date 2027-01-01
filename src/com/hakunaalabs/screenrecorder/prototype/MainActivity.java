@@ -130,6 +130,21 @@ public final class MainActivity extends Activity {
         });
         return add(parent,v,size,size);
     }
+    ImageView femilaaLogo(LinearLayout parent,int size){
+        // v0.2.104 (Alien): exact Femilaa final logo artwork, derived
+        // only by resizing/encoding the supplied 512px source.
+        ImageView v=new ImageView(this);
+        v.setImageResource(R.drawable.femilaa_logo);
+        v.setScaleType(ImageView.ScaleType.FIT_XY);
+        v.setContentDescription("Femilaa logo");
+        v.setClipToOutline(true);
+        v.setOutlineProvider(new ViewOutlineProvider(){
+            @Override public void getOutline(View view,Outline outline){
+                outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),d(size*.22f));
+            }
+        });
+        return add(parent,v,size,size);
+    }
     void click(View v,View.OnClickListener action){
         v.setFocusable(true);v.setOnClickListener(action);
         v.setForeground(new android.graphics.drawable.RippleDrawable(
@@ -1680,7 +1695,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.103  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.104  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1691,8 +1706,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.103",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.103  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.104",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.104  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -2025,7 +2040,7 @@ public final class MainActivity extends Activity {
         paintGalleryChips();
         clipList=put(list,box(true),-1,-2,12,0);
         // v0.2.101 (Alien): Recorded Videos bottom fixed button, simple
-        // professional dark panel. Left premium diamond only here,
+        // professional dark panel. Left exact Femilaa logo only here,
         // "Compress video" + clear "With Femilaa \u00b7 keep original
         // quality", right arrow, same lite shine sweep as the Home
         // Recorded Videos button (shine289, stops while recording).
@@ -2056,7 +2071,7 @@ public final class MainActivity extends Activity {
         compressRow.setPadding(d(16),0,d(12),0);
         compressButton.addView(compressRow,
             new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
-        icon(compressRow,PREMIUM_DIAMOND,0xff37c8f2,34);space(compressRow,14);
+        femilaaLogo(compressRow,38);space(compressRow,18);
         LinearLayout compressTexts=put(compressRow,box(true),0,-2,0,1);
         TextView compressTitle=add(compressTexts,text("Compress video",17,WHITE,true),-1,-2);
         compressTitle.setSingleLine(true);
