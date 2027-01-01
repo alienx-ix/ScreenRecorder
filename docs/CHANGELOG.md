@@ -1,3 +1,15 @@
+# v0.2.73 (77) — medium record control and compact recordings button
+
+See V0273-VALIDATION.md. Only home spacing/sizing and version changed.
+
+# v0.2.72 (76) — balanced home and recording library
+
+See V0272-VALIDATION.md. Native storage bar, real thumbnails, actual file metadata and compact popup.
+
+# v0.2.71 (75) — fixed home, storage and separate recordings page
+
+See V0271-VALIDATION.md. Existing native styling and recording engine retained.
+
 ## v0.2.64 (68)
 
 - Post-stop, verified, optional idle-seek compatibility candidate for fragmented MP4, original-preserving fallback. No live capture changes from 0.2.62.

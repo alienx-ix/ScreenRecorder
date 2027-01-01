@@ -25,8 +25,15 @@ public final class MainActivity extends Activity {
 
     Screen screen;
     ScrollView scroll;
-    LinearLayout root,historyBox,setup,actions,clipList;
-    LinearLayout customRow;
+    LinearLayout root,historyBox,setup,actions,clipList,homePage,recordingsFooter;
+    ScrollView galleryScroll;
+    TextView galleryBytes,galleryCount,galleryFree,galleryUsed,galleryCapacity;
+    StorageBar272 storageBar;
+    android.net.Uri exportSource;
+    static final int SAVE_AS_272=272;
+    boolean galleryOpen,galleryLoading;
+    Object galleryBack;
+    LinearLayout customRow,modePrimary,modeSecondary,settingsCard,audioRow,countdownRow;
 
     TextView countdownValue;
     TextView protection,heading,hint,banner,status,pause,audioValue,historyTitle,modeNote;
@@ -36,13 +43,21 @@ public final class MainActivity extends Activity {
     TextView batteryDetails,batteryGuidance;
     int lastFinished=-1,loadVersion;
     String lastScreen="";
-    boolean active,requesting,minimize,showAll,shownNotif;
+    boolean active,requesting,minimize,shownNotif;
     long waiting;
     Intent granted;
     ClipStore.Page gallery=new ClipStore.Page();
     int galleryPage;
     CancellationSignal clipQuery;
     final ExecutorService clipIo=Executors.newSingleThreadExecutor();
+    final ThreadPoolExecutor thumbnailIo=new ThreadPoolExecutor(0,1,10,TimeUnit.SECONDS,new LinkedBlockingQueue<Runnable>());
+    final android.util.LruCache<String,GalleryMedia272.Info> mediaCache=new android.util.LruCache<String,GalleryMedia272.Info>(3*1024*1024){
+        @Override protected int sizeOf(String key,GalleryMedia272.Info info){return info.image==null?128:128+info.image.getAllocationByteCount();}
+    };
+    CancellationSignal thumbSignal;
+    Future<?> thumbTask;
+    int thumbGeneration;
+
     final Handler ui=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
     final Runnable tick=new Runnable(){
@@ -106,19 +121,87 @@ public final class MainActivity extends Activity {
         boolean legacyRate=Profiles.legacyRateNotice944(this);
         settings=new Settings(this);
         screen=new Screen(this);
-        if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");compatibleOnce256=requesting&&b.getBoolean("compatibleOnce256");}
+        if(b!=null){String from=b.getString("exportSource272");if(from!=null)exportSource=android.net.Uri.parse(from);requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");compatibleOnce256=requesting&&b.getBoolean("compatibleOnce256");}
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         FrameLayout wrapper=new FrameLayout(this);wrapper.setBackgroundColor(BG);
         if(Build.VERSION.SDK_INT>=30)wrapper.setOnApplyWindowInsetsListener((v,insets)->{
             Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
             v.setPadding(i.left,i.top,i.right,i.bottom);return insets;
         });
-        scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);
+        // A fixed footer and a single compact home page. Only exceptionally
+        // short viewports / large accessibility text may scroll to avoid clipping.
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(
                 getResources().getConfiguration().screenWidthDp>620?d(600):-1,-1,Gravity.CENTER_HORIZONTAL);
-        wrapper.addView(scroll,lp);
-        root=box(true);root.setPadding(d(20),d(8),d(20),d(30));scroll.addView(root);
-        LinearLayout header=row(root,56);
+        homePage=box(true);wrapper.addView(homePage,lp);
+        scroll=new ScrollView(this){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                if(record==null||MeasureSpec.getMode(heightSpec)==MeasureSpec.UNSPECIFIED){super.onMeasure(widthSpec,heightSpec);return;}
+                int available=MeasureSpec.getSize(heightSpec);
+                float density=getResources().getDisplayMetrics().density;
+                int densityDp=Math.round(available/density);
+                boolean idle=RecorderService.current==null;
+                if(modeNote!=null){
+                    int visibility=HomeScreen271.showModeNote(densityDp,settings.mode==CUSTOM)?View.VISIBLE:View.GONE;
+                    if(modeNote.getVisibility()!=visibility){modeNote.setVisibility(visibility);root.forceLayout();}
+                }
+                int width=Math.max(d(HomeScreen271.MIN_RECORD),MeasureSpec.getSize(widthSpec)-d(40));
+                int preferred=Math.min(width,d(idle?HomeScreen271.recordSize(densityDp,settings.mode==CUSTOM):176));
+                // First measure the real content at its compact minimum, not
+                // the artificially stretched fillViewport height.
+                homeBase(preferred);
+                super.onMeasure(widthSpec,heightSpec);
+                int budget=getMeasuredHeight()-homeUsed();
+                if(!idle){
+                    if(budget<0&&preferred>d(HomeScreen271.MIN_RECORD)){
+                        homeSquare(Math.max(d(HomeScreen271.MIN_RECORD),preferred+budget));
+                        super.onMeasure(widthSpec,heightSpec);
+                    }
+                    return;
+                }
+                if(budget<0){
+                    int fit=Math.max(d(HomeScreen271.MIN_RECORD),preferred+budget);
+                    if(fit<preferred){homeSquare(fit);super.onMeasure(widthSpec,heightSpec);}
+                    // Text or warnings which cannot fit even at the safe minimum
+                    // retain the accessibility scroll fallback.
+                    return;
+                }
+                if(budget==0)return;
+                int recordCap=Math.max(0,Math.min(width,d(HomeLayout272.MAX_RECORD_DP))-preferred);
+                int[] caps={recordCap,d(20),d(20),d(12),modeSecondary==null?0:d(12),
+                        d(11),d(11),d(8),d(6),d(6),d(16)};
+                int[] extra=HomeLayout272.distribute(budget,caps,new int[]{1,3,3,2,2,2,2,1,2,2,1});
+                int allocated=0;for(int n:extra)allocated+=n;
+                int rest=budget-allocated;
+                // Useful area first: a larger capture control, taller tap rows,
+                // and breathable card spacing. On very tall screens only the
+                // residual is balanced around the content instead of below it.
+                homeSquare(preferred+extra[0]);
+                homeHeight(audioRow,audioRow.getMeasuredHeight()+extra[1]);
+                homeHeight(countdownRow,countdownRow.getMeasuredHeight()+extra[2]);
+                homeHeight(modePrimary,d(52)+extra[3]);
+                if(modeSecondary!=null)homeHeight(modeSecondary,d(52)+extra[4]);
+                homeTop(deviceLine,d(5)+extra[5]);
+                homeTop(displayLine,d(5)+extra[6]);
+                homeTop(status,d(2)+extra[7]+HomeLayout272.remainingPart(rest,0,5));
+                homeTop(setup,d(14)+extra[8]+HomeLayout272.remainingPart(rest,1,5));
+                homeTop(modePrimary,d(12)+HomeLayout272.remainingPart(rest,2,5));
+                homeTop(settingsCard,d(12)+extra[9]+HomeLayout272.remainingPart(rest,3,5));
+                homeHeight(protection,protection.getMeasuredHeight()+extra[10]);
+                homeBottom(protection,HomeLayout272.remainingPart(rest,4,5));
+                super.onMeasure(widthSpec,heightSpec);
+                // A measured adjustment never hides a control if a font/layout
+                // rounding edge consumes an unexpected extra pixel.
+                int overflow=homeUsed()-getMeasuredHeight();
+                if(overflow>0&&record.getLayoutParams().height>d(HomeScreen271.MIN_RECORD)){
+                    homeSquare(Math.max(d(HomeScreen271.MIN_RECORD),record.getLayoutParams().height-overflow));
+                    super.onMeasure(widthSpec,heightSpec);
+                }
+            }
+        };
+        scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        put(homePage,scroll,-1,0,0,1);
+        root=box(true);root.setPadding(d(20),d(4),d(20),d(6));scroll.addView(root);
+        LinearLayout header=row(root,50);
         icon(header,LOGO,WHITE,26);space(header,10);
         
         LinearLayout brand=put(header,box(true),0,-2,0,1);
@@ -128,16 +211,16 @@ public final class MainActivity extends Activity {
         settingsButton=icon(header,TUNE,WHITE,48);
         settingsButton.setBackground(shape(PANEL,23));settingsButton.setPadding(d(12),0,d(12),0);
         settingsButton.setContentDescription("Recording settings");click(settingsButton,v->settingsSheet());
-        status=put(root,center("Ready",12,GREEN,true),-2,-2,6,0);
-        status.setMinHeight(d(26));
+        status=put(root,center("Ready",12,GREEN,true),-2,-2,2,0);
+        status.setMinHeight(d(24));
         status.setPadding(d(13),0,d(13),0);status.setBackground(shape(0xff142e2b,20));
-        int diameter=getResources().getConfiguration().screenHeightDp<690?146:176;
-        record=put(root,new Art(this,RECORD,RED),diameter,diameter,3,0);
+        int diameter=HomeScreen271.recordSize(getResources().getConfiguration().screenHeightDp,settings.mode==CUSTOM);
+        record=put(root,new Art(this,RECORD,RED),diameter,diameter,0,0);
         record.setContentDescription("Start recording");record.setFocusable(true);record.setOnClickListener(v->tap());
-        heading=put(root,center("Tap to record",24,WHITE,true),-1,-2,0,0);
+        heading=put(root,center("Tap to record",22,WHITE,true),-1,-2,0,0);
         heading.setLetterSpacing(-.025f);heading.setFontFeatureSettings("tnum");
-        hint=put(root,center("",13,SUB,false),-1,-2,7,0);
-        banner=put(root,center("",13,GREEN,false),-1,-2,12,0);
+        hint=put(root,center("",12,SUB,false),-1,-2,4,0);
+        banner=put(root,center("",13,GREEN,false),-1,-2,6,0);
         banner.setPadding(d(10),d(10),d(10),d(10));banner.setBackground(shape(PANEL,12));
         banner.setVisibility(View.GONE);
         click(banner,v->{
@@ -157,13 +240,13 @@ public final class MainActivity extends Activity {
         createDeviceCard();
         boolean twoRows=getResources().getConfiguration().fontScale>1.16f ||
                 getResources().getConfiguration().screenWidthDp<345;
-        LinearLayout modes=put(setup,box(false),-1,56,12,0);
-        modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(4),d(4),d(4));
+        LinearLayout modes=put(setup,box(false),-1,52,12,0);modePrimary=modes;
+        modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(2),d(4),d(2));
         for(int i=0;i<4;i++){
             final int index=i;
             if(twoRows && i==2) {
-                modes=put(setup,box(false),-1,56,4,0);
-                modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(4),d(4),d(4));
+                modes=put(setup,box(false),-1,52,4,0);modeSecondary=modes;
+                modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(2),d(4),d(2));
             }
             TextView tab=put(modes,center(MODES[i],13,SUB,true),0,-1,0,1);
             tab.setContentDescription(MODES[i]+" mode");
@@ -172,36 +255,88 @@ public final class MainActivity extends Activity {
                 if(settings.mode!=index){settings.preset(index);changed();}
             });
         }
-        modeNote=put(setup,center("",13,SUB,false),-1,-2,10,0);
+        modeNote=put(setup,center("",12,SUB,false),-1,-2,5,0);
         modeNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout card=put(setup,box(true),-1,-2,16,0);card.setBackground(shape(PANEL,20));
-        customRow=add(card,box(true),-1,-2);
+        LinearLayout card=put(setup,box(true),-1,-2,12,0);settingsCard=card;card.setBackground(shape(PANEL,20));
+        customRow=add(card,box(false),-1,-2);
+        customRow.setPadding(d(4),0,d(4),0);
         addField(0);addField(1);addField(2);
-        LinearLayout ar=row(card,58);
+        LinearLayout ar=row(card,48);audioRow=ar;
         space(ar,16);audioIcon=icon(ar,SOUND,RED,22);space(ar,12);
         put(ar,text("Audio",15,WHITE,true),0,-2,0,1);
         audioValue=value(ar);space(ar,5);icon(ar,ARROW,DIM,20);space(ar,12);
         click(ar,v->soundSheet());line(card);
-        LinearLayout cr=row(card,58);
+        LinearLayout cr=row(card,48);countdownRow=cr;
         space(cr,16);icon(cr,TIMER,RED,22);space(cr,12);
         put(cr,text("Countdown",15,WHITE,true),0,-2,0,1);
         countdownValue=value(cr);space(cr,5);icon(cr,ARROW,DIM,20);space(cr,12);
         click(cr,v->countdownSheet());
-        protection=put(setup,center(recoveryLabel(),12,SUB,false),-1,-2,10,0);
+        protection=put(setup,center(recoveryLabel(),12,SUB,false),-1,-2,3,0);
+        protection.setMinHeight(d(48));
         click(protection,v->recoverySheet());
-        historyBox=put(root,box(true),-1,-2,16,0);
-        LinearLayout recent=row(historyBox,48);
-        historyTitle=put(recent,text("Recordings",18,WHITE,true),0,-2,0,1);
-        TextView more=add(recent,center("View all",13,RED,true),78,48);
-        click(more,v->{showAll=!showAll;galleryPage=0;more.setText(showAll?"Show less":"View all");loadClips();});
-        more.setTag("more");
-        clipList=add(historyBox,box(true),-1,-2);
+        int windowHeight=getResources().getConfiguration().screenHeightDp;
+        recordingsFooter=add(homePage,box(false),-1,-2);
+        recordingsFooter.setMinimumHeight(d(HomeLayout272.footerHeight(windowHeight)));
+        recordingsFooter.setGravity(Gravity.CENTER);
+        recordingsFooter.setPadding(d(20),d(8),d(20),d(HomeLayout272.footerBottom(windowHeight)));
+        int buttonWidth=HomeLayout272.footerWidth(getResources().getConfiguration().screenWidthDp,getResources().getConfiguration().fontScale);
+        LinearLayout videosButton=add(recordingsFooter,box(false),buttonWidth,-2);
+        // The record control is the primary coral action; the video library
+        // is a compact, centered, tonal/outlined secondary action.
+        videosButton.setMinimumHeight(d(48));videosButton.setPadding(d(16),d(8),d(14),d(8));
+        GradientDrawable videoShape=shape(0xff202733,24);videoShape.setStroke(d(1),0xff374353);
+        videosButton.setBackground(videoShape);
+        icon(videosButton,FILES,WHITE,20);space(videosButton,11);
+        put(videosButton,text("Recording Videos",15,WHITE,true),0,-2,0,1);
+        icon(videosButton,ARROW,SUB,18);
+        videosButton.setContentDescription("Recording Videos");click(videosButton,v->openVideos());
+        createVideosPage(wrapper,lp.width);
         setContentView(wrapper);
         changed();refresh();renderClips();
+        if(b!=null&&b.getBoolean("galleryOpen271")&&!requesting&&RecorderService.current==null){openVideos();galleryPage=Math.max(0,b.getInt("galleryPage271"));}
         if(legacyRate&&!prefs(this).getBoolean("rateNotice944",false)){
             prefs(this).edit().putBoolean("rateNotice944",true).apply();
             notice("Saved rates below 60 FPS are raised to 60. Review Custom or Advanced settings.");
         }
+    }
+    // Change only layout parameters during measurement. forceLayout marks
+    // ancestors for the next measure without scheduling a requestLayout loop.
+    void homeForce(View v){
+        for(View node=v;node!=null&&node!=scroll;){
+            node.forceLayout();ViewParent parent=node.getParent();
+            node=parent instanceof View?(View)parent:null;
+        }
+    }
+    void homeHeight(View v,int height){
+        if(v==null)return;ViewGroup.LayoutParams p=v.getLayoutParams();
+        if(p!=null&&p.height!=height){p.height=height;homeForce(v);}
+    }
+    void homeSquare(int size){
+        if(record==null)return;ViewGroup.LayoutParams p=record.getLayoutParams();
+        if(p.width!=size||p.height!=size){p.width=p.height=size;homeForce(record);}
+    }
+    void homeTop(View v,int top){
+        if(v==null)return;LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)v.getLayoutParams();
+        if(p.topMargin!=top){p.topMargin=top;homeForce(v);}
+    }
+    void homeBottom(View v,int bottom){
+        if(v==null)return;LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)v.getLayoutParams();
+        if(p.bottomMargin!=bottom){p.bottomMargin=bottom;homeForce(v);}
+    }
+    void homeBase(int preferred){
+        homeSquare(preferred);homeHeight(audioRow,-2);homeHeight(countdownRow,-2);
+        homeHeight(modePrimary,d(52));homeHeight(modeSecondary,d(52));homeTop(modePrimary,d(12));
+        homeTop(deviceLine,d(5));homeTop(displayLine,d(5));homeTop(status,d(2));
+        homeTop(setup,d(14));homeTop(settingsCard,d(12));homeHeight(protection,-2);homeBottom(protection,0);
+    }
+    int homeUsed(){
+        if(root==null)return 0;int used=root.getPaddingTop()+root.getPaddingBottom();
+        for(int i=0;i<root.getChildCount();i++){
+            View child=root.getChildAt(i);if(child.getVisibility()==View.GONE)continue;
+            LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)child.getLayoutParams();
+            used+=child.getMeasuredHeight()+lp.topMargin+lp.bottomMargin;
+        }
+        return used;
     }
     int target(){
         int wanted=Profiles.requested(this,settings,screen);
@@ -219,7 +354,7 @@ public final class MainActivity extends Activity {
     boolean reading;
     void createDeviceCard(){
         deviceCard=put(setup,box(true),-1,-2,0,0);
-        deviceCard.setPadding(d(15),d(12),d(14),d(12));
+        deviceCard.setPadding(d(15),d(9),d(14),d(9));
         LinearLayout top=add(deviceCard,box(false),-1,-2);
         deviceDot=add(top,new View(this),8,8);space(top,9);
         deviceTitle=put(top,text("Device status",15,WHITE,true),0,-2,0,1);
@@ -272,7 +407,7 @@ public final class MainActivity extends Activity {
         String title=s.thermal>=5?"Cooling required":s.thermal==4?"Critical heat":s.storage()?"Storage low":s.thermal>=3?"High thermal pressure":
             s.saver?"Battery saver":s.low?"Memory pressure":s.thermal==2?"Moderate heat":
             constrained?"Recording target limited":s.thermal==1?"Device warm":s.thermal<0?"Device status":settings.mode==CUSTOM?"Device status":"Device ready";
-        String metrics=(s.temp==Integer.MIN_VALUE?"":"Battery "+s.battery()+"   ·   ")+
+        String metrics=(s.temp==Integer.MIN_VALUE?"Device temperature unavailable   ·   ":"Device temperature "+s.battery()+"   ·   ")+
             (s.thermal<0?"Thermal N/A":s.heat()+" thermal");
         setLabel(deviceTitle,title);
         if(paintedCardColor!=color){
@@ -308,7 +443,7 @@ public final class MainActivity extends Activity {
         if(device==null){notice("Checking device…");return;}
         DeviceStatus s=device;
         LinearLayout p=sheet("Device status","Snapshot at opening. Temperature is measured at the battery. Android reports thermal and memory pressure separately.");
-        statRow(p,"Battery temperature",s.battery());
+        statRow(p,"Device temperature (battery sensor)",s.battery());
         statRow(p,"Battery level",s.charge<0?"Unavailable":s.charge+"%");
         statRow(p,"Thermal status",s.heat());
         statRow(p,"Memory pressure",s.available<0?"Unavailable":s.low?"High":"Normal");
@@ -361,7 +496,10 @@ public final class MainActivity extends Activity {
     void updateCustomHome(){
         customRow.setVisibility(settings.mode==CUSTOM?View.VISIBLE:View.GONE);
         if(settings.mode==CUSTOM){
-            for(int i=0;i<fields.length;i++)fields[i].setText(label(screen,i,fieldValue(settings,i)));
+            for(int i=0;i<fields.length;i++){
+                String selected=label(screen,i,fieldValue(settings,i));fields[i].setText(selected);
+                ((View)fields[i].getParent()).setContentDescription(FIELDS[i]+", "+selected);
+            }
             modeNote.setText(basicCustom(settings,screen)?CustomEditor955.preview(screen,settings).split("\n")[1]+
                     (customFallback259()==1?" · Automatic fallback":" · Exact only"):"Check resolution and frame rate");
         }
@@ -379,6 +517,12 @@ public final class MainActivity extends Activity {
             return label+"  ·  up to "+target()+" fps";
         }
         return (targetSide()==edge?"Native":targetSide()+"p")+(settings.mode==CUSTOM?"  ·  ":"  ·  up to ")+target()+" fps"+(settings.mode==CUSTOM?" target":"");
+    }
+    String homeEstimate(){
+        if(device!=null&&device.thermal>=3)return targetDescription();
+        if(settings.mode==CUSTOM)return "Selected setup: "+targetSide()+"p · "+target()+" fps target ("+
+                (settings.codec==0?"Auto codec":CODECS[settings.codec])+")";
+        return HomeScreen271.estimate(targetDescription());
     }
     void changed(){
         lastScreen="";
@@ -428,17 +572,17 @@ public final class MainActivity extends Activity {
         setup.setVisibility(idle?View.VISIBLE:View.GONE);
         settingsButton.setVisibility(idle?View.VISIBLE:View.INVISIBLE);
         actions.setVisibility(!idle && s.running && !s.stopping?View.VISIBLE:View.GONE);
-        historyBox.setVisibility(idle?View.VISIBLE:View.GONE);
+        recordingsFooter.setVisibility(idle?View.VISIBLE:View.GONE);
+        if(!idle&&galleryOpen)closeVideos();
         String msg=RecorderService.message;
-        banner.setVisibility(idle && !msg.isEmpty()?View.VISIBLE:View.GONE);
+        String homeNotice=HomeScreen271.homeNotice(msg);
+        banner.setVisibility(idle&&!homeNotice.isEmpty()?View.VISIBLE:View.GONE);
         if(idle&&!msg.equals(paintedBanner)){
             paintedBanner=msg;
-            boolean saved=msg.startsWith("Saved");
-            if(saved){
-                String[] parts=msg.split("\n",3);
-                banner.setText(parts[0]+"  ›"+(parts.length>1?"\n"+parts[1]:"")+(parts.length>2&&!parts[2].startsWith("Auto motion")&&!parts[2].startsWith("Max motion")?"\n"+parts[2].split("\n",2)[0]:""));
-            }else banner.setText(msg);
-            banner.setBackground(shape(msg.startsWith("Saved  ")?0xff142e2b:0xff382027,14));banner.setTextColor(msg.startsWith("Saved  ")?GREEN:msg.isEmpty()?SUB:RED);
+            banner.setText(homeNotice);
+            boolean notice=msg.startsWith("Saved  ");
+            banner.setBackground(shape(notice?PANEL:0xff382027,14));
+            banner.setTextColor(notice?0xffffca74:RED);
         }
         if(idle)recordStyle=false;
         if(idle){
@@ -463,7 +607,7 @@ public final class MainActivity extends Activity {
                 heading.setText("Checking recordings");
                 record.setContentDescription("Checking recordings");
             }
-            setLabel(hint,RecorderService.savingLate()?"Please wait for storage to finish.":Recovery.busy?Recovery.status:targetDescription());
+            setLabel(hint,RecorderService.savingLate()?"Please wait for storage to finish.":Recovery.busy?Recovery.status:homeEstimate());
         } else {
             record.setEnabled(!s.stopping);
             boolean preparing=!s.running && !s.stopping;
@@ -509,9 +653,9 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onSaveInstanceState(Bundle out){
-        out.putBoolean("critical232",requesting&&criticalOnce);out.putBoolean("lightOnce227",requesting&&lightOnce);out.putBoolean("request",requesting);out.putBoolean("compatibleOnce256",requesting&&compatibleOnce256);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
+        if(exportSource!=null)out.putString("exportSource272",exportSource.toString());out.putBoolean("galleryOpen271",galleryOpen);out.putInt("galleryPage271",galleryPage);out.putBoolean("critical232",requesting&&criticalOnce);out.putBoolean("lightOnce227",requesting&&lightOnce);out.putBoolean("request",requesting);out.putBoolean("compatibleOnce256",requesting&&compatibleOnce256);out.putBoolean("notif",shownNotif);super.onSaveInstanceState(out);
     }
-    @Override protected void onDestroy(){if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);clipIo.shutdownNow();io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
+    @Override protected void onDestroy(){cancelThumbs(true);thumbnailIo.shutdownNow();unregisterGalleryBack();if(tuning!=null)tuning.cancelled=true;ui.removeCallbacksAndMessages(null);clipIo.shutdownNow();io.shutdownNow();if(panel!=null)panel.dismiss();super.onDestroy();}
     boolean allowed(String permission){return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;}
     boolean lightOnce,criticalOnce,compatibleOnce256;
     int startHeat(){
@@ -614,6 +758,7 @@ public final class MainActivity extends Activity {
         if(tuning!=null){notice("Encoder test still running. Close the test to cancel.");return;}
         RecorderService s=RecorderService.current;
         if(s!=null){s.requestStop();return;}
+        if(GalleryExport272.busy.get()){notice("Finish saving the video copy first.");return;}
         if(requesting || waiting!=0)return;
         if(RecorderService.savingLate()){notice("Previous video is still saving. Please wait.");return;}
         cancelScan();
@@ -672,6 +817,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==SAVE_AS_272){finishSaveAs(result,data);return;}
         if(request!=22)return;
         requesting=false;
         if(result!=RESULT_OK||data==null){lightOnce=false;criticalOnce=false;compatibleOnce256=false;preparePreset();return;}
@@ -763,10 +909,12 @@ public final class MainActivity extends Activity {
     static final String[] FIELDS={"Resolution","Frame rate","Encoder"};
     final TextView[] fields=new TextView[FIELDS.length];
     void addField(int f){
-        LinearLayout r=row(customRow,52);
-        space(r,16);put(r,text(FIELDS[f],15,WHITE,true),0,-2,0,1);
-        fields[f]=value(r);space(r,5);icon(r,ARROW,DIM,20);space(r,12);
-        click(r,v->chooseField(f));line(customRow);
+        // Compact touch target; all three existing Custom picker actions remain.
+        LinearLayout r=put(customRow,box(true),0,-2,0,1);
+        r.setMinimumHeight(d(56));r.setGravity(Gravity.CENTER);r.setPadding(d(4),d(5),d(4),d(5));
+        add(r,center(FIELDS[f],11,SUB,false),-1,-2);
+        fields[f]=put(r,center("",13,WHITE,true),-1,-2,3,0);
+        r.setContentDescription(FIELDS[f]);click(r,v->chooseField(f));
     }
     String label(Screen d,int f,int n){
         if(f==FIELD_SIZE)return n==0?"Native · "+Math.min(d.width,d.height)+"p":n+"p";
@@ -1245,8 +1393,8 @@ public final class MainActivity extends Activity {
         if(settings.mode==CUSTOM)option(content,"Encoder fallback",customFallback259()==1?"On":"Exact only",this::customFallbackSheet259);
         option(content,"Advanced","",this::advancedSheet);
         option(content,"Diagnostics","",this::diagnosticsSheet);
-        option(content,"About","v0.2.71",()->sheet("1MB Recorder",
-            "Version 0.2.71  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+        option(content,"About","v0.2.74",()->sheet("1MB Recorder",
+            "Version 0.2.74  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
     }
     String recoveryLabel(){
         return MovieSink.enabled(this)?"Crash recovery on  ·  Fragmented MP4":"Crash recovery off  ·  Standard MP4";
@@ -1400,57 +1548,122 @@ public final class MainActivity extends Activity {
             if(Build.VERSION.SDK_INT<33)notice("Report copied");
         });
     }
+    void createVideosPage(FrameLayout wrapper,int width){
+        historyBox=box(true);historyBox.setBackgroundColor(BG);
+        wrapper.addView(historyBox,new FrameLayout.LayoutParams(width,-1,Gravity.CENTER_HORIZONTAL));
+        historyBox.setPadding(d(20),d(8),d(20),0);
+        LinearLayout bar=row(historyBox,54);
+        Art back=icon(bar,ARROW,WHITE,48);back.setRotation(180);back.setPadding(d(13),0,d(13),0);
+        back.setContentDescription("Back to home");click(back,v->closeVideos());
+        space(bar,7);historyTitle=put(bar,text("Recording Videos",20,WHITE,true),0,-2,0,1);
+        TextView refresh=add(bar,center("Refresh",13,RED,true),60,48);click(refresh,v->{mediaCache.evictAll();loadClips();});
+        galleryScroll=put(historyBox,new ScrollView(this),-1,0,0,1);
+        galleryScroll.setFillViewport(true);galleryScroll.setVerticalScrollBarEnabled(true);
+        LinearLayout list=box(true);list.setPadding(0,0,0,d(20));galleryScroll.addView(list);
+        LinearLayout stats=put(list,box(true),-1,-2,7,0);
+        stats.setBackground(shape(PANEL,20));stats.setPadding(d(16),d(15),d(16),d(14));
+        LinearLayout storageHead=row(stats,30);
+        put(storageHead,text("Storage analysis",17,WHITE,true),0,-2,0,1);
+        galleryCapacity=add(storageHead,text("Total —",12,SUB,false),-2,-2);
+        storageBar=put(stats,new StorageBar272(this),-1,11,4,0);
+        LinearLayout legend=put(stats,box(false),-1,-2,8,0);
+        galleryUsed=put(legend,text("Used —",13,RED,true),0,-2,0,1);
+        galleryFree=put(legend,text("Free —",13,GREEN,true),0,-2,0,1);
+        galleryFree.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        put(stats,new View(this),1,10,0,0);line(stats);
+        LinearLayout totals=row(stats,48);
+        LinearLayout recordingUsage=put(totals,box(true),0,-2,0,1);
+        add(recordingUsage,text("Recording videos",12,SUB,false),-1,-2);
+        galleryBytes=put(recordingUsage,text("Checking storage…",21,WHITE,true),-1,-2,3,0);
+        galleryCount=add(totals,text("Videos —",13,SUB,true),-2,-2);
+        clipList=put(list,box(true),-1,-2,8,0);
+        historyBox.setVisibility(View.GONE);
+    }
+    void openVideos(){
+        if(RecorderService.current!=null||requesting||waiting!=0||tuning!=null)return;
+        if(galleryOpen)return;
+        galleryOpen=true;galleryPage=0;galleryLoading=true;gallery=new ClipStore.Page();homePage.setVisibility(View.GONE);
+        historyBox.setVisibility(View.VISIBLE);registerGalleryBack();
+        galleryScroll.scrollTo(0,0);renderClips();loadClips();
+    }
+    void closeVideos(){
+        if(!galleryOpen)return;
+        galleryOpen=false;cancelClips();cancelThumbs(true);unregisterGalleryBack();
+        historyBox.setVisibility(View.GONE);clipList.removeAllViews();homePage.setVisibility(View.VISIBLE);
+    }
+    @Override public void onBackPressed(){if(galleryOpen)closeVideos();else super.onBackPressed();}
+    void registerGalleryBack(){
+        if(Build.VERSION.SDK_INT>=33&&galleryBack==null)galleryBack=GalleryBack33.register(this);
+    }
+    void unregisterGalleryBack(){
+        if(Build.VERSION.SDK_INT>=33&&galleryBack!=null){GalleryBack33.unregister(this,galleryBack);galleryBack=null;}
+    }
+    private static final class GalleryBack33{
+        static Object register(MainActivity a){
+            android.window.OnBackInvokedCallback callback=a::closeVideos;
+            a.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback);
+            return callback;
+        }
+        static void unregister(MainActivity a,Object callback){
+            a.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback)callback);
+        }
+    }
     void cancelClips(){
-        loadVersion++;
+        cancelThumbs(false);loadVersion++;
         if(clipQuery!=null){clipQuery.cancel();clipQuery=null;}
     }
     void loadClips(){
         cancelClips();
         if(!active||requesting||waiting!=0||clipIo.isShutdown()||RecorderService.current!=null)return;
+        Context app=getApplicationContext();
+        // Preserve the previous idle publication retry without enumerating
+        // videos or opening media metadata while the home page is visible.
+        if(!galleryOpen){clipIo.execute(()->{try{ClipStore.retryPublish(app);}catch(RuntimeException unavailable){/* retry on next idle check */}});return;}
         final int id=loadVersion,page=galleryPage;
-        final boolean all=showAll;
+        final boolean all=true;
+        galleryLoading=true;
         final CancellationSignal signal=new CancellationSignal();
         clipQuery=signal;
-        Context app=getApplicationContext();
         clipIo.execute(()->{
             try{
                 ClipStore.Page found=ClipStore.recent(app,all,page,signal);
                 ui.post(()->{
-                    if(!active||isDestroyed()||id!=loadVersion||RecorderService.current!=null||waiting!=0)return;
-                    clipQuery=null;
-                    boolean same=gallery.total==found.total&&gallery.start==found.start&&gallery.rows.size()==found.rows.size()
-                            &&!"Recordings unavailable".contentEquals(historyTitle.getText());
-                    for(int i=0;same&&i<found.rows.size();i++){
-                        ClipStore.Clip a=gallery.rows.get(i),b=found.rows.get(i);
-                        same=a.uri.equals(b.uri)&&a.bytes==b.bytes&&a.date==b.date&&a.seconds==b.seconds&&a.name.equals(b.name);
-                    }
-                    if(same&&found.total>3&&all!=(gallery.rows.size()>3))same=false;
-                    gallery=found;galleryPage=all?found.start/ClipPage960.SIZE:0;
-                    if(found.total<=3)showAll=false;
-                    if(!same)renderClips();
+                    if(!galleryOpen||!active||isDestroyed()||id!=loadVersion||RecorderService.current!=null||waiting!=0)return;
+                    clipQuery=null;galleryLoading=false;
+                    gallery=found;galleryPage=found.start/ClipPage960.SIZE;
+                    renderClips();
                 });
             }catch(OperationCanceledException cancelled){
                 // Replaced by a newer page or leaving the recorder.
             }catch(RuntimeException unavailable){
-                ui.post(()->{if(active&&id==loadVersion){clipQuery=null;historyTitle.setText("Recordings unavailable");}});
+                ui.post(()->{if(galleryOpen&&active&&id==loadVersion){clipQuery=null;galleryLoading=false;gallery=new ClipStore.Page();renderClips();}});
             }
         });
     }
     void stepPage(int step){
+        if(galleryLoading)return;
         galleryPage=Math.max(0,gallery.start/ClipPage960.SIZE+step);
-        loadClips();
+        galleryScroll.scrollTo(0,0);loadClips();
     }
     void renderClips(){
         List<ClipStore.Clip> clips=gallery.rows;
-        clipList.removeAllViews();
-        historyTitle.setText(gallery.total==0?"Recordings":"Recordings  ·  "+gallery.total);
-        TextView more=(TextView)historyBox.findViewWithTag("more");
-        more.setVisibility(gallery.total>3?View.VISIBLE:View.GONE);
-        more.setText(showAll?"Show less":"View all");
-        if(showAll&&gallery.total>ClipPage960.SIZE){
+        cancelThumbs(false);clipList.removeAllViews();
+        if(!gallery.available){
+            galleryBytes.setText(galleryLoading?"Checking storage…":"Storage unavailable");
+            galleryCount.setText("Videos —");galleryFree.setText("Free —");galleryUsed.setText("Used —");galleryCapacity.setText("Total —");storageBar.volume(-1,-1);
+            put(clipList,center(galleryLoading?"Loading recordings…":"Could not read recordings. Tap Refresh to retry.",14,SUB,false),-1,-2,18,0);
+            return;
+        }
+        galleryBytes.setText(HomeScreen271.recordedSize(gallery.storage));
+        galleryCount.setText(gallery.total+(gallery.total==1?" video":" videos"));
+        galleryFree.setText("Free "+HomeScreen271.bytes(gallery.free));
+        galleryCapacity.setText("Total "+HomeScreen271.bytes(gallery.volumeTotal));
+        galleryUsed.setText("Used "+HomeScreen271.bytes(gallery.volumeTotal>0&&gallery.free>=0&&gallery.free<=gallery.volumeTotal?gallery.volumeTotal-gallery.free:-1));
+        storageBar.volume(gallery.volumeTotal,gallery.free);
+        if(gallery.total>ClipPage960.SIZE){
             LinearLayout nav=row(clipList,52);
             TextView prev=put(nav,center("Previous",14,RED,true),0,48,0,1);
-            put(nav,center((gallery.start+1)+"–"+(gallery.start+clips.size()),14,SUB,false),0,48,0,1);
+            put(nav,center((gallery.start+1)+"–"+(gallery.start+clips.size())+" / "+gallery.total,13,SUB,false),0,48,0,1);
             TextView next=put(nav,center("Next",14,RED,true),0,48,0,1);
             click(prev,v->stepPage(-1));click(next,v->stepPage(1));
             prev.setEnabled(gallery.start>0);next.setEnabled(gallery.start+clips.size()<gallery.total);
@@ -1461,23 +1674,35 @@ public final class MainActivity extends Activity {
             space(empty,17);icon(empty,FILES,DIM,26);space(empty,14);
             put(empty,text("Your recordings will appear here",14,SUB,false),0,-2,0,1);return;
         }
-        int lim=showAll?clips.size():Math.min(3,clips.size());
-        SimpleDateFormat fmt=new SimpleDateFormat("d MMM, h:mm a",Locale.getDefault());
-        for(int i=0;i<lim;i++){
+        List<ThumbJob> jobs=new ArrayList<>();
+        for(int i=0;i<clips.size();i++){
             ClipStore.Clip clip=clips.get(i);
             LinearLayout row=put(clipList,box(false),-1,-2,i==0?0:9,0);
-            row.setMinimumHeight(d(76));row.setPadding(0,d(10),0,d(10));row.setBackground(shape(PANEL,18));
-            space(row,13);Art play=icon(row,PLAY,RED,45);play.setBackground(shape(0xff3a242b,14));
-            play.setPadding(d(11),0,d(11),0);
-            space(row,13);
+            row.setMinimumHeight(d(96));row.setPadding(d(10),d(10),d(4),d(10));row.setBackground(shape(PANEL,16));
+            FrameLayout thumb=add(row,new FrameLayout(this),88,66);
+            thumb.setBackground(shape(0xff10151e,10));thumb.setClipToOutline(true);
+            ImageView picture=new ImageView(this);picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            picture.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            thumb.addView(picture,new FrameLayout.LayoutParams(-1,-1));
+            Art fallback=new Art(this,PLAY,RED);thumb.addView(fallback,new FrameLayout.LayoutParams(d(30),d(30),Gravity.CENTER));
+            space(row,10);
             LinearLayout meta=put(row,box(true),0,-2,0,1);
-            String date=fmt.format(new Date(clip.date));
-            add(meta,text(date,15,WHITE,true),-1,-2);
-            put(meta,text(RecorderService.time(clip.seconds)+"  ·  "+String.format(Locale.US,"%.1f MB",clip.bytes/1e6),
-                    13,SUB,false),-1,-2,5,0);
+            String name=clipTitle(clip);
+            TextView title=add(meta,text(name,13,WHITE,true),-1,-2);
+            title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView timing=put(meta,text(RecorderService.time(clip.seconds)+" · "+HomeScreen271.bytes(clip.bytes),12,SUB,false),-1,-2,4,0);
+            TextView facts=put(meta,text("Checking quality and FPS…",12,SUB,false),-1,-2,4,0);
             click(row,v->open(clip,false));
-            Art options=icon(row,MORE,SUB,48);options.setPadding(d(12),0,d(12),0);
-            options.setContentDescription("Options for "+date);click(options,v->clipSheet(clip));
+            Art options=icon(row,MORE,SUB,48);options.setPadding(d(10),0,d(10),0);
+            options.setContentDescription("Options for "+name);click(options,v->clipMenu(options,clip));
+            ThumbJob job=new ThumbJob(clip,picture,fallback,timing,facts);
+            GalleryMedia272.Info cached=mediaCache.get(job.key);
+            if(cached!=null)paintThumb(job,cached);else jobs.add(job);
+        }
+        loadThumbnails(jobs);
+        if(gallery.start+clips.size()<gallery.total){
+            TextView next=put(clipList,center("Next page  ›",14,RED,true),-1,48,12,0);
+            click(next,v->stepPage(1));
         }
     }
     void open(ClipStore.Clip clip,boolean share){
@@ -1491,22 +1716,127 @@ public final class MainActivity extends Activity {
             startActivity(share?Intent.createChooser(i,"Share recording"):i);
         }catch(RuntimeException e){notice(share?"Unable to share this file.":"No video player available.");}
     }
-    void clipSheet(ClipStore.Clip clip){
-        LinearLayout content=sheet("Recording",clip.name);
-        option(content,"Play","",()->{panel.dismiss();open(clip,false);});
-        option(content,"Share","",()->{panel.dismiss();open(clip,true);});
-        if(clip.name.equals(prefs(this).getString("savedName",prefs(this).getString("lastName",""))))option(content,"Session details","",this::savedReport);
-        TextView delete=add(content,text("Delete",16,RED,true),-1,56);
-        click(delete,v->{panel.dismiss();
-            new AlertDialog.Builder(this).setTitle("Delete this recording?")
-                .setMessage("This removes the video from your device.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dlg,which)->io.execute(()->{
-                    boolean ok;
-                    try{ok=getContentResolver().delete(clip.uri,null,null)>0;}
-                    catch(RuntimeException e){ok=false;}
-                    String msg=ok?"Recording deleted":"Could not delete the recording";
-                    ui.post(()->{if(!isDestroyed()){notice(msg);loadClips();}});
-                })).show();
+    String clipKey(ClipStore.Clip clip){return clip.uri+"|"+clip.name+"|"+clip.date;}
+    String clipTitle(ClipStore.Clip clip){return prefs(this).getString("clipTitle272."+clipKey(clip),clip.name);}
+    String mediaKey(ClipStore.Clip clip){return clipKey(clip)+"|"+clip.bytes+"|"+clip.durationMillis;}
+    final class ThumbJob{
+        final ClipStore.Clip clip;final String key;final ImageView image;final Art placeholder;final TextView timing,facts;
+        ThumbJob(ClipStore.Clip c,ImageView im,Art p,TextView t,TextView f){clip=c;key=mediaKey(c);image=im;placeholder=p;timing=t;facts=f;}
+    }
+    void paintThumb(ThumbJob job,GalleryMedia272.Info info){
+        job.timing.setText(RecorderService.time(info.durationMs>0?info.durationMs/1000:job.clip.seconds)+" · "+HomeScreen271.bytes(job.clip.bytes));
+        job.facts.setText(info.quality()+" · "+info.fps());
+        job.facts.setContentDescription(info.quality()+", average encoded file rate "+info.fps());
+        if(info.image!=null){job.image.setImageBitmap(info.image);job.placeholder.setVisibility(View.GONE);}
+    }
+    void cancelThumbs(boolean clear){
+        thumbGeneration++;
+        if(thumbSignal!=null){try{thumbSignal.cancel();}catch(RuntimeException unavailable){}thumbSignal=null;}
+        if(thumbTask!=null){thumbTask.cancel(true);thumbTask=null;thumbnailIo.purge();}
+        if(clear)mediaCache.evictAll();
+    }
+    void loadThumbnails(List<ThumbJob> jobs){
+        if(jobs.isEmpty()||!galleryOpen||!active||RecorderService.current!=null||thumbnailIo.isShutdown())return;
+        final int token=thumbGeneration;final CancellationSignal signal=new CancellationSignal();thumbSignal=signal;
+        final Context app=getApplicationContext();
+        thumbTask=thumbnailIo.submit(()->{
+            for(ThumbJob job:jobs){
+                if(signal.isCanceled()||Thread.currentThread().isInterrupted()||RecorderService.current!=null)break;
+                GalleryMedia272.Info got;
+                try{got=GalleryMedia272.read(app,job.clip.uri,job.clip.durationMillis,signal);}
+                catch(OperationCanceledException cancelled){break;}
+                catch(RuntimeException|OutOfMemoryError unavailable){got=new GalleryMedia272.Info();got.durationMs=job.clip.durationMillis;}
+                final GalleryMedia272.Info info=got;
+                ui.post(()->{
+                    if(!galleryOpen||!active||isDestroyed()||token!=thumbGeneration||signal.isCanceled()||RecorderService.current!=null)return;
+                    mediaCache.put(job.key,info);paintThumb(job,info);
+                });
+            }
         });
+    }
+    void clipMenu(View anchor,ClipStore.Clip clip){
+        PopupMenu menu=new PopupMenu(this,anchor);
+        String[] labels={"Open","Rename","Save","Save as","Details","Share","Delete"};
+        for(int i=0;i<labels.length;i++)menu.getMenu().add(0,i, i,labels[i]);
+        menu.setOnMenuItemClickListener(item->{
+            switch(item.getItemId()){
+                case 0:open(clip,false);break;
+                case 1:renameClip(clip);break;
+                case 2:new AlertDialog.Builder(this).setTitle("Already saved").setMessage("Movies / 1MB Recorder / "+clip.name)
+                        .setPositiveButton("OK",null).show();break;
+                case 3:saveAs(clip);break;
+                case 4:clipDetails(clip);break;
+                case 5:open(clip,true);break;
+                case 6:deleteClip(clip);break;
+            }
+            return true;
+        });
+        menu.show();
+    }
+    void renameClip(ClipStore.Clip clip){
+        EditText name=new EditText(this);name.setSingleLine(true);name.setText(clipTitle(clip));
+        LinearLayout body=box(true);body.setPadding(d(20),d(8),d(20),0);
+        TextView detail=add(body,text("Changes the title in Recording Videos. The original saved file is not moved or overwritten.",13,SUB,false),-1,-2);
+        add(body,name,-1,-2);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Rename recording").setView(body)
+                .setNegativeButton("Cancel",null).setPositiveButton("Rename",null).create();
+        dialog.setOnShowListener(x->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=name.getText().toString().trim();
+            if(value.isEmpty()||value.length()>100||value.indexOf('/')>=0||value.indexOf('\\')>=0||java.util.regex.Pattern.compile("[\\p{Cntrl}]").matcher(value).find()){
+                name.setError("Enter a valid file title");return;
+            }
+            if(!value.toLowerCase(Locale.ROOT).endsWith(".mp4"))value+=".mp4";
+            prefs(this).edit().putString("clipTitle272."+clipKey(clip),value).apply();dialog.dismiss();renderClips();
+        }));
+        dialog.show();
+    }
+    void clipDetails(ClipStore.Clip clip){
+        GalleryMedia272.Info info=mediaCache.get(mediaKey(clip));
+        LinearLayout p=sheet("Recording details","");
+        statRow(p,"Name",clipTitle(clip));statRow(p,"Stored file",clip.name);
+        statRow(p,"Duration",RecorderService.time(info!=null&&info.durationMs>0?info.durationMs/1000:clip.seconds));
+        statRow(p,"File size",HomeScreen271.bytes(clip.bytes));
+        statRow(p,"Resolution",info==null?"Checking…":info.quality());
+        statRow(p,"Average file FPS",info==null?"Checking…":info.fps());
+        statRow(p,"Location","Movies / 1MB Recorder");
+        if(info!=null&&info.samples>0)statRow(p,"Video samples",""+info.samples);
+        if(clip.name.equals(prefs(this).getString("savedName",prefs(this).getString("lastName",""))))option(p,"Session report","",this::savedReport);
+    }
+    void saveAs(ClipStore.Clip clip){
+        if(GalleryExport272.busy.get()){notice("A copy is already being saved.");return;}
+        exportSource=clip.uri;
+        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("video/mp4")
+                .putExtra(Intent.EXTRA_TITLE,clipTitle(clip));
+        try{startActivityForResult(intent,SAVE_AS_272);}catch(RuntimeException e){exportSource=null;notice("File picker unavailable.");}
+    }
+    void finishSaveAs(int result,Intent data){
+        android.net.Uri from=exportSource;exportSource=null;
+        if(result!=RESULT_OK||data==null||data.getData()==null||from==null)return;
+        if(RecorderService.current!=null||RecorderService.savingLate()){notice("Finish recording before saving a copy.");return;}
+        android.net.Uri to=data.getData();
+        if(!GalleryExport272.busy.compareAndSet(false,true)){notice("A copy is already being saved.");return;}
+        notice("Saving a separate copy…");
+        Context app=getApplicationContext();
+        try{new Thread(()->{
+            String message;
+            try{GalleryExport272.copy(app,from,to);message="Copy saved. Original unchanged.";}
+            catch(Exception|OutOfMemoryError e){message="Copy could not finish. Destination may be incomplete. Original unchanged.";}
+            finally{GalleryExport272.busy.set(false);}
+            final String done=message;ui.post(()->{if(!isDestroyed()){notice(done);loadClips();}
+                else Toast.makeText(app,done,Toast.LENGTH_LONG).show();});
+        },"Save recording copy").start();}catch(RuntimeException|OutOfMemoryError e){GalleryExport272.busy.set(false);notice("Could not start copy. Original unchanged.");}
+    }
+    void deleteClip(ClipStore.Clip clip){
+        if(GalleryExport272.busy.get()){notice("Finish saving the copy first.");return;}
+        new AlertDialog.Builder(this).setTitle("Delete this recording?")
+            .setMessage("This removes the video from your device.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dlg,which)->io.execute(()->{
+                boolean ok;
+                try{ok=getContentResolver().delete(clip.uri,null,null)>0;}
+                catch(RuntimeException e){ok=false;}
+                if(ok)prefs(this).edit().remove("clipTitle272."+clipKey(clip)).apply();
+                String msg=ok?"Recording deleted":"Could not delete the recording";
+                ui.post(()->{if(!isDestroyed()){mediaCache.remove(mediaKey(clip));notice(msg);loadClips();}});
+            })).show();
     }
 }

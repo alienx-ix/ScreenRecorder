@@ -7,6 +7,7 @@ src=next((root.parent/'app/src/main').rglob('ClipStore.java'))
 with TemporaryDirectory() as td:
  d=Path(td)
  (d/'ClipStore.java').write_bytes(src.read_bytes())
+ (d/'HomeScreen271.java').write_bytes((src.parent/'HomeScreen271.java').read_bytes())
  (d/'FileSeal269.java').write_bytes((src.parent/'FileSeal269.java').read_bytes())
  def mock(pkg,name,content):
   (d/(name+'.java')).write_text('package android.'+pkg+';\n'+content)
@@ -106,7 +107,7 @@ with TemporaryDirectory() as td:
  mock('os','Build','public class Build{public static class VERSION{public static int SDK_INT=36;}}')
  mock('os','Environment','''public class Environment{public static final String DIRECTORY_MOVIES="Movies",MEDIA_MOUNTED="mounted";public static String getExternalStorageState(){return MEDIA_MOUNTED;}public static java.io.File getExternalStorageDirectory(){return new java.io.File(".");}}''')
  mock('os','CancellationSignal','public class CancellationSignal{public void throwIfCanceled(){}}')
- mock('os','StatFs','public class StatFs{public StatFs(String s){}public long getAvailableBytes(){return 10000000000L;}}')
+ mock('os','StatFs','public class StatFs{public StatFs(String s){}public long getAvailableBytes(){return 10000000000L;}public long getTotalBytes(){return 64000000000L;}}')
  mock('system','StructStatVfs','public class StructStatVfs{public long f_bavail=1000000,f_frsize=4096;}')
  mock('system','Os','public class Os{public static boolean failRename;public static StructStatVfs fstatvfs(java.io.FileDescriptor fd){return new StructStatVfs();}public static void rename(String a,String b)throws java.io.IOException{if(failRename)throw new java.io.IOException("rename");java.nio.file.Files.move(java.nio.file.Paths.get(a),java.nio.file.Paths.get(b),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}}')
  mock('media','MediaMuxer','''public class MediaMuxer{public static class OutputFormat{public static int MUXER_OUTPUT_MPEG_4;}public MediaMuxer(java.io.FileDescriptor d,int t){}public MediaMuxer(String p,int t){}}''')

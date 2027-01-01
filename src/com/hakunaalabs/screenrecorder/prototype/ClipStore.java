@@ -544,11 +544,14 @@ final class ClipStore {
     static final class Clip {
         Uri uri;
         String name;
-        long bytes,seconds,date;
+        long bytes,seconds,date,durationMillis;
     }
     static final class Page {
         final List<Clip> rows=new ArrayList<>();
         int total,start;
+        final HomeScreen271.Storage storage=new HomeScreen271.Storage();
+        long free=-1,volumeTotal=-1;
+        boolean available;
     }
     static Page recent(Context c,boolean all,int page,CancellationSignal stop) {
         Page out=new Page();
@@ -564,13 +567,15 @@ final class ClipStore {
         try(Cursor cur=c.getContentResolver().query(COLLECTION,
                 new String[]{_ID,DISPLAY_NAME,SIZE,MediaStore.Video.Media.DURATION,DATE_ADDED},
                 selection,new String[]{where,"Studio_%.mp4"},DATE_ADDED+" DESC, "+_ID+" DESC",stop)) {
-            if(cur!=null) while(cur.moveToNext()) {
+            if(cur==null)return out;
+            while(cur.moveToNext()) {
                 stop.throwIfCanceled();
                 String name=cur.getString(1);
                 if(name==null||!NAME.matcher(name).matches())continue;
                 selectionPage.match(cur.getPosition());
+                out.storage.add(cur.isNull(2)?-1:cur.getLong(2));
             }
-            out.start=selectionPage.start;out.total=selectionPage.total;
+            out.start=selectionPage.start;out.total=selectionPage.total;out.available=true;
             for(int i=0;i<selectionPage.count;i++){
                 stop.throwIfCanceled();
                 if(!cur.moveToPosition(selectionPage.positions[i]))continue;
@@ -578,16 +583,18 @@ final class ClipStore {
                 if(name==null||!NAME.matcher(name).matches())continue;
                 Clip clip=new Clip();
                 clip.uri=ContentUris.withAppendedId(COLLECTION,cur.getLong(0));
-                clip.name=name;clip.bytes=cur.getLong(2);clip.date=cur.getLong(4)*1000;
+                clip.name=name;clip.bytes=cur.isNull(2)?-1:cur.getLong(2);clip.date=cur.getLong(4)*1000;
                 clip.seconds=cur.getLong(3); // milliseconds until the cursor closes
                 out.rows.add(clip);
             }
         }
+        try{StatFs fs=new StatFs(Environment.getExternalStorageDirectory().getPath());out.free=fs.getAvailableBytes();out.volumeTotal=fs.getTotalBytes();}
+        catch(RuntimeException ignored){}
         // Close MediaStore before opening potentially slow MP4 metadata readers.
         for(Clip clip:out.rows){
             stop.throwIfCanceled();
             if(clip.seconds<=0)clip.seconds=durationMs(c,clip.uri);
-            clip.seconds/=1000;
+            clip.durationMillis=clip.seconds;clip.seconds/=1000;
         }
         return out;
     }

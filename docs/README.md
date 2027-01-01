@@ -1,3 +1,7 @@
+# v0.2.64 • See [idle-tail candidate validation and limitations](V0264-VALIDATION.md).
+
+# v0.2.62 • See [current validation and package instructions](V0262-VALIDATION.md). Diagnostic wording only.
+
 # v0.2.61 • See [current validation and package instructions](V0261-VALIDATION.md). Earlier entries are historical.
 
 # v0.2.60 • See [current validation and package instructions](V0260-VALIDATION.md). Earlier sections are historical.
