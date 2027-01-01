@@ -8,7 +8,7 @@ final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
             CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17,
             PROFILE=18, HELP=19, GEAR=20, SHIELD=21, LEAFBAT=22, DIAG=23, SEARCH=24,
-            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30, PREMIUM_DIAMOND=31;
+            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30, PREMIUM_DIAMOND=31, HEADSET=32;
     int kind;
     int color;
     long progress;
@@ -104,6 +104,20 @@ final class Art extends View {
                 fill(color);p.setTextAlign(Paint.Align.CENTER);p.setTextSize(17);
                 p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
                 canvas.drawText("?",12,17.5f,p);break;
+            case HEADSET:
+                // v0.2.106 (Alien): headset support icon, bottom-left Help
+                // only. Headband arc, two ear cups, mic boom to centre.
+                stroke(color,1.9f);
+                path.reset();path.moveTo(4.5f,15);path.lineTo(4.5f,12);
+                path.arcTo(4.5f,3.5f,19.5f,18.5f,180,180,false);
+                path.lineTo(19.5f,15);canvas.drawPath(path,p);
+                fill(color);
+                canvas.drawRoundRect(2.8f,12.5f,6.4f,19,1.8f,1.8f,p);
+                canvas.drawRoundRect(17.6f,12.5f,21.2f,19,1.8f,1.8f,p);
+                stroke(color,1.9f);
+                path.reset();path.moveTo(19.5f,18.5f);
+                path.quadTo(19.5f,21.5f,15.5f,21.5f);canvas.drawPath(path,p);
+                fill(color);canvas.drawCircle(14.2f,21.5f,1.5f,p);break;
             case GEAR:
                 // Proper settings gear: eight trapezoidal teeth, solid rim,
                 // punched hub. The old spoke drawing read as a sun icon.
