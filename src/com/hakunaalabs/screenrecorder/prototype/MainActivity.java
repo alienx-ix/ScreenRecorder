@@ -37,6 +37,17 @@ public final class MainActivity extends Activity {
     boolean galleryOpen,galleryLoading;
     Object galleryBack;
     LinearLayout customRow,modePrimary,modeSecondary,settingsCard,audioRow,countdownRow;
+    FrameLayout videosButton289;float shine289;long shineStart289;
+    final Runnable shineTick289=new Runnable(){public void run(){
+        if(!active||videosButton289==null||RecorderService.current!=null||waiting!=0||requesting)return;
+        long t=(SystemClock.elapsedRealtime()-shineStart289)%5200;
+        shine289=t<1400?t/1400f:-1f;videosButton289.invalidate();
+        ui.postDelayed(this,shine289>=0?33:250);
+    }};
+    void shine289(boolean on){ui.removeCallbacks(shineTick289);shine289=-1;
+        if(videosButton289!=null)videosButton289.invalidate();
+        if(on&&active&&RecorderService.current==null&&waiting==0&&!requesting){
+            shineStart289=SystemClock.elapsedRealtime();ui.post(shineTick289);}}
 
     TextView countdownValue;
     TextView protection,heading,hint,status,pause,audioValue,historyTitle,modeNote;
@@ -286,16 +297,35 @@ public final class MainActivity extends Activity {
         helpButton.setBackground(helpShape);helpButton.setPadding(d(14),0,d(14),0);
         helpButton.setContentDescription("Help and guide");click(helpButton,v->helpSheet());
         space(recordingsFooter,10);
-        LinearLayout videosButton=put(recordingsFooter,box(false),0,-2,0,1);
-        // The record control is the primary coral action; the video library
-        // is a compact, centered, tonal/outlined secondary action.
-        videosButton.setMinimumHeight(d(52));videosButton.setPadding(d(14),d(8),d(10),d(8));
+        // v0.2.89 (Alien): Recorded Videos, text exact centre of the whole
+        // button (icon/arrow overlay at edges), lite slow shine sweep with
+        // a long pause; shine stops while recording/starting (shine289).
+        FrameLayout videosButton=new FrameLayout(this){
+            @Override protected void onDraw(Canvas canvas){
+                super.onDraw(canvas);
+                if(shine289<0)return;
+                float w=getWidth(),h=getHeight(),x=-w*.35f+shine289*w*1.7f;
+                Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setShader(new LinearGradient(x,0,x+w*.35f,h,
+                    new int[]{0x00ffffff,0x14ffffff,0x00ffffff},null,Shader.TileMode.CLAMP));
+                canvas.save();Path clip=new Path();
+                clip.addRoundRect(new RectF(0,0,w,h),d(24),d(24),Path.Direction.CW);
+                canvas.clipPath(clip);canvas.drawRect(0,0,w,h,paint);canvas.restore();
+            }
+        };
+        videosButton289=videosButton;
+        recordingsFooter.addView(videosButton,new LinearLayout.LayoutParams(0,d(52),1));
         GradientDrawable videoShape=shape(0xff202733,24);videoShape.setStroke(d(1),0xff374353);
         videosButton.setBackground(videoShape);
-        icon(videosButton,FILES,WHITE,20);space(videosButton,8);
-        put(videosButton,text("Recording Videos",15,WHITE,true),0,-2,0,1);
-        icon(videosButton,ARROW,SUB,18);
-        videosButton.setContentDescription("Recording Videos");click(videosButton,v->openVideos());
+        Art videosIcon=new Art(this,FILES,WHITE);
+        videosButton.addView(videosIcon,new FrameLayout.LayoutParams(d(20),d(20),Gravity.START|Gravity.CENTER_VERTICAL));
+        ((FrameLayout.LayoutParams)videosIcon.getLayoutParams()).leftMargin=d(14);
+        TextView videosLabel=center("Recorded Videos",15,WHITE,true);
+        videosButton.addView(videosLabel,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        Art videosArrow=new Art(this,ARROW,SUB);
+        videosButton.addView(videosArrow,new FrameLayout.LayoutParams(d(18),d(18),Gravity.END|Gravity.CENTER_VERTICAL));
+        ((FrameLayout.LayoutParams)videosArrow.getLayoutParams()).rightMargin=d(10);
+        videosButton.setContentDescription("Recorded Videos");click(videosButton,v->openVideos());
         space(recordingsFooter,10);
         Art gearButton=icon(recordingsFooter,GEAR,WHITE,52);
         GradientDrawable gearShape=shape(0xff202733,28);gearShape.setStroke(d(1),0xff374353);
@@ -676,6 +706,7 @@ public final class MainActivity extends Activity {
         settingsButton.setVisibility(idle?View.VISIBLE:View.INVISIBLE);
         actions.setVisibility(!idle && s.running && !s.stopping?View.VISIBLE:View.GONE);
         recordingsFooter.setVisibility(idle?View.VISIBLE:View.GONE);
+        shine289(idle&&waiting==0);
         // v0.2.77: countdown is the same big button, centered, number only.
         boolean counting=!idle&&!s.running&&!s.stopping; // v0.2.78: incl. setup after zero, no flip
         headerRow.setVisibility(counting?View.GONE:View.VISIBLE);
@@ -756,7 +787,7 @@ public final class MainActivity extends Activity {
         }
     }
     @Override protected void onResume(){
-        super.onResume();active=true;lastRead=0;
+        super.onResume();active=true;lastRead=0;shine289(true);
         refreshBatteryReliability();
 
         screen=new Screen(this);
@@ -767,7 +798,7 @@ public final class MainActivity extends Activity {
         if(lastFinished==RecorderService.finished)loadClips();
     }
     @Override protected void onPause(){
-        active=false;
+        active=false;shine289(false);
         cancelClips();cancelScan();ui.removeCallbacks(tick);
         if(!requesting&&waiting==0&&preparation!=null)preparation.cancel(false);
         if(optionScan!=null&&optionScan.isShowing())optionScan.dismiss();
@@ -1562,10 +1593,10 @@ public final class MainActivity extends Activity {
     void helpSheet(){
         LinearLayout content=sheet("Help and guide","");
         String[][] topics={
-            {"Record","\u2022 Tap the red button to start.\n\u2022 Countdown 3-2-1 shows inside the app.\n\u2022 Then recording starts outside the app.\n\u2022 Stop from the notification or inside the app.\n\u2022 After stopping, Recording Videos opens."},
+            {"Record","\u2022 Tap the red button to start.\n\u2022 Countdown 3-2-1 shows inside the app.\n\u2022 Then recording starts outside the app.\n\u2022 Stop from the notification or inside the app.\n\u2022 After stopping, Recorded Videos opens."},
             {"Modes","\u2022 Auto \u2014 balanced detail and smooth motion.\n\u2022 Quality \u2014 sharper detail.\n\u2022 Max \u2014 full resolution, phone works hardest.\n\u2022 Custom \u2014 you choose resolution and frame rate."},
             {"Audio","\u2022 Off \u2014 no sound.\n\u2022 Device \u2014 phone sound only (apps that allow it).\n\u2022 Microphone \u2014 your voice.\n\u2022 Both \u2014 device sound + microphone."},
-            {"Recording Videos","\u2022 Tap a video to play it.\n\u2022 Green dot \u2014 not opened yet. White dot \u2014 opened.\n\u2022 3-dot menu \u2014 Favorite, Rename, Share, Details, Delete."},
+            {"Recorded Videos","\u2022 Tap a video to play it.\n\u2022 Green dot \u2014 not opened yet. White dot \u2014 opened.\n\u2022 3-dot menu \u2014 Favorite, Rename, Share, Details, Delete."},
             {"Heat and battery","\u2022 Phone hot \u2014 let it cool before recording.\n\u2022 Recording stops in background \u2014 check Background reliability in Settings."},
             {"Crash recovery","\u2022 Keep Crash Recovery On in Settings.\n\u2022 If the app crashes, reopen it to recover your video."}};
         for(String[] topic:topics){
@@ -1583,10 +1614,10 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.88  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.89  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
-        settingRow(group,FILES,WHITE,0xff2a3240,"Recording Videos","",SUB,
+        settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
             ()->{panel.dismiss();openVideos();},true);
         settingRow(group,HELP,WHITE,0xff2a3240,"Help and guide","",SUB,this::helpSheet,true);
         settingRow(group,VIDEO,RED,0xff3a2226,"Compress with Femilaa","",SUB,this::openFemilaa,true);
@@ -1594,8 +1625,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.88",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.88  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.89",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.89  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1616,31 +1647,93 @@ public final class MainActivity extends Activity {
     boolean canChangeRecovery(){
         return RecorderService.current==null&&!requesting&&waiting==0&&granted==null;
     }
-    void recoveryControl(LinearLayout content){
-        Switch toggle=add(content,new Switch(this),-1,-2);
-        toggle.setText("Crash Recovery");toggle.setTextSize(15);toggle.setTextColor(WHITE);
-        toggle.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        toggle.setMinHeight(d(50));toggle.setSwitchPadding(d(12));toggle.setShowText(false);
-        int[][] states={{android.R.attr.state_checked},{}};
-        toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{RED,0xffccd2df}));
-        toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0x88ff7469,0xff454d5d}));
-        toggle.setEnabled(canChangeRecovery());toggle.setChecked(MovieSink.enabled(this));
-        TextView note=add(content,text("",13,SUB,false),-1,-2);
-        note.setPadding(0,0,0,d(14));note.setLineSpacing(d(2),1);
-        note.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        recoveryNote(note,toggle.isChecked());
-        toggle.setOnCheckedChangeListener((button,on)->{
-            if(!canChangeRecovery()){
-                button.setChecked(MovieSink.enabled(this));button.setEnabled(false);return;
-            }
-            prefs(this).edit().putBoolean(MovieSink.PREF,on).apply();
-            recoveryNote(note,on);protection.setText(recoveryLabel());
-        });
+    // v0.2.89 (Alien): Crash Recovery best professional clear theme sheet.
+    // Same toggle logic/pref as before; only presentation changed.
+    void recoveryPoint289(LinearLayout content,int kind,int color,int bg,String title,String detail){
+        LinearLayout row=row(content,64);row.setPadding(0,d(8),0,d(8));
+        FrameLayout badge=add(row,new FrameLayout(this),46,46);
+        badge.setBackground(shape(bg,23));
+        badge.addView(new Art(this,kind,color),
+            new FrameLayout.LayoutParams(d(24),d(24),Gravity.CENTER));
+        space(row,13);
+        LinearLayout texts=put(row,box(true),0,-2,0,1);
+        add(texts,text(title,15,WHITE,true),-1,-2);
+        TextView d=put(texts,text(detail,13,SUB,false),-1,-2,3,0);
+        d.setLineSpacing(d(2),1);
         line(content);
     }
-    void recoveryNote(TextView note,boolean enabled){
-        note.setText(enabled?"On \u2014 protection active. Reopen the app after a crash to recover your video.":
-            "Off \u2014 no protection. A crash can make the whole recording unusable.");
+    void recoverySheet(){
+        LinearLayout content=sheet("Crash Recovery",
+            "Your recording stays safe if the app stops unexpectedly.");
+        recoveryPoint289(content,SHIELD,RED,0xff3a2226,
+            "If app stops, recording protected.",
+            "Your video is saved in small parts while recording.");
+        recoveryPoint289(content,CHECK,GREEN,0xff17352f,
+            "Open app again, video recovered.",
+            "The completed part of your video comes back.");
+        recoveryPoint289(content,TIMER,0xffff985b,0xff3a2a1c,
+            "Last few seconds may be missing.",
+            "Only the final moments before the stop may not be saved.");
+        if(!Recovery.status.isEmpty()){
+            TextView st=put(content,text(Recovery.status,13,0xffffc26c,false),-1,-2,10,0);
+            st.setLineSpacing(d(2),1);
+        }
+        // Protection card: status + toggle (same pref/logic as before).
+        LinearLayout card=put(content,box(false),-1,-2,14,0);
+        card.setPadding(d(14),d(12),d(10),d(12));
+        GradientDrawable cardShape=shape(0xff202733,20);cardShape.setStroke(d(1),0xff2b3444);
+        card.setBackground(cardShape);
+        FrameLayout badge=add(card,new FrameLayout(this),44,44);
+        badge.setBackground(shape(0xff3a2226,22));
+        badge.addView(new Art(this,SHIELD,RED),
+            new FrameLayout.LayoutParams(d(24),d(24),Gravity.CENTER));
+        space(card,12);
+        LinearLayout texts=put(card,box(true),0,-2,0,1);
+        TextView status=add(texts,text("",15,WHITE,true),-1,-2);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        TextView sub=put(texts,text("",13,SUB,false),-1,-2,3,0);
+        sub.setLineSpacing(d(2),1);
+        Switch toggle=add(card,new Switch(this),-2,-2);
+        toggle.setContentDescription("Crash Recovery");
+        toggle.setShowText(false);toggle.setSwitchPadding(d(8));
+        int[][] states={{android.R.attr.state_checked},{}};
+        toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{WHITE,0xffccd2df}));
+        toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{RED,0xff454d5d}));
+        toggle.setEnabled(canChangeRecovery());toggle.setChecked(MovieSink.enabled(this));
+        Runnable paint=()->{
+            boolean on=toggle.isChecked();
+            status.setText(on?"Protection active  \u2022  On":"Protection off  \u2022  Off");
+            sub.setText(on?"Automatically safeguards recordings from crashes.":
+                "No protection. A crash can make the whole recording unusable.");
+        };
+        paint.run();
+        toggle.setOnCheckedChangeListener((button,on)->{
+            if(!canChangeRecovery()){
+                button.setChecked(MovieSink.enabled(this));button.setEnabled(false);paint.run();return;
+            }
+            prefs(this).edit().putBoolean(MovieSink.PREF,on).apply();
+            paint.run();protection.setText(recoveryLabel());
+        });
+        // Recommended card.
+        LinearLayout rec=put(content,box(false),-1,-2,12,0);
+        rec.setPadding(d(14),d(12),d(14),d(12));
+        GradientDrawable recShape=shape(0xff2a2126,20);recShape.setStroke(d(1),0x66ff8070);
+        rec.setBackground(recShape);
+        FrameLayout recBadge=add(rec,new FrameLayout(this),44,44);
+        recBadge.setBackground(shape(0xff3a2226,22));
+        recBadge.addView(new Art(this,HELP,RED),
+            new FrameLayout.LayoutParams(d(24),d(24),Gravity.CENTER));
+        space(rec,12);
+        LinearLayout recTexts=put(rec,box(true),0,-2,0,1);
+        add(recTexts,text("Keep On recommended",15,RED,true),-1,-2);
+        put(recTexts,text("Best protection with no extra effort.",13,SUB,false),-1,-2,3,0);
+        TextView pill=add(rec,text("RECOMMENDED",10,RED,true),-2,-2);
+        pill.setPadding(d(9),d(5),d(9),d(5));
+        GradientDrawable pillShape=shape(0x00000000,12);pillShape.setStroke(d(1),RED);
+        pill.setBackground(pillShape);
+        TextView done=put(content,center("Done",16,WHITE,true),-1,-2,16,0);
+        done.setMinHeight(d(54));done.setBackground(shape(RED,27));
+        done.setContentDescription("Done");click(done,v->panel.dismiss());
     }
     void advancedSheet(){
         LinearLayout content=sheet("Advanced","");
@@ -1727,15 +1820,6 @@ public final class MainActivity extends Activity {
             ()->showReport("Performance test",p.getString("performanceReport","")));
         option(content,"Reset tuning","",this::resetSheet);
     }
-    void recoverySheet(){
-        LinearLayout content=sheet("Crash Recovery",recoveryLabel()+"\n\n"+
-            "\u2022 If the app crashes while recording, your video is protected.\n"+
-            "\u2022 Reopen the app to recover the completed part.\n"+
-            "\u2022 The last few frames may be lost.\n"+
-            "\u2022 On is recommended for all modes."+
-            (Recovery.status.isEmpty()?"":"\n\n"+Recovery.status));
-        recoveryControl(content);
-    }
     void resetSheet(){
         LinearLayout content=sheet("Reset tuning?",
             "\u2022 Clears learned phone performance data.\n\u2022 Auto and Max will test again and choose fresh settings.\n\u2022 Your videos and saved settings stay safe.");
@@ -1782,7 +1866,7 @@ public final class MainActivity extends Activity {
         GradientDrawable backShape=shape(PANEL,24);backShape.setStroke(d(1),0xff2b3444);
         back.setBackground(backShape);
         back.setContentDescription("Back to home");click(back,v->closeVideos());
-        space(bar,13);historyTitle=put(bar,text("Recording Videos",21,WHITE,true),0,-2,0,1);
+        space(bar,13);historyTitle=put(bar,text("Recorded Videos",21,WHITE,true),0,-2,0,1);
         // v0.2.77: no refresh button; the list reloads on open/return.
         galleryScroll=put(historyBox,new ScrollView(this),-1,0,0,1);
         galleryScroll.setFillViewport(true);galleryScroll.setVerticalScrollBarEnabled(false);galleryScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -1959,7 +2043,7 @@ public final class MainActivity extends Activity {
         if(!gallery.available){
             galleryBytes.setText("…");
             galleryFree.setText("—");galleryUsed.setText("—");galleryCapacity.setText("—");galleryCount.setText("");storageBar.volume(-1,-1,0);
-            put(clipList,center(galleryLoading?"Loading recordings…":"Could not read recordings. Reopen Recording Videos to retry.",14,SUB,false),-1,-2,18,0);
+            put(clipList,center(galleryLoading?"Loading recordings…":"Could not read recordings. Reopen Recorded Videos to retry.",14,SUB,false),-1,-2,18,0);
             return;
         }
         galleryBytes.setText(gallery.libraryTotal+(gallery.libraryTotal==1?" video : ":" videos : ")+
@@ -2142,7 +2226,7 @@ public final class MainActivity extends Activity {
     void renameClip(ClipStore.Clip clip){
         EditText name=new EditText(this);name.setSingleLine(true);name.setText(displayName277(clip));
         LinearLayout body=box(true);body.setPadding(d(20),d(8),d(20),0);
-        TextView detail=add(body,text("Changes the title in Recording Videos. The original saved file is not moved or overwritten.",13,SUB,false),-1,-2);
+        TextView detail=add(body,text("Changes the title in Recorded Videos. The original saved file is not moved or overwritten.",13,SUB,false),-1,-2);
         add(body,name,-1,-2);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Rename recording").setView(body)
                 .setNegativeButton("Cancel",null).setPositiveButton("Rename",null).create();
