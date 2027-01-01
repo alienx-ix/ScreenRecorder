@@ -3,10 +3,11 @@ import android.content.Context;
 import android.graphics.*;
 import android.view.View;
 
-/** Storage bar presentation only (v0.2.78): small horizontal 3-colour bar.
- *  Used (other) red, recording videos blue, free green. The videos segment
- *  gets a minimum visible width so a few MB is still visible against the
- *  whole volume; proportions otherwise follow real bytes. */
+/** Storage bar presentation only (v0.2.79): small horizontal 3-colour bar.
+ *  Used (other) red, recording videos blue, free green. Every segment is
+ *  exactly proportional to real bytes with NO minimum width: a few MB of
+ *  videos on a 116 GB volume is a sub-pixel blue sliver, which is the
+ *  honest proportion (the legend text carries the exact size). */
 final class StorageBar272 extends View {
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     final RectF rect=new RectF();
@@ -33,8 +34,7 @@ final class StorageBar272 extends View {
         if(usedFrac<0){
             paint.setColor(0xff343d49);canvas.drawRect(rect,paint);
         }else{
-            float density=getResources().getDisplayMetrics().density;
-            float videosW=videosFrac>0?Math.max(6*density,w*videosFrac):0;
+            float videosW=w*videosFrac; // exact proportion, no exaggeration
             float usedW=Math.max(0,Math.min(w-videosW,w*usedFrac));
             float x=0;
             paint.setColor(0xffff5f4d);canvas.drawRect(x,0,x+usedW,h,paint);x+=usedW;

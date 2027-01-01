@@ -581,28 +581,51 @@ public final class MainActivity extends Activity {
         }
         RecorderService s=RecorderService.current;
         if(lastFinished!=RecorderService.finished){lastFinished=RecorderService.finished;if(active){galleryPage=0;preparePreset();scheduleSetup();loadClips();}}
-        // v0.2.76 flow: after a saved recording, land on Recording Videos
-        // with the just-saved clip highlighted at the top, instead of Home.
-        // Failure/cancel clears the pending flag and stays on Home (banner).
+        // v0.2.79 flow (deep race fix): after a saved recording, land on
+        // Recording Videos instead of Home. The pending flag now carries
+        // a session token (RecorderService.finished count + process start
+        // at launch). Root cause of "sometimes Videos, sometimes Home":
+        // the flag used to be set after startForegroundService and the
+        // branch trusted RecorderService.message alone, so a tick that
+        // ran before the new service cleared the PREVIOUS recording's
+        // "Saved ..." message opened Videos at launch and consumed the
+        // flag; the real stop then landed on Home. Now nothing reacts
+        // until finished actually changes after this launch, so a stale
+        // message can never consume the flag. Cases:
+        //  - saved (incl. late-save finishing later): open Videos, clear
+        //    the flag only once the gallery is actually open (retry on
+        //    later ticks if a sheet/tuning briefly blocks openVideos).
+        //  - cancel/failure/crash message after finish: clear, stay Home.
+        //  - late saving still running: wait, whatever the message says.
+        //  - service never started/finished (same process, no finish for
+        //    20s while idle): clear so it cannot hijack a later return.
+        //  - process died since launch: the recording ended with that
+        //    process; a Saved/empty message opens Videos (recovery done),
+        //    an error/crash message stays on Home with its banner.
         if(active&&s==null&&prefs(this).getBoolean("openVideosAfterSave276",false)){
             String done=RecorderService.message;
-            if(done.startsWith("Saved")&&!RecorderService.savingLate()){
-                // v0.2.77 fix: a stale waiting timestamp (app was in the
-                // background while recording) made openVideos() return
-                // silently after the flag was already cleared, landing on
-                // Home. Clear it and clear the flag only once the gallery
-                // is actually open.
+            boolean late=RecorderService.savingLate();
+            long pendingProcess=prefs(this).getLong("videosPendingProcess279",0);
+            boolean sameProcess=pendingProcess!=0&&
+                pendingProcess==prefs(this).getLong("processStartedAt",-1);
+            boolean finishedSince=!sameProcess||
+                RecorderService.finished!=prefs(this).getInt("videosPendingBaseline279",-1);
+            if(!late&&finishedSince&&tuning==null&&!requesting&&(done.startsWith("Saved")||
+                    (!sameProcess&&done.isEmpty()&&!Recovery.busy))){
                 waiting=0;minimize=false;
-                highlightName276=prefs(this).getString("savedName",prefs(this).getString("lastName",""));
                 galleryFilter275=0;galleryQuery="";
                 if(gallerySearch!=null)gallerySearch.setText("");
                 paintGalleryChips();
                 if(panel!=null)panel.dismiss();
                 if(galleryOpen)closeVideos();
+                highlightName276=prefs(this).getString("savedName",prefs(this).getString("lastName",""));
                 openVideos();
-                if(galleryOpen)prefs(this).edit().putBoolean("openVideosAfterSave276",false).apply();
-            }else if(!done.isEmpty()&&!RecorderService.savingLate()&&waiting==0){
-                prefs(this).edit().putBoolean("openVideosAfterSave276",false).apply();
+                if(galleryOpen)clearVideosPending279();
+            }else if(!late&&finishedSince&&!done.isEmpty()&&!done.startsWith("Saved")){
+                clearVideosPending279();
+            }else if(sameProcess&&!late&&waiting==0&&(!finishedSince||done.isEmpty())&&
+                    SystemClock.elapsedRealtime()-prefs(this).getLong("videosPendingAt279",0)>20000){
+                clearVideosPending279();
             }
         }
         if(waiting>0 && SystemClock.elapsedRealtime()-waiting>5000){waiting=0;preparePreset();}
@@ -885,6 +908,11 @@ public final class MainActivity extends Activity {
         granted=data;
         if(active)launch();
     }
+    void clearVideosPending279(){
+        prefs(this).edit().putBoolean("openVideosAfterSave276",false)
+            .remove("videosPendingBaseline279").remove("videosPendingProcess279")
+            .remove("videosPendingAt279").apply();
+    }
     void launch(){
         if(RecorderService.savingLate()){granted=null;lightOnce=false;criticalOnce=false;requesting=false;notice("Previous video is still saving.");return;}
         int heat=startHeat();
@@ -895,12 +923,18 @@ public final class MainActivity extends Activity {
                 .putExtra("compatibleOnce256",compatibleOnce256&&!lightOnce&&settings.mode==CUSTOM);
         lightOnce=false;criticalOnce=false;compatibleOnce256=false;
         granted=null;waiting=SystemClock.elapsedRealtime();minimize=true;
+        // v0.2.79: arm the Videos-after-save token BEFORE starting the
+        // service, with the current finished count as its baseline, so
+        // no dispatch order can let a stale message consume it.
+        prefs(this).edit().putBoolean("openVideosAfterSave276",true)
+            .putInt("videosPendingBaseline279",RecorderService.finished)
+            .putLong("videosPendingProcess279",prefs(this).getLong("processStartedAt",0))
+            .putLong("videosPendingAt279",SystemClock.elapsedRealtime()).apply();
         try{
             if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);
-            prefs(this).edit().putBoolean("openVideosAfterSave276",true).apply();
             ui.removeCallbacks(tick);ui.post(tick);
         }
-        catch(RuntimeException e){waiting=0;minimize=false;prefs(this).edit().putBoolean("openVideosAfterSave276",false).apply();notice("Unable to start. Keep the recorder open and try again.");}
+        catch(RuntimeException e){waiting=0;minimize=false;clearVideosPending279();notice("Unable to start. Keep the recorder open and try again.");}
     }
 
     LinearLayout sheet(String title,String detail) {
@@ -1507,7 +1541,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.78  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.79  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         LinearLayout stats=put(content,box(false),-1,-2,12,0);
         String[][] values={
             {"Recordings",gallery.available?""+gallery.total:"—"},
@@ -1531,8 +1565,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.78",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.78  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.79",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.79  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1731,35 +1765,30 @@ public final class MainActivity extends Activity {
         space(storageHead,9);
         TextView storageTitle=put(storageHead,text("Storage",15,WHITE,true),0,-2,0,1);
         storageTitle.setSingleLine(true);
-        galleryCapacity=add(storageHead,text("—",12,SUB,true),-2,-2);
+        galleryCapacity=add(storageHead,text("—",14,WHITE,true),-2,-2);
         galleryCapacity.setSingleLine(true);
-        // v0.2.78: small horizontal 3-colour bar (used red, videos blue,
-        // free green) instead of the big ring. Text never cuts: single
-        // line + autosize where supported.
-        storageBar=put(stats,new StorageBar272(this),-1,10,9,0);
+        // v0.2.79: small horizontal 3-colour bar (used red, videos blue,
+        // free green), exactly proportional. Text is fixed readable size
+        // (autosize shrank it unreadably small in v0.2.78) and every line
+        // is short enough to never cut on a narrow phone.
+        storageBar=put(stats,new StorageBar272(this),-1,12,9,0);
         LinearLayout legend=put(stats,box(false),-1,-2,8,0);
         View usedDot=add(legend,new View(this),8,8);usedDot.setBackground(shape(0xffff5f4d,4));
-        space(legend,6);TextView usedLabel=add(legend,text("Used",12,SUB,false),-2,-2);
+        space(legend,6);TextView usedLabel=add(legend,text("Used",13,SUB,false),-2,-2);
         usedLabel.setSingleLine(true);space(legend,6);
-        galleryUsed=add(legend,text("—",13,RED,true),-2,-2);galleryUsed.setSingleLine(true);
+        galleryUsed=add(legend,text("—",14,RED,true),-2,-2);galleryUsed.setSingleLine(true);
         put(legend,new View(this),0,1,0,1);
         View freeDot=add(legend,new View(this),8,8);freeDot.setBackground(shape(GREEN,4));
-        space(legend,6);TextView freeLabel=add(legend,text("Free",12,SUB,false),-2,-2);
+        space(legend,6);TextView freeLabel=add(legend,text("Free",13,SUB,false),-2,-2);
         freeLabel.setSingleLine(true);space(legend,6);
-        galleryFree=add(legend,text("—",13,GREEN,true),-2,-2);galleryFree.setSingleLine(true);
+        galleryFree=add(legend,text("—",14,GREEN,true),-2,-2);galleryFree.setSingleLine(true);
         LinearLayout totals=put(stats,box(false),-1,-2,7,0);
-        totals.setGravity(Gravity.CENTER);
         View videosDot=add(totals,new View(this),8,8);videosDot.setBackground(shape(0xff4da3ff,4));
         space(totals,7);
-        galleryBytes=add(totals,text("…",13,WHITE,true),-2,-2);
+        galleryBytes=put(totals,text("…",14,WHITE,true),0,-2,0,1);
         galleryBytes.setSingleLine(true);
-        if(Build.VERSION.SDK_INT>=26){
-            galleryUsed.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,0);
-            galleryFree.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,0);
-            galleryBytes.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,0);
-            galleryCapacity.setAutoSizeTextTypeUniformWithConfiguration(10,12,1,0);
-        }
-        galleryCount=center("",12,SUB,true);galleryCount.setVisibility(View.GONE);
+        galleryCount=add(totals,text("",12,SUB,false),-2,-2);
+        galleryCount.setSingleLine(true);
         LinearLayout search=put(list,box(false),-1,54,14,0);
         GradientDrawable searchShape=shape(PANEL,18);searchShape.setStroke(d(1),0xff2b3444);
         search.setBackground(searchShape);search.setPadding(d(15),0,d(10),0);
@@ -1887,7 +1916,7 @@ public final class MainActivity extends Activity {
         cancelThumbs(false);clipList.removeAllViews();
         if(!gallery.available){
             galleryBytes.setText("…");
-            galleryFree.setText("—");galleryUsed.setText("—");galleryCapacity.setText("—");storageBar.volume(-1,-1,0);
+            galleryFree.setText("—");galleryUsed.setText("—");galleryCapacity.setText("—");galleryCount.setText("");storageBar.volume(-1,-1,0);
             put(clipList,center(galleryLoading?"Loading recordings…":"Could not read recordings. Reopen Recording Videos to retry.",14,SUB,false),-1,-2,18,0);
             return;
         }
@@ -1895,7 +1924,8 @@ public final class MainActivity extends Activity {
             HomeScreen271.recordedSize(gallery.storage));
         galleryFree.setText(HomeScreen271.bytes(gallery.free));
         long usedBytes=gallery.volumeTotal>0&&gallery.free>=0&&gallery.free<=gallery.volumeTotal?gallery.volumeTotal-gallery.free:-1;
-        galleryCapacity.setText(usedBytes<0?"—":Math.round(100.0*usedBytes/gallery.volumeTotal)+"% used · Total "+HomeScreen271.bytes(gallery.volumeTotal));
+        galleryCapacity.setText(usedBytes<0?"—":Math.round(100.0*usedBytes/gallery.volumeTotal)+"% used");
+        galleryCount.setText(usedBytes<0?"":"Total "+HomeScreen271.bytes(gallery.volumeTotal));
         galleryUsed.setText(HomeScreen271.bytes(usedBytes));
         storageBar.volume(gallery.volumeTotal,gallery.free,gallery.storage.bytes);
         boolean filtering=galleryFilter275!=0||!galleryQuery.isEmpty();
@@ -1972,15 +2002,21 @@ public final class MainActivity extends Activity {
             TextView facts=put(meta,text(HomeScreen271.bytes(clip.bytes)+" · Checking FPS…",12,SUB,false),-1,-2,4,0);
             row.setContentDescription(name+", "+clipDate275(clip));
             click(row,v->open(clip,false));
-            LinearLayout side=put(row,box(true),-2,-1,0,0);side.setGravity(Gravity.TOP|Gravity.CENTER_HORIZONTAL);
-            // v0.2.77: green dot = not opened yet, white dot = opened.
+            // v0.2.79 measured side column: fixed 84dp (the row content
+            // height) split into two equal 42dp halves. The dot is centred
+            // in the top half and the 3-dot in the bottom half, so both
+            // centres sit the same distance from the card centre with a
+            // clear gap between them, top/bottom balanced.
+            LinearLayout side=put(row,box(true),40,84,0,0);
             boolean opened=prefs(this).getBoolean("opened277."+clipKey(clip),false);
-            View dot=add(side,new View(this),10,10);
+            FrameLayout dotHalf=put(side,new FrameLayout(this),-1,0,0,1);
+            View dot=new View(this);
             dot.setBackground(shape(opened?WHITE:GREEN,5));
             dot.setContentDescription(opened?"Opened":"Not opened yet");
-            LinearLayout.LayoutParams dotLp=(LinearLayout.LayoutParams)dot.getLayoutParams();
-            dotLp.topMargin=d(4);dotLp.bottomMargin=d(4);dotLp.gravity=Gravity.CENTER_HORIZONTAL;
-            Art options=icon(side,MORE,SUB,40);options.setPadding(d(10),0,d(10),0);
+            dotHalf.addView(dot,new FrameLayout.LayoutParams(d(10),d(10),Gravity.CENTER));
+            FrameLayout menuHalf=put(side,new FrameLayout(this),-1,0,0,1);
+            Art options=new Art(this,MORE,SUB);options.setPadding(d(10),0,d(10),0);
+            menuHalf.addView(options,new FrameLayout.LayoutParams(d(40),d(40),Gravity.CENTER));
             options.setContentDescription("Options for "+name);click(options,v->clipMenu(options,clip));
             ThumbJob job=new ThumbJob(clip,picture,fallback,timing,facts);
             GalleryMedia272.Info cached=mediaCache.get(job.key);
