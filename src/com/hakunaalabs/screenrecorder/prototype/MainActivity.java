@@ -184,7 +184,7 @@ public final class MainActivity extends Activity {
                 homeHeight(countdownRow,countdownRow.getMeasuredHeight()+extra[2]);
                 homeHeight(modePrimary,d(52)+extra[3]);
                 if(modeSecondary!=null)homeHeight(modeSecondary,d(52)+extra[4]);
-                homeTop(deviceLine,d(5)+extra[5]);
+                homeTop(deviceLine,0);
                 homeTop(displayLine,d(5)+extra[6]);
                 homeTop(status,d(2)+extra[7]+HomeLayout272.remainingPart(rest,0,5));
                 homeTop(setup,d(14)+extra[8]+HomeLayout272.remainingPart(rest,1,5));
@@ -344,7 +344,7 @@ public final class MainActivity extends Activity {
     void homeBase(int preferred){
         homeSquare(preferred);homeHeight(audioRow,-2);homeHeight(countdownRow,-2);
         homeHeight(modePrimary,d(52));homeHeight(modeSecondary,d(52));homeTop(modePrimary,d(12));
-        homeTop(deviceLine,d(5));homeTop(displayLine,d(5));homeTop(status,d(2));
+        homeTop(deviceLine,0);homeTop(displayLine,d(5));homeTop(status,d(2));
         homeTop(setup,d(14));homeTop(settingsCard,d(12));homeHeight(protection,-2);homeTop(protection,d(8));homeBottom(protection,0);
     }
     int homeUsed(){
@@ -364,8 +364,8 @@ public final class MainActivity extends Activity {
         return Profiles.requestedSide(this,settings,screen);
     }
     LinearLayout deviceCard;
-    TextView deviceTitle,deviceLine,displayLine,deviceWarning;
-    View deviceDot;
+    TextView deviceLine,displayLine,deviceWarning;
+    Art deviceBadge;FrameLayout deviceBadgeBox;
     String decision="";
     DeviceStatus device;
     long lastRead,previewPressureAt;
@@ -383,14 +383,26 @@ public final class MainActivity extends Activity {
         warnShape.setStroke(d(1),0x59ffca74);
         deviceWarning.setBackground(warnShape);
         deviceWarning.setVisibility(View.INVISIBLE);
-        deviceCard=put(setup,box(true),-1,-2,8,0);
-        deviceCard.setPadding(d(15),d(10),d(14),d(10));
-        LinearLayout top=add(deviceCard,box(false),-1,-2);
-        deviceDot=add(top,new View(this),8,8);space(top,9);
-        deviceTitle=put(top,text("Device status",15,WHITE,true),0,-2,0,1);
-        icon(top,INFO,SUB,20);
-        deviceLine=put(deviceCard,text("Checking device…",13,SUB,false),-1,-2,4,0);
-        displayLine=put(deviceCard,text("Display · Checking…",13,SUB,false),-1,-2,3,0);
+        // v0.2.81 (Alien approved image): thermometer badge left, first
+        // line status | temperature · thermal, second line Display with
+        // increased font, info right centred. UI only.
+        deviceCard=put(setup,box(false),-1,-2,8,0);
+        deviceCard.setPadding(d(12),d(12),d(12),d(12));
+        deviceBadgeBox=add(deviceCard,new FrameLayout(this),42,42);
+        deviceBadgeBox.setBackground(shape(0x26ffca74,21));
+        deviceBadge=new Art(this,THERMOMETER,0xffffca74);
+        deviceBadgeBox.addView(deviceBadge,new FrameLayout.LayoutParams(d(24),d(24),Gravity.CENTER));
+        space(deviceCard,11);
+        LinearLayout deviceTexts=put(deviceCard,box(true),0,-2,0,1);
+        deviceTexts.setGravity(Gravity.CENTER_VERTICAL);
+        deviceLine=add(deviceTexts,text("Device status",14,SUB,false),-1,-2);
+        deviceLine.setSingleLine(true);
+        deviceLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        displayLine=put(deviceTexts,text("Display · Checking…",16,0xffc3cfe0,true),-1,-2,5,0);
+        displayLine.setSingleLine(true);
+        displayLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        space(deviceCard,6);
+        icon(deviceCard,INFO,SUB,19);
         GradientDrawable deviceShape=shape(PANEL,20);deviceShape.setStroke(d(1),0xff2b3444);
         deviceCard.setBackground(deviceShape);
         click(deviceCard,v->deviceSheet());
@@ -438,14 +450,29 @@ public final class MainActivity extends Activity {
             constrained?"Recording target limited":s.thermal==1?"Device warm":s.thermal<0?"Device status":settings.mode==CUSTOM?"Device status":"Device ready";
         String metrics=(s.temp==Integer.MIN_VALUE?"Device temperature unavailable   ·   ":"Device temperature "+s.battery()+"   ·   ")+
             (s.thermal<0?"Thermal N/A":s.heat()+" thermal");
-        setLabel(deviceTitle,title);
         if(paintedCardColor!=color){
             paintedCardColor=color;
-            deviceTitle.setTextColor(color);deviceDot.setBackground(shape(color,5));
+            deviceBadge.color=color;deviceBadge.invalidate();deviceLine.setText(""); // force span recolour
+            deviceBadgeBox.setBackground(shape((color&0xffffff)|0x26000000,21));
             GradientDrawable g=shape(PANEL,20);g.setStroke(d(1),(color&0xffffff)|0x38000000);
             deviceCard.setBackground(g);
         }
-        setLabel(deviceLine,metrics);
+        // First line exact approved format: status | temp · thermal.
+        String tempPart=s.temp==Integer.MIN_VALUE?"Unavailable":s.battery();
+        String thermalPart=s.thermal<0?"Thermal N/A":s.heat()+" thermal";
+        String firstLine=title+"  |  "+tempPart+" · "+thermalPart;
+        if(!firstLine.contentEquals(deviceLine.getText())){
+            android.text.SpannableString span=new android.text.SpannableString(firstLine);
+            int titleEnd=title.length();
+            int tempStart=titleEnd+5;
+            int tempEnd=tempStart+tempPart.length();
+            span.setSpan(new android.text.style.ForegroundColorSpan(color),0,titleEnd,0);
+            span.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),0,titleEnd,0);
+            span.setSpan(new android.text.style.ForegroundColorSpan(DIM),titleEnd,tempStart,0);
+            span.setSpan(new android.text.style.ForegroundColorSpan(WHITE),tempStart,tempEnd,0);
+            span.setSpan(new android.text.style.ForegroundColorSpan(SUB),tempEnd,firstLine.length(),0);
+            deviceLine.setText(span);
+        }
         setLabel(deviceWarning,warning);
         deviceWarning.setVisibility(constrained?View.VISIBLE:View.INVISIBLE);
         if(constrained){
@@ -469,7 +496,7 @@ public final class MainActivity extends Activity {
         String label=DisplayStatus948.label(liveRefresh(screen),screen.maxHz);
         if(!label.contentEquals(displayLine.getText())){
             displayLine.setText(label);
-            deviceCard.setContentDescription(deviceTitle.getText()+". "+deviceLine.getText()+". "+label+
+            deviceCard.setContentDescription(deviceLine.getText()+". "+label+
                     ". "+deviceWarning.getText()+" Tap for device details.");
         }
     }
@@ -1562,21 +1589,8 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.80  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
-        LinearLayout stats=put(content,box(false),-1,-2,12,0);
-        String[][] values={
-            {"Recordings",gallery.available?""+gallery.total:"—"},
-            {"Storage",gallery.available?HomeScreen271.recordedSize(gallery.storage):"—"},
-            {"Best FPS","—"}};
-        for(int i=0;i<values.length;i++){
-            if(i>0)space(stats,10);
-            LinearLayout cell=put(stats,box(true),0,-2,0,1);
-            cell.setPadding(d(8),d(12),d(8),d(12));cell.setGravity(Gravity.CENTER);
-            GradientDrawable cellShape=shape(0xff202733,16);cellShape.setStroke(d(1),0xff2b3444);
-            cell.setBackground(cellShape);
-            add(cell,center(values[i][1],16,WHITE,true),-1,-2);
-            put(cell,center(values[i][0],11,SUB,false),-1,-2,3,0);
-        }
+        put(names,text("Version 0.2.81  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        // v0.2.81 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recording Videos","",SUB,
             ()->{panel.dismiss();openVideos();},true);
@@ -1586,8 +1600,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.80",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.80  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.81",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.81  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
