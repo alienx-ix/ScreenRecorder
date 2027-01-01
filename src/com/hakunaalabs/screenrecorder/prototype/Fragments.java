@@ -313,6 +313,7 @@ final class Fragments {
     final Index index=new Index();
     int sequence;
     long firstAt=-1,validEnd,negativeVideoOffsets;
+    long finalHold264=-1;
     final CRC32 crc=new CRC32();
     final ByteBuffer[] group=new ByteBuffer[3];
     boolean gather=true;
@@ -507,6 +508,60 @@ final class Fragments {
             if(tag!=INIT_GUARD||inverse!=~expected||initializationCrc(setup.array(),idx)!=expected)
                 throw new InitializationException();
         }else legacyInitialization(setup.array(),idx);
+    }
+    static void inBand264(FileChannel in,FileChannel out,Index idx,boolean hevc)throws IOException{
+        int length=idx.start-INDEX;
+        ByteBuffer prefix=ByteBuffer.allocate(length);in.position(0);read(in,prefix);byte[] a=prefix.array();
+        int moov=72,end=boxEnd(a,moov,length),entry=-1,cfg=-1;
+        for(int p=80;p<end;){int next=boxEnd(a,p,end);
+            if(get(a,p+4)==type("trak")){
+                int mdia=child(a,p+8,next,"mdia"),me=boxEnd(a,mdia,next),handler=child(a,mdia+8,me,"hdlr");
+                if(get(a,handler+16)==type("vide")){
+                    int minf=child(a,mdia+8,me,"minf"),mi=boxEnd(a,minf,me);
+                    int stbl=child(a,minf+8,mi,"stbl"),st=boxEnd(a,stbl,mi);
+                    int stsd=child(a,stbl+8,st,"stsd"),de=boxEnd(a,stsd,st);
+                    if(entry>=0||get(a,stsd+12)!=1)throw new InitializationException();
+                    entry=stsd+16;int ee=boxEnd(a,entry,de);
+                    if(get(a,entry+4)!=type(hevc?"hvc1":"avc1")||ee!=de)throw new InitializationException();
+                    cfg=child(a,entry+86,ee,hevc?"hvcC":"avcC");
+                    int ce=boxEnd(a,cfg,ee);decoderRecord(a,cfg+8,ce,hevc);
+                    if(hevc){int q=cfg+8+23,groups=a[cfg+8+22]&255;
+                        for(int g=0;g<groups;g++){a[q]&=0x7f;int n=u16(a,q+1);q+=3;
+                            for(int i=0;i<n;i++){int size=u16(a,q);q+=2+size;}}
+                    }
+                }
+            }p=next;
+        }
+        if(entry<0||cfg<0)throw new InitializationException();
+        put(a,entry+4,type(hevc?"hev1":"avc3"));
+        int init=initializationCrc(a,idx);out.position(0);write(out,ByteBuffer.wrap(a));
+        ByteBuffer guard=ByteBuffer.allocate(12).putInt(INIT_GUARD).putInt(init).putInt(~init);guard.flip();
+        out.position(length+112);write(out,guard);
+    }
+    // Append only to a private, disposable copy of a finalized recording.
+    // The original is never changed. Repair rebuilds the verified sidx and
+    // shortens the previous mutable hold to this exact presentation anchor.
+    static void appendAnchor264(FileChannel in,FileChannel out,Fragments original,byte[] packet,long time,long end,boolean inBand)throws IOException{
+        appendAnchor264(in,out,original,packet,time,end,inBand,null);
+    }
+    static void appendAnchor264(FileChannel in,FileChannel out,Fragments original,byte[] packet,long time,long end,boolean inBand,Progress progress)throws IOException{
+        if(original.broken||original.finalHold264<0||packet.length==0||packet.length>LIMIT||
+            time<=original.video.maxInput||end-time<UNIT||original.index.end!=end||
+            in.size()<original.validEnd)throw new IOException("Ineligible idle tail");
+        if(inBand)inBand264(in,out,original.index,original.c.hevc);
+        Boxes z=new Boxes();ByteBuffer q=z.b;
+        int moof=z.box("moof"),mfhd=z.box("mfhd");q.putInt(0).putInt(original.sequence+1);z.end(mfhd);
+        int traf=z.box("traf"),tfhd=z.box("tfhd");q.putInt(0x020000).putInt(1);z.end(tfhd);
+        int tfdt=z.box("tfdt");q.putInt(1<<24).putLong(ticks(time,UNIT));z.end(tfdt);
+        int trun=z.box("trun");q.putInt(0x01000f01).putInt(1);int off=q.position();q.putInt(0)
+            .putInt((int)(ticks(end,UNIT)-ticks(time,UNIT))).putInt(packet.length).putInt(0x02000000).putInt(0);
+        z.end(trun);z.end(traf);
+        int check=z.box("free");q.putLong(time).putLong(end).putInt(0);z.end(check);z.end(moof);
+        int data=q.position()+8;q.putInt(off,data);CRC32 sum=new CRC32();sum.update(q.array(),0,data-12);sum.update(packet);
+        q.putInt(data-12,(int)sum.getValue());q.putInt(packet.length+8).putInt(type("mdat"));q.flip();
+        out.position(original.validEnd);write(out,q);write(out,ByteBuffer.wrap(packet));out.truncate(out.position());
+        int count=repair(in,out,original.session,progress);
+        if(count!=original.sequence+1)throw new IOException("Idle anchor verification failed");
     }
     void track(boolean sound){
         int id=sound?2:1;
@@ -814,6 +869,7 @@ final class Fragments {
             // adding that lead to the final frame's presentation duration.
             if(hold.pos>=0 && video.streamReorder && stop>video.maxInput)
                 stop=hold.stamp+(stop-video.maxInput);
+            finalHold264=hold.pos;
             hold.resolve(file,stop);
         }
         index.finish(file,validEnd);

@@ -2242,6 +2242,25 @@ final class Policy {
         }
         return out.size()>8?new ArrayList<>(out.subList(0,8)):out;
     }
+    // Only called from already-scheduled empty output polls. No wakeups.
+    static final class Idle265 {
+        long quiet=-1,last=-1;
+        int requests;
+        boolean disabled;
+        boolean due(long now,boolean eligible){
+            if(disabled)return false;
+            if(!eligible){quiet=-1;return false;}
+            if(quiet<0){quiet=now;return false;}
+            // One request per quiet stretch. Stop requesting on an unresponsive path.
+            if(quiet==Long.MAX_VALUE){
+                if(now-last>=1500)disabled=true;
+                return false;
+            }
+            if(now-quiet<1800||last>=0&&now-last<5000)return false;
+            quiet=Long.MAX_VALUE;last=now;requests++;return true;
+        }
+        void reset(){quiet=-1;}
+    }
     static boolean naturalSync256(boolean liveStart,boolean accepted,long elapsed){
         return !liveStart||accepted||elapsed>=2200;
     }

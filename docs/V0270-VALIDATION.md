@@ -1,0 +1,18 @@
+# v0.2.70 (74) — seal the exact bytes that were semantically verified
+
+Baseline: exact delivered v0.2.69 APK SHA-256 83701a98ae56392df675fa20731d9e245ca73b850f0d5cd22c2bc725e5ed7db2, source SHA-256 d701712303aabba87f69db52df224fc3623d961f0e70a16b1b17e03190b64119.
+
+## Targeted fix
+The .69 independent fault test mutated the candidate between media validation and its first SHA-256 seal. The later identical seal alone would certify the wrong content. .70 syncs and seals the candidate **before** final semantic validation, then verifies the same length/SHA before replacement and again after modern MediaStore publication. Fragmented MP4 performs another complete fragment CRC/initialization verification after the initial seal; it must remain byte-idempotent. Standard MP4 compares original compressed samples, flags, timestamps and metadata after the initial seal. Both verify the final decoded YUV/color, and both must match the initial SHA seal. Legacy SDK24–28 now also requires that exact pre-verification seal before atomic same-path rename.
+
+Mismatch, damage, missing seal, insufficient time, heat, low memory/storage, unsupported player/decoder or I/O failure preserves the finalized original. An ambiguous publication remains under the durable .69 recovery journal and never blindly publishes or deletes the original. The extra verification runs only after capture, inside the same bounded optional deadline, so slow storage may skip the optional idle-seek improvement rather than compromise recording. No new capture, encoder, quality, bitrate, FPS, audio, mode-selection, thermal, recovery-journal or permissions changes. Version strings only in UI/service.
+
+## Verification
+- 85 production ClipStore simulated Android recovery/integrity assertions. Both exact .69 pre-seal gap reproductions (modern same-size mutation and legacy atomic replacement) now reject and retain original bytes. Prior ambiguous publication, early finalized journal, zero/same-size corruption, same-name URI, restart, active-recording and deadline checks continue to pass.
+- 8 actual SHA-256 seal tests including >256 MiB, truncation, same-size corruption, empty, deadline, capture guard.
+- Sealed fragment CRC verification is byte-idempotent on real test media; injected damage before initial seal is rejected by CRC/count or changed hash, damage after seal by SHA; original untouched. Replayed 4 AVC/HEVC predictive-tail files with/without AAC, 8 real SDR color full/limited range cases, 14 high-rate/B-picture/color cases, 6 extreme cases including 240 FPS / 16 B pictures and 120 FPS 480x1066 portrait, 3 historical tail tests. All pass, original packets and decoded RGB identical, 144 explicit late RGB seeks in color/reorder/extreme suites.
+- 427,604 stress assertions, 4,928 unchanged planner combinations, 21,452 cross-device assertions, 564 lifecycle checks, 7,657 idle gate checks, 72 cold seeks, 18 PCM geometry cases, flat MP4 verification and storage/error recovery passed. Full verify952.sh passed.
+- APK 266,994 bytes, valid signature, alignment and exact rebuilt payload. Same safe262 signer as v0.2.69. Min SDK24, target SDK36.
+
+## Verification limits
+Host real-media tests and deterministic storage doubles passed. Physical Android vendor encoder/decoder/player, MediaMuxer/MediaStore and actual gaming FPS/thermal/battery remain unverified. The optional compatibility path can still fall back to the original when conditions cannot safely support it. No software can promise immunity from arbitrary physical storage failure after a successful save. Existing videos unchanged; already-visible nonempty files are not automatically deleted. The unsigned safe265 APK in continuity/ requires the prior signing key (not included).

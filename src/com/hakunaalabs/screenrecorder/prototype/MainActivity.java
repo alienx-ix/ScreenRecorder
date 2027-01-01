@@ -17,11 +17,8 @@ import static com.hakunaalabs.screenrecorder.prototype.Art.*;
 import static com.hakunaalabs.screenrecorder.prototype.Profiles.*;
 
 public final class MainActivity extends Activity {
-    static int BG=0xff0b0e14, PANEL=0xff181d27, LIGHT=0xff2a3240, WHITE=0xfff7f8fa,
+    static final int BG=0xff0b0e14, PANEL=0xff181d27, LIGHT=0xff2a3240, WHITE=0xfff7f8fa,
             SUB=0xffb2bccd, DIM=0xff929eb2, RED=0xffff8070, GREEN=0xff79e6c7;
-    static boolean darkTheme=true;
-    static int softGreen(){return darkTheme?0xff12352c:0xffdff6ea;}
-    static int softRed(){return darkTheme?0xff3a1d2b:0xffffe7ee;}
     Settings settings;
     EncoderTune tuning;
     EncoderTune customProbe;
@@ -34,10 +31,7 @@ public final class MainActivity extends Activity {
     TextView countdownValue;
     TextView protection,heading,hint,banner,status,pause,audioValue,historyTitle,modeNote;
     final TextView[] tabs=new TextView[4];
-    Art record,audioIcon,settingsButton,centerRecord;
-    ScrollView[] pages=new ScrollView[4]; LinearLayout[] navItems=new LinearLayout[4];
-    TextView[] navLabels=new TextView[4]; Art[] navIcons=new Art[4]; TextView centerLabel,storageValue,backgroundValue,tempChip,filesStorage,profileStats;
-    EditText searchBox; int page=0,fileFilter=0; String searchText="";
+    Art record,audioIcon,settingsButton;
     Dialog panel,batteryPanel;
     TextView batteryDetails,batteryGuidance;
     int lastFinished=-1,loadVersion;
@@ -62,17 +56,6 @@ public final class MainActivity extends Activity {
     int d(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     GradientDrawable shape(int col,float radius){
         GradientDrawable g=new GradientDrawable();g.setColor(col);g.setCornerRadius(d(radius));return g;
-    }
-    GradientDrawable gradient(int a,int b,float radius){
-        GradientDrawable g=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{a,b});
-        g.setCornerRadius(d(radius));return g;
-    }
-    GradientDrawable cardShape(){
-        GradientDrawable g=darkTheme?gradient(0xff18223c,0xff2a1830,24):gradient(0xffdceeff,0xffffe3ec,24);
-        g.setStroke(Math.max(1,d(1)),darkTheme?0xff33415e:0xffd8e6f5);return g;
-    }
-    Art tile(LinearLayout parent,int kind,int color,int bg){
-        Art a=add(parent,new Art(this,kind,color),46,46);a.setBackground(shape(bg,14));a.setPadding(d(11),d(11),d(11),d(11));return a;
     }
     LinearLayout box(boolean vertical){
         LinearLayout v=new LinearLayout(this);
@@ -100,7 +83,7 @@ public final class MainActivity extends Activity {
     void click(View v,View.OnClickListener action){
         v.setFocusable(true);v.setOnClickListener(action);
         v.setForeground(new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(darkTheme?0x22ffffff:0x22000000),null,shape(WHITE,14)));
+                android.content.res.ColorStateList.valueOf(0x22ffffff),null,shape(WHITE,14)));
     }
     LinearLayout row(LinearLayout parent,int min){
         LinearLayout r=add(parent,box(false),-1,-2);
@@ -114,25 +97,15 @@ public final class MainActivity extends Activity {
         return v;
     }
     void line(LinearLayout p){
-        View l=add(p,new View(this),-1,1);l.setBackgroundColor(LIGHT);
+        View l=add(p,new View(this),-1,1);l.setBackgroundColor(0xff292e38);
         l.getLayoutParams().height=1;
     }
     void notice(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    int themePref(){
-        try{int v=prefs(this).getInt("uiTheme263",0);return v<0||v>2?0:v;}
-        catch(RuntimeException corrupt){try{prefs(this).edit().remove("uiTheme263").apply();}catch(RuntimeException ignored){}return 0;}
-    }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         boolean legacyRate=Profiles.legacyRateNotice944(this);
         settings=new Settings(this);
         screen=new Screen(this);
-        int themePref=themePref();
-        darkTheme=themePref==2||themePref==0&&(getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK)==android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        if(darkTheme){BG=0xff070b16;PANEL=0xff141c30;LIGHT=0xff2a3550;WHITE=0xfff7f8fa;SUB=0xffaeb9cc;DIM=0xff8b98b0;RED=0xffff4d5e;GREEN=0xff4ade80;}
-        else{BG=0xfff7f8fc;PANEL=0xffffffff;LIGHT=0xffe8ecf3;WHITE=0xff101a2c;SUB=0xff5b6878;DIM=0xff7a8696;RED=0xffe83a52;GREEN=0xff0a9d6e;}
-        getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
-        if(Build.VERSION.SDK_INT>=23){int f=getWindow().getDecorView().getSystemUiVisibility();getWindow().getDecorView().setSystemUiVisibility(darkTheme?f&~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR:f|View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);}
         if(b!=null){requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");compatibleOnce256=requesting&&b.getBoolean("compatibleOnce256");}
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
         FrameLayout wrapper=new FrameLayout(this);wrapper.setBackgroundColor(BG);
@@ -144,24 +117,26 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(
                 getResources().getConfiguration().screenWidthDp>620?d(600):-1,-1,Gravity.CENTER_HORIZONTAL);
         wrapper.addView(scroll,lp);
-        root=box(true);root.setPadding(d(20),d(8),d(20),d(104));scroll.addView(root);
-        LinearLayout header=row(root,64);
-        tile(header,HEART,0xffffffff,darkTheme?0xff3a1d2b:0xffffdfe8);space(header,12);
+        root=box(true);root.setPadding(d(20),d(8),d(20),d(30));scroll.addView(root);
+        LinearLayout header=row(root,56);
+        icon(header,LOGO,WHITE,26);space(header,10);
+        
         LinearLayout brand=put(header,box(true),0,-2,0,1);
-        TextView title=add(brand,text("1MB Recorder",26,WHITE,true),-1,-2);
-        put(brand,text(darkTheme?"Screen Recorder":"Record smooth. Nothing extra.",13,SUB,false),-1,-2,3,0);
+        TextView title=add(brand,text("1MB Recorder",21,WHITE,true),-1,-2);
+
         title.setLetterSpacing(-.025f);
-        settingsButton=icon(header,GEAR,WHITE,48);
-        settingsButton.setBackground(shape(PANEL,24));settingsButton.setPadding(d(12),d(12),d(12),d(12));
+        settingsButton=icon(header,TUNE,WHITE,48);
+        settingsButton.setBackground(shape(PANEL,23));settingsButton.setPadding(d(12),0,d(12),0);
         settingsButton.setContentDescription("Recording settings");click(settingsButton,v->settingsSheet());
         status=put(root,center("Ready",12,GREEN,true),-2,-2,6,0);
         status.setMinHeight(d(26));
-        status.setPadding(d(13),0,d(13),0);status.setBackground(shape(softGreen(),20));
-        int diameter=1;
-        record=put(root,new Art(this,RECORD,RED),diameter,diameter,0,0);record.setVisibility(View.GONE);
+        status.setPadding(d(13),0,d(13),0);status.setBackground(shape(0xff142e2b,20));
+        int diameter=getResources().getConfiguration().screenHeightDp<690?146:176;
+        record=put(root,new Art(this,RECORD,RED),diameter,diameter,3,0);
         record.setContentDescription("Start recording");record.setFocusable(true);record.setOnClickListener(v->tap());
-        heading=put(root,center("Tap to record",42,WHITE,true),-1,-2,10,0);
+        heading=put(root,center("Tap to record",24,WHITE,true),-1,-2,0,0);
         heading.setLetterSpacing(-.025f);heading.setFontFeatureSettings("tnum");
+        hint=put(root,center("",13,SUB,false),-1,-2,7,0);
         banner=put(root,center("",13,GREEN,false),-1,-2,12,0);
         banner.setPadding(d(10),d(10),d(10),d(10));banner.setBackground(shape(PANEL,12));
         banner.setVisibility(View.GONE);
@@ -172,23 +147,24 @@ public final class MainActivity extends Activity {
             if(RecorderService.message.startsWith("Custom recording couldn’t start")&&settings.mode==CUSTOM)recover(new Settings(settings),"Review your video settings or try again.",true);else if(RecorderService.message.startsWith("Saved"))savedReport();else if( !prefs(this).getString("report","").isEmpty())report();
             else {RecorderService.message="";banner.setVisibility(View.GONE);}
         });
-        actions=put(root,box(false),-1,72,16,0);
-        pause=put(actions,center("❚❚  Pause",17,darkTheme?0xff201414:0xffffffff,true),0,-1,0,1);pause.setBackground(gradient(0xffffc38a,0xffff9a3d,18));pause.setContentDescription("Pause recording");
+        actions=put(root,box(false),-1,50,20,0);
+        pause=put(actions,center("Pause",16,WHITE,true),0,-1,0,1);pause.setBackground(shape(LIGHT,15));
         click(pause,v->{RecorderService s=RecorderService.current;if(s!=null)s.pause(!s.paused);});
         space(actions,12);
-        TextView stop=put(actions,center("■  Stop",17,0xffffffff,true),0,-1,0,1);stop.setBackground(gradient(0xffff6b78,0xffe83a52,18));stop.setContentDescription("Stop recording");
+        TextView stop=put(actions,center("Stop",16,RED,true),0,-1,0,1);stop.setBackground(shape(0xff381f24,15));
         click(stop,v->tap());actions.setVisibility(View.GONE);
-        hint=put(root,center("",14,SUB,false),-1,-2,12,0);hint.setBackground(shape(PANEL,18));hint.setPadding(d(14),d(12),d(14),d(12));
         setup=put(root,box(true),-1,-2,14,0);
         createDeviceCard();
         boolean twoRows=getResources().getConfiguration().fontScale>1.16f ||
                 getResources().getConfiguration().screenWidthDp<345;
-        put(setup,text("Recording mode",16,WHITE,true),-1,-2,16,0);
-        LinearLayout modes=put(setup,box(false),-1,52,10,0);
+        LinearLayout modes=put(setup,box(false),-1,56,12,0);
+        modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(4),d(4),d(4));
         for(int i=0;i<4;i++){
             final int index=i;
-            if(twoRows && i==2) modes=put(setup,box(false),-1,52,8,0);
-            if(i%2==1||!twoRows&&i>0)space(modes,8);
+            if(twoRows && i==2) {
+                modes=put(setup,box(false),-1,56,4,0);
+                modes.setBackground(shape(PANEL,16));modes.setPadding(d(4),d(4),d(4),d(4));
+            }
             TextView tab=put(modes,center(MODES[i],13,SUB,true),0,-1,0,1);
             tab.setContentDescription(MODES[i]+" mode");
             tabs[i]=tab;click(tab,v->{
@@ -196,28 +172,22 @@ public final class MainActivity extends Activity {
                 if(settings.mode!=index){settings.preset(index);changed();}
             });
         }
-        modeNote=put(setup,center("",12,SUB,false),-1,-2,6,0);modeNote.setVisibility(View.GONE);
+        modeNote=put(setup,center("",13,SUB,false),-1,-2,10,0);
         modeNote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout card=put(setup,box(true),-1,-2,12,0);card.setBackground(shape(PANEL,22));card.setPadding(d(6),d(4),d(6),d(4));
+        LinearLayout card=put(setup,box(true),-1,-2,16,0);card.setBackground(shape(PANEL,20));
         customRow=add(card,box(true),-1,-2);
         addField(0);addField(1);addField(2);
         LinearLayout ar=row(card,58);
-        space(ar,10);audioIcon=tile(ar,MIC,0xff7c4dff,darkTheme?0xff2a2145:0xffe9e2ff);space(ar,12);
-        LinearLayout ab=put(ar,box(true),0,-2,0,1);add(ab,text("Audio",13,SUB,false),-1,-2);
-        audioValue=add(ab,text("",16,WHITE,true),-1,-2);TextView aac=add(ar,center("AAC · 48 kHz",12,GREEN,true),-2,34);aac.setPadding(d(10),0,d(10),0);aac.setBackground(shape(softGreen(),12));space(ar,5);icon(ar,ARROW,DIM,20);space(ar,8);
+        space(ar,16);audioIcon=icon(ar,SOUND,RED,22);space(ar,12);
+        put(ar,text("Audio",15,WHITE,true),0,-2,0,1);
+        audioValue=value(ar);space(ar,5);icon(ar,ARROW,DIM,20);space(ar,12);
         click(ar,v->soundSheet());line(card);
         LinearLayout cr=row(card,58);
-        space(cr,10);tile(cr,TIMER,RED,darkTheme?0xff3a1d2b:0xffffe1e6);space(cr,12);
+        space(cr,16);icon(cr,TIMER,RED,22);space(cr,12);
         put(cr,text("Countdown",15,WHITE,true),0,-2,0,1);
         countdownValue=value(cr);space(cr,5);icon(cr,ARROW,DIM,20);space(cr,12);
-        click(cr,v->countdownSheet());line(card);
-        LinearLayout sr=row(card,52);space(sr,10);tile(sr,FILES,0xff2f7df6,darkTheme?0xff172c4d:0xffdcecff);space(sr,12);
-        put(sr,text("Storage",15,WHITE,true),0,-2,0,1);storageValue=value(sr);space(sr,12);
-        click(sr,v->showPage(1));line(card);
-        LinearLayout br=row(card,52);space(br,10);tile(br,SHIELD,GREEN,softGreen());space(br,12);
-        LinearLayout bb=put(br,box(true),0,-2,0,1);add(bb,text("Background reliability:",13,SUB,false),-1,-2);backgroundValue=add(bb,text("",16,WHITE,true),-1,-2);space(br,5);icon(br,ARROW,DIM,20);space(br,12);
-        click(br,v->batteryReliabilitySheet());
-        protection=put(setup,center(recoveryLabel(),12,SUB,false),-1,-2,8,0);protection.setVisibility(View.GONE);
+        click(cr,v->countdownSheet());
+        protection=put(setup,center(recoveryLabel(),12,SUB,false),-1,-2,10,0);
         click(protection,v->recoverySheet());
         historyBox=put(root,box(true),-1,-2,16,0);
         LinearLayout recent=row(historyBox,48);
@@ -226,10 +196,6 @@ public final class MainActivity extends Activity {
         click(more,v->{showAll=!showAll;galleryPage=0;more.setText(showAll?"Show less":"View all");loadClips();});
         more.setTag("more");
         clipList=add(historyBox,box(true),-1,-2);
-        pages[0]=scroll;
-        buildPages(wrapper);
-        buildBottomNav(wrapper);
-        showPage(0);
         setContentView(wrapper);
         changed();refresh();renderClips();
         if(legacyRate&&!prefs(this).getBoolean("rateNotice944",false)){
@@ -253,21 +219,16 @@ public final class MainActivity extends Activity {
     boolean reading;
     void createDeviceCard(){
         deviceCard=put(setup,box(true),-1,-2,0,0);
-        deviceCard.setPadding(d(18),d(16),d(18),d(16));
-        TextView ready=add(deviceCard,center("✦  READY TO RECORD",11,darkTheme?0xffff8a96:0xff6a4dff,true),-2,28);
-        ready.setPadding(d(12),0,d(12),0);ready.setBackground(shape(darkTheme?0x553a1d2b:0xaaffffff,14));
-        LinearLayout top=put(deviceCard,box(false),-1,-2,12,0);
-        tile(top,VIDEO,darkTheme?0xffff6b78:0xff6a4dff,darkTheme?0xff2a1830:0xffffffff);space(top,12);
-        LinearLayout eb=put(top,box(true),0,-2,0,1);
-        deviceTitle=add(eb,text("Estimated setup:",14,SUB,false),-1,-2);
-        deviceLine=put(eb,text("Checking device…",20,WHITE,true),-1,-2,4,0);
-        deviceDot=new View(this);
-        tempChip=put(deviceCard,text("Temperature: Normal",13,GREEN,true),-2,-2,7,0);
-        tempChip.setPadding(d(10),d(5),d(10),d(5));tempChip.setBackground(shape(softGreen(),14));
-        line(deviceCard);displayLine=put(deviceCard,text("Final setup checked at Record",15,WHITE,true),-1,-2,10,0);
+        deviceCard.setPadding(d(15),d(12),d(14),d(12));
+        LinearLayout top=add(deviceCard,box(false),-1,-2);
+        deviceDot=add(top,new View(this),8,8);space(top,9);
+        deviceTitle=put(top,text("Device status",15,WHITE,true),0,-2,0,1);
+        icon(top,INFO,SUB,20);
+        deviceLine=put(deviceCard,text("Checking device…",13,SUB,false),-1,-2,5,0);
+        displayLine=put(deviceCard,text("Display · Checking…",13,SUB,false),-1,-2,5,0);
         deviceWarning=put(deviceCard,text("",13,WHITE,false),-1,-2,6,0);
         deviceWarning.setVisibility(View.GONE);
-        deviceCard.setBackground(cardShape());
+        deviceCard.setBackground(shape(PANEL,17));
         click(deviceCard,v->deviceSheet());
     }
     void checkDevice(){
@@ -313,17 +274,17 @@ public final class MainActivity extends Activity {
             constrained?"Recording target limited":s.thermal==1?"Device warm":s.thermal<0?"Device status":settings.mode==CUSTOM?"Device status":"Device ready";
         String metrics=(s.temp==Integer.MIN_VALUE?"":"Battery "+s.battery()+"   ·   ")+
             (s.thermal<0?"Thermal N/A":s.heat()+" thermal");
-        setLabel(deviceTitle,"Estimated setup:");
+        setLabel(deviceTitle,title);
         if(paintedCardColor!=color){
             paintedCardColor=color;
             deviceTitle.setTextColor(color);deviceDot.setBackground(shape(color,5));
-deviceCard.setBackground(cardShape());
+            GradientDrawable g=shape(PANEL,17);g.setStroke(d(1),(color&0xffffff)|0x38000000);
+            deviceCard.setBackground(g);
         }
-        setLabel(deviceLine,prepared!=null?prepared.replace("Estimated setup: ",""):targetDescription());
-        if(tempChip!=null){String t="Temperature: "+(s.thermal>=5?"Too hot":s.thermal==4?"Critical":s.thermal==3?"Hot":s.thermal==2?"Warm":s.thermal==1?"Slightly warm":s.thermal<0?"Unavailable":"Normal");setLabel(tempChip,t);tempChip.setTextColor(s.thermal>=3?RED:s.thermal>=1?0xffff985b:GREEN);}
+        setLabel(deviceLine,metrics);
         setLabel(deviceWarning,warning);deviceWarning.setVisibility(constrained?View.VISIBLE:View.GONE);
         refreshDisplayStatus();
-        deviceCard.setContentDescription(title+". "+deviceLine.getText()+". "+displayLine.getText()+". "+warning+" Tap for device details.");
+        deviceCard.setContentDescription(title+". "+metrics+". "+displayLine.getText()+". "+warning+" Tap for device details.");
     }
     float liveRefresh(Screen display){
         try{return display.panel.getRefreshRate();}catch(RuntimeException unavailable){return Float.NaN;}
@@ -332,7 +293,7 @@ deviceCard.setBackground(cardShape());
         if(!active||RecorderService.current!=null||waiting!=0||requesting||displayLine==null)return;
         String label=DisplayStatus948.label(liveRefresh(screen),screen.maxHz);
         if(!label.contentEquals(displayLine.getText())){
-            displayLine.setText("Final setup checked at Record");
+            displayLine.setText(label);
             deviceCard.setContentDescription(deviceTitle.getText()+". "+deviceLine.getText()+". "+label+
                     ". "+deviceWarning.getText()+" Tap for device details.");
         }
@@ -398,7 +359,7 @@ deviceCard.setBackground(cardShape());
         return settings.mode==CUSTOM&&device!=null&&device.thermal>=3;
     }
     void updateCustomHome(){
-        customRow.setVisibility(View.GONE);
+        customRow.setVisibility(settings.mode==CUSTOM?View.VISIBLE:View.GONE);
         if(settings.mode==CUSTOM){
             for(int i=0;i<fields.length;i++)fields[i].setText(label(screen,i,fieldValue(settings,i)));
             modeNote.setText(basicCustom(settings,screen)?CustomEditor955.preview(screen,settings).split("\n")[1]+
@@ -426,13 +387,12 @@ deviceCard.setBackground(cardShape());
         preparePreset();
         for(int i=0;i<4;i++) {
             boolean picked=i==settings.mode;
-            tabs[i].setTextColor(picked?0xffffffff:WHITE);
-            if(picked)tabs[i].setBackground(gradient(0xffe83ae0,0xffff4d5e,26));
-            else{GradientDrawable tg=shape(PANEL,26);tg.setStroke(Math.max(1,d(1)),LIGHT);tabs[i].setBackground(tg);}
+            tabs[i].setTextColor(picked?0xff201414:SUB);
+            tabs[i].setBackground(shape(picked?RED:Color.TRANSPARENT,13));
             tabs[i].setSelected(picked);
         }
         updateCustomHome();
-        countdownValue.setText(settings.delay==0?"Off":settings.delay+"s");
+        countdownValue.setText(settings.delay==0?"Off":settings.delay+" seconds");
         String[] notes={"Balances detail and smooth motion","Sharper text and finer detail",
             settings.nativeFirst?"Prioritizes full resolution":"Balances detail and frame rate",
             "Choose your own video settings"};
@@ -465,10 +425,10 @@ deviceCard.setBackground(cardShape());
         if(key.equals(lastScreen) && !minimize)return;
         lastScreen=key;
         boolean idle=s==null;
-        setup.setVisibility(idle?View.VISIBLE:View.GONE);heading.setVisibility(idle?View.GONE:View.VISIBLE);hint.setVisibility(idle?View.GONE:View.VISIBLE);status.setVisibility(idle?View.GONE:View.VISIBLE);
+        setup.setVisibility(idle?View.VISIBLE:View.GONE);
         settingsButton.setVisibility(idle?View.VISIBLE:View.INVISIBLE);
         actions.setVisibility(!idle && s.running && !s.stopping?View.VISIBLE:View.GONE);
-        historyBox.setVisibility(idle?View.VISIBLE:View.GONE);updateStorageLabels();syncCenterRecord(s);
+        historyBox.setVisibility(idle?View.VISIBLE:View.GONE);
         String msg=RecorderService.message;
         banner.setVisibility(idle && !msg.isEmpty()?View.VISIBLE:View.GONE);
         if(idle&&!msg.equals(paintedBanner)){
@@ -478,7 +438,7 @@ deviceCard.setBackground(cardShape());
                 String[] parts=msg.split("\n",3);
                 banner.setText(parts[0]+"  ›"+(parts.length>1?"\n"+parts[1]:"")+(parts.length>2&&!parts[2].startsWith("Auto motion")&&!parts[2].startsWith("Max motion")?"\n"+parts[2].split("\n",2)[0]:""));
             }else banner.setText(msg);
-            banner.setBackground(shape(msg.startsWith("Saved  ")?softGreen():softRed(),14));banner.setTextColor(msg.startsWith("Saved  ")?GREEN:msg.isEmpty()?SUB:RED);
+            banner.setBackground(shape(msg.startsWith("Saved  ")?0xff142e2b:0xff382027,14));banner.setTextColor(msg.startsWith("Saved  ")?GREEN:msg.isEmpty()?SUB:RED);
         }
         if(idle)recordStyle=false;
         if(idle){
@@ -489,7 +449,7 @@ deviceCard.setBackground(cardShape());
             record.setEnabled(waiting==0&&!Recovery.blocking()&&!RecorderService.savingLate());
             record.state=0;record.setContentDescription(hot?"Review temperature warning":"Start recording");
             status.setText(hot?(critical?"Too hot":"Phone hot"):getString(R.string.ready));
-            status.setTextColor(hot?0xffff985b:GREEN);status.setBackground(shape(hot?PANEL:softGreen(),20));
+            status.setTextColor(hot?0xffff985b:GREEN);status.setBackground(shape(hot?PANEL:0xff142e2b,20));
             if(settings.mode==CUSTOM&&!hot){if(waiting!=0)status.setText("Starting…");else paintSetup(setupState);}
             boolean unavailable=settings.mode==CUSTOM&&customFallback259()!=1&&"Unavailable".equals(setupState);
             heading.setText(waiting>0?"Starting…":hot?(critical?"Cooling needed":"Review & record"):unavailable?"Review settings":"Tap to record");
@@ -510,10 +470,10 @@ deviceCard.setBackground(cardShape());
             record.state=preparing && s.countdown>0?1:2;record.number=""+s.countdown;
             record.setContentDescription(s.stopping?"Saving recording":preparing?"Cancel countdown":"Stop recording");
             setLabel(status,s.stopping?"Finishing":s.paused?"Paused":preparing?"Preparing":"●   Recording");
-            if(!recordStyle){status.setBackground(shape(softRed(),20));status.setTextColor(RED);recordStyle=true;}
+            if(!recordStyle){status.setBackground(shape(0xff382027,20));status.setTextColor(RED);recordStyle=true;}
             setLabel(heading,s.stopping?(s.began>0?"Saving video…":"Cancelling…"):preparing?"Tap to cancel":
                     RecorderService.time(s.activeUs()/1000000));
-            setLabel(pause,s.paused?"▶  Resume":"❚❚  Pause");
+            setLabel(pause,s.paused?"Resume":"Pause");
             setLabel(hint,preparing?(s.customCompatibility259()?s.details+"\n":"")+"Switch to the app you want to record":s.details+
                     (s.running && !s.paused?"\n"+s.liveFps+" encoded fps":"")+
                     (s.warning.isEmpty()?"":"\n"+s.warning)+
@@ -737,7 +697,7 @@ deviceCard.setBackground(cardShape());
 
     LinearLayout sheet(String title,String detail) {
         if(panel!=null)panel.dismiss();
-        panel=new Dialog(this,darkTheme?android.R.style.Theme_Material_Dialog_NoActionBar:android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        panel=new Dialog(this,android.R.style.Theme_Material_Dialog_NoActionBar);
         Dialog dlg=panel;
         final int maxSheetHeight=(int)(getResources().getDisplayMetrics().heightPixels*.87);
         ScrollView list=new ScrollView(this){
@@ -857,7 +817,7 @@ deviceCard.setBackground(cardShape());
         boolean exactUnavailable="Unavailable".equals(text);
         status.setText(customStatus260(text,hot,hot&&device.thermal>=5,liveFailed,automatic));
         status.setTextColor(hot||!automatic&&liveFailed?0xffff985b:automatic&&(liveFailed||exactUnavailable)?SUB:ok?GREEN:SUB);
-        status.setBackground(shape(ok&&!hot&&!liveFailed?softGreen():PANEL,20));
+        status.setBackground(shape(ok&&!hot&&!liveFailed?0xff142e2b:PANEL,20));
     }
     String statusFor(int result){
         if(CustomOptions949.confirmed(result))return "Setup checked";
@@ -1285,8 +1245,8 @@ deviceCard.setBackground(cardShape());
         if(settings.mode==CUSTOM)option(content,"Encoder fallback",customFallback259()==1?"On":"Exact only",this::customFallbackSheet259);
         option(content,"Advanced","",this::advancedSheet);
         option(content,"Diagnostics","",this::diagnosticsSheet);
-        option(content,"About","v0.2.64",()->sheet("1MB Recorder",
-            "Version 0.2.64  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
+        option(content,"About","v0.2.71",()->sheet("1MB Recorder",
+            "Version 0.2.71  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."));
     }
     String recoveryLabel(){
         return MovieSink.enabled(this)?"Crash recovery on  ·  Fragmented MP4":"Crash recovery off  ·  Standard MP4";
@@ -1323,6 +1283,11 @@ deviceCard.setBackground(cardShape());
     void advancedSheet(){
         LinearLayout content=sheet("Advanced","");
         recoveryControl(content);
+        int idle=prefs(this).getInt("idleMode265",1)==0?0:1;
+        String[] idleOptions={"Previous behavior","Automatic"};
+        option(content,"Idle seeking",idleOptions[idle],()->picker("Idle seeking",
+            "Automatic requests a keyframe during long pauses in motion and verifies an optional still after recording. It never disconnects the screen. Previous behavior keeps the original post-stop check only.",
+            idleOptions,idle,i->prefs(this).edit().putInt("idleMode265",i).apply()));
         option(content,"Background reliability",BatteryReliability.read(this).summary(),this::batteryReliabilitySheet);
         if(settings.mode!=CUSTOM)option(content,"Smart optimize",settings.autoOptimize?"On":"Off",
             ()->picker("Smart optimize","On uses measured performance to choose settings. Off keeps hardware compatibility checks, but ignores past performance. Live safety limits always apply.",
@@ -1476,17 +1441,9 @@ deviceCard.setBackground(cardShape());
         loadClips();
     }
     void renderClips(){
-        List<ClipStore.Clip> clips=new ArrayList<>();
-        java.util.Set<String> favs=prefs(this).getStringSet("favorites263",new java.util.HashSet<>());
-        java.util.Calendar todayStart=java.util.Calendar.getInstance();todayStart.set(java.util.Calendar.HOUR_OF_DAY,0);todayStart.set(java.util.Calendar.MINUTE,0);todayStart.set(java.util.Calendar.SECOND,0);
-        for(ClipStore.Clip c:gallery.rows){
-            if(fileFilter==1&&c.date<todayStart.getTimeInMillis())continue;
-            if(fileFilter==2&&!favs.contains(c.uri.toString()))continue;
-            if(!searchText.isEmpty()&&!c.name.toLowerCase(Locale.US).contains(searchText))continue;
-            clips.add(c);
-        }
+        List<ClipStore.Clip> clips=gallery.rows;
         clipList.removeAllViews();
-        historyTitle.setText(gallery.total==0?"Recordings":"Recordings  ·  "+gallery.total);updateProfileStats();
+        historyTitle.setText(gallery.total==0?"Recordings":"Recordings  ·  "+gallery.total);
         TextView more=(TextView)historyBox.findViewWithTag("more");
         more.setVisibility(gallery.total>3?View.VISIBLE:View.GONE);
         more.setText(showAll?"Show less":"View all");
@@ -1504,18 +1461,18 @@ deviceCard.setBackground(cardShape());
             space(empty,17);icon(empty,FILES,DIM,26);space(empty,14);
             put(empty,text("Your recordings will appear here",14,SUB,false),0,-2,0,1);return;
         }
-        int lim=clips.size();
+        int lim=showAll?clips.size():Math.min(3,clips.size());
         SimpleDateFormat fmt=new SimpleDateFormat("d MMM, h:mm a",Locale.getDefault());
         for(int i=0;i<lim;i++){
             ClipStore.Clip clip=clips.get(i);
             LinearLayout row=put(clipList,box(false),-1,-2,i==0?0:9,0);
-            row.setMinimumHeight(d(92));row.setPadding(0,d(10),0,d(10));GradientDrawable rg=shape(PANEL,20);rg.setStroke(Math.max(1,d(1)),LIGHT);row.setBackground(rg);
-            space(row,13);Art play=icon(row,PLAY,0xffffffff,72);play.setBackground(gradient(0xff7ec8e3,0xff2f7df6,14));
-            play.setPadding(d(24),d(24),d(24),d(24));
+            row.setMinimumHeight(d(76));row.setPadding(0,d(10),0,d(10));row.setBackground(shape(PANEL,18));
+            space(row,13);Art play=icon(row,PLAY,RED,45);play.setBackground(shape(0xff3a242b,14));
+            play.setPadding(d(11),0,d(11),0);
             space(row,13);
             LinearLayout meta=put(row,box(true),0,-2,0,1);
             String date=fmt.format(new Date(clip.date));
-            add(meta,text(clip.name,14,WHITE,true),-1,-2);put(meta,text(date,12,SUB,false),-1,-2,3,0);
+            add(meta,text(date,15,WHITE,true),-1,-2);
             put(meta,text(RecorderService.time(clip.seconds)+"  ·  "+String.format(Locale.US,"%.1f MB",clip.bytes/1e6),
                     13,SUB,false),-1,-2,5,0);
             click(row,v->open(clip,false));
@@ -1538,9 +1495,6 @@ deviceCard.setBackground(cardShape());
         LinearLayout content=sheet("Recording",clip.name);
         option(content,"Play","",()->{panel.dismiss();open(clip,false);});
         option(content,"Share","",()->{panel.dismiss();open(clip,true);});
-        boolean fav=prefs(this).getStringSet("favorites263",new java.util.HashSet<>()).contains(clip.uri.toString());
-        option(content,fav?"Remove favorite":"Add favorite","",()->{java.util.Set<String> set=new java.util.HashSet<>(prefs(this).getStringSet("favorites263",new java.util.HashSet<>()));if(fav)set.remove(clip.uri.toString());else set.add(clip.uri.toString());prefs(this).edit().putStringSet("favorites263",set).apply();panel.dismiss();renderClips();});
-        option(content,"Compress with Femilaa","",()->{panel.dismiss();openFemilaa();});
         if(clip.name.equals(prefs(this).getString("savedName",prefs(this).getString("lastName",""))))option(content,"Session details","",this::savedReport);
         TextView delete=add(content,text("Delete",16,RED,true),-1,56);
         click(delete,v->{panel.dismiss();
@@ -1554,155 +1508,5 @@ deviceCard.setBackground(cardShape());
                     ui.post(()->{if(!isDestroyed()){notice(msg);loadClips();}});
                 })).show();
         });
-    }
-
-    LinearLayout pageRoot(FrameLayout wrapper,String title,String sub){
-        ScrollView sv=new ScrollView(this);sv.setVerticalScrollBarEnabled(false);sv.setBackgroundColor(BG);
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(getResources().getConfiguration().screenWidthDp>620?d(600):-1,-1,Gravity.CENTER_HORIZONTAL);
-        wrapper.addView(sv,lp);
-        LinearLayout r=box(true);r.setPadding(d(20),d(14),d(20),d(110));sv.addView(r);
-        put(r,text(title,32,WHITE,true),-1,-2,0,0);
-        put(r,text(sub,13,SUB,false),-1,-2,5,0);
-        sv.setTag(r);return r;
-    }
-    LinearLayout uiCard(LinearLayout parent){
-        LinearLayout c=put(parent,box(true),-1,-2,14,0);GradientDrawable cg=shape(PANEL,22);cg.setStroke(Math.max(1,d(1)),LIGHT);c.setBackground(cg);c.setPadding(d(6),d(4),d(6),d(4));return c;
-    }
-    void uiRow(LinearLayout parent,String label,String value,Runnable action){
-        LinearLayout r=row(parent,62);space(r,10);
-        int kind=label.contains("Temperature")?THERMOMETER:label.contains("Background")||label.contains("Privacy")?SHIELD:label.contains("Custom")||label.contains("Appearance")?TUNE:label.contains("Help")?INFO:label.contains("Compress")?HEART:label.contains("Rate")?STAR:label.contains("Device")?VIDEO:label.contains("Crash")?CHECK:label.contains("Smart")?BOLT:FILES;
-        tile(r,kind,RED,darkTheme?0xff2a1830:0xffffe7ee);space(r,12);
-        put(r,text(label,15,WHITE,true),0,-2,0,1);
-        if(!value.isEmpty())value(r).setText(value);
-        space(r,5);icon(r,ARROW,DIM,20);space(r,10);
-        r.setContentDescription(value.isEmpty()?label:label+", "+value);click(r,v->action.run());line(parent);
-    }
-    void buildPages(FrameLayout wrapper){
-        // Files
-        LinearLayout files=pageRoot(wrapper,"Files","Your recordings");pages[1]=(ScrollView)files.getParent();
-        searchBox=put(files,new EditText(this),-1,52,14,0);
-        searchBox.setHint("Search recordings");searchBox.setTextColor(WHITE);searchBox.setHintTextColor(DIM);
-        searchBox.setSingleLine(true);searchBox.setPadding(d(16),0,d(16),0);searchBox.setBackground(shape(PANEL,26));
-        searchBox.addTextChangedListener(new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence a,int b,int c,int d){}
-            public void onTextChanged(CharSequence a,int b,int c,int d){searchText=a.toString().trim().toLowerCase(Locale.US);renderClips();}
-            public void afterTextChanged(android.text.Editable e){}
-        });
-        LinearLayout fcard=uiCard(files);
-        LinearLayout sr=row(fcard,52);space(sr,14);put(sr,text("Storage",15,WHITE,true),0,-2,0,1);
-        filesStorage=value(sr);space(sr,14);
-        LinearLayout chips=put(files,box(false),-1,48,12,0);
-        String[] filters={"All","Today","Favorites"};
-        for(int i=0;i<3;i++){final int n=i;TextView t=put(chips,center(filters[i],13,SUB,true),0,-1,0,1);
-            t.setTag("filter"+i);click(t,v->{fileFilter=n;paintFilters(chips);renderClips();});}
-        paintFilters(chips);
-        root.removeView(historyBox);put(files,historyBox,-1,-2,8,0);
-        TextView compress=put(files,center("Compress with Femilaa",15,0xffffffff,true),-1,52,14,0);
-        compress.setBackground(gradient(0xfff3d9ff,0xffffd6e8,18));compress.setTextColor(0xff7b2d8b);click(compress,v->openFemilaa());
-        // Advanced
-        LinearLayout adv=pageRoot(wrapper,"Advanced","Control and diagnostics");pages[2]=(ScrollView)adv.getParent();
-        LinearLayout acard=uiCard(adv);
-        uiRow(acard,"Custom setup",MODES[settings.mode],()->{showPage(0);selectCustom();if(settings.mode==CUSTOM)chooseField(0);});
-        uiRow(acard,"Background reliability",BatteryReliability.read(this).summary(),this::batteryReliabilitySheet);
-        uiRow(acard,"Temperature",device==null?"Checking":device.heat(),this::deviceSheet);
-        uiRow(acard,"Crash recovery",MovieSink.enabled(this)?"On":"Off",this::advancedSheet);
-        uiRow(acard,"Smart optimize",settings.autoOptimize?"On":"Off",this::advancedSheet);
-        uiRow(acard,"Device status","",this::deviceSheet);
-        uiRow(acard,"Recording details","Last session",this::savedReport);
-        uiRow(acard,"Diagnostics","",this::diagnosticsSheet);
-        uiRow(acard,"Settings","",this::settingsSheet);
-        // Profile
-        LinearLayout prof=pageRoot(wrapper,"Profile","About and help");pages[3]=(ScrollView)prof.getParent();
-        LinearLayout pcard=uiCard(prof);
-        LinearLayout pr=row(pcard,64);space(pr,14);tile(pr,HEART,0xffffffff,0xffe83a52);space(pr,12);
-        LinearLayout pm=put(pr,box(true),0,-2,0,1);
-        add(pm,text("1MB Recorder",18,WHITE,true),-1,-2);
-        put(pm,text("Version 0.2.64 · Record smooth. Nothing extra.",12,SUB,false),-1,-2,4,0);
-        profileStats=put(prof,center("Recordings 0",13,SUB,true),-1,-2,12,0);
-        LinearLayout mcard=uiCard(prof);
-        int tp=themePref();
-        uiRow(mcard,"Appearance",tp==1?"Light":tp==2?"Dark":"System",()->picker("Appearance","Choose Light, Dark, or follow System.",
-            new String[]{"System","Light","Dark"},tp,i->{prefs(this).edit().putInt("uiTheme263",i).apply();recreate();}));
-        uiRow(mcard,"Help and guide","",()->sheet("Help and guide","Tap the center Record button to start. Pause and Stop stay clear on the recording screen and in the notification.\n\nFiles holds your recordings. Advanced holds Custom, background reliability, temperature and diagnostics."));
-        uiRow(mcard,"Privacy policy","",()->sheet("Privacy policy","Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission. Protected content may appear blank."));
-        uiRow(mcard,"Compress with Femilaa","",this::openFemilaa);
-        uiRow(mcard,"Rate app","",this::rateApp);
-        uiRow(mcard,"About Hakunaa Labs","v0.2.64",()->sheet("1MB Recorder","Version 0.2.64  ·  Hakunaa Labs\n\nRecordings stay on your device. Pause or stop from the notification."));
-    }
-    void paintFilters(LinearLayout chips){
-        for(int i=0;i<chips.getChildCount();i++){TextView t=(TextView)chips.getChildAt(i);
-            t.setTextColor(i==fileFilter?0xffffffff:WHITE);if(i==fileFilter)t.setBackground(gradient(0xffe83ae0,0xffff4d5e,24));else{GradientDrawable fg=shape(PANEL,24);fg.setStroke(Math.max(1,d(1)),LIGHT);t.setBackground(fg);}LinearLayout.LayoutParams flp=(LinearLayout.LayoutParams)t.getLayoutParams();flp.rightMargin=i<2?d(8):0;t.setLayoutParams(flp);}
-    }
-    void buildBottomNav(FrameLayout wrapper){
-        LinearLayout bar=new LinearLayout(this);bar.setOrientation(LinearLayout.HORIZONTAL);bar.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable bg2=shape(PANEL,28);bg2.setStroke(Math.max(1,d(1)),LIGHT);bar.setBackground(bg2);bar.setPadding(d(6),d(6),d(6),d(8));bar.setElevation(d(8));
-        FrameLayout.LayoutParams blp=new FrameLayout.LayoutParams(-1,d(76),Gravity.BOTTOM);wrapper.addView(bar,blp);
-        String[] labels={"Home","Files","Record","Advanced","Profile"};
-        int[] kinds={HOME,FOLDER,RECORD,TUNE,PROFILE};
-        for(int i=0;i<5;i++){
-            final int n=i;
-            LinearLayout item=box(true);item.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);bar.addView(item,lp);
-            if(i==2){space(item,1);}
-            else{
-                Art ic=add(item,new Art(this,kinds[i],WHITE),26,26);ic.setPadding(d(2),d(2),d(2),d(2));
-                TextView lb=put(item,center(labels[i],11,SUB,true),-1,-2,3,0);
-                int idx=i<2?i:i-1;navItems[idx]=item;navIcons[idx]=ic;navLabels[idx]=lb;
-                item.setContentDescription(labels[i]);click(item,v->showPage(idx));
-            }
-        }
-        LinearLayout center=box(true);center.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams clp=new FrameLayout.LayoutParams(d(92),d(104),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-        clp.bottomMargin=d(18);wrapper.addView(center,clp);
-        centerRecord=add(center,new Art(this,RECORD,RED),76,76);
-        centerRecord.setContentDescription("Start recording");centerRecord.setFocusable(true);
-        centerRecord.setOnClickListener(v->tap());
-        centerLabel=put(center,center("Record",11,RED,true),-1,-2,1,0);
-    }
-    void showPage(int n){
-        page=n;
-        for(int i=0;i<4;i++)if(pages[i]!=null)pages[i].setVisibility(i==n?View.VISIBLE:View.GONE);
-        for(int i=0;i<4;i++){if(navLabels[i]!=null){navLabels[i].setTextColor(i==n?RED:SUB);navIcons[i].setAlpha(i==n?1f:.55f);navItems[i].setSelected(i==n);navItems[i].setBackground(i==n?shape(softRed(),20):null);}}
-        if(n==1)loadClips();
-        updateStorageLabels();updateProfileStats();
-    }
-    @Override public void onBackPressed(){if(page!=0)showPage(0);else super.onBackPressed();}
-    void syncCenterRecord(RecorderService s){
-        if(centerRecord==null)return;
-        centerRecord.state=record.state;centerRecord.number=record.number;centerRecord.progress=record.progress;
-        centerRecord.setEnabled(record.isEnabled());
-        centerRecord.setContentDescription(record.getContentDescription());
-        if(centerLabel!=null)centerLabel.setText(s==null?"Record":s.stopping?"Saving":"Stop");
-        centerRecord.invalidate();
-    }
-    void updateStorageLabels(){
-        try{
-            android.os.StatFs fs=new android.os.StatFs(getExternalFilesDir(null)==null?getFilesDir().getAbsolutePath():getExternalFilesDir(null).getAbsolutePath());
-            long total=fs.getTotalBytes(),free=fs.getAvailableBytes(),used=Math.max(0,total-free);
-            String label=String.format(Locale.US,"%.1f / %.0f GB",used/1e9,total/1e9);
-            if(storageValue!=null)setLabel(storageValue,label);
-            if(filesStorage!=null)setLabel(filesStorage,label);
-        }catch(RuntimeException ignored){}
-        if(backgroundValue!=null)try{setLabel(backgroundValue,BatteryReliability.read(this).summary());}catch(RuntimeException ignored){}
-    }
-    void updateProfileStats(){
-        if(profileStats==null)return;
-        long bytes=0;for(ClipStore.Clip c:gallery.rows)bytes+=c.bytes;
-        profileStats.setText("Recordings "+gallery.total+"   ·   Shown "+String.format(Locale.US,"%.1f MB",bytes/1e6));
-    }
-    void openFemilaa(){
-        try{
-            Intent launch=getPackageManager().getLaunchIntentForPackage("com.femilaa.app");
-            if(launch!=null){startActivity(launch);return;}
-        }catch(RuntimeException ignored){}
-        try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("market://details?id=com.femilaa.app")));}
-        catch(RuntimeException e){
-            try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://play.google.com/store/apps/details?id=com.femilaa.app")));}
-            catch(RuntimeException e2){notice("Open Play Store and search Femilaa.");}
-        }
-    }
-    void rateApp(){
-        try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("market://details?id="+getPackageName())));}
-        catch(RuntimeException e){notice("Rating opens after Play Store release.");}
     }
 }

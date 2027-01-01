@@ -28,7 +28,7 @@ assert "customTooHot()" in method("refresh")
 assert 'key.startsWith("customMatrix950.")' in method('resetSheet')
 assert 'this::resetSheet' in method('diagnosticsSheet')
 assert 'v->countdownSheet()' in ui and 'v->soundSheet()' in ui
-assert '0.2.61 / 65' in (src/'RecorderService.java').read_text()
+assert '0.2.70 / 74' in (src/'RecorderService.java').read_text()
 print("PASS source checks for inline controls and recovery, heat, cancellation, scope and capture gate")
 assert 'ui.postDelayed(pendingScan,450)' in method('scheduleSetup')
 assert 'scan(d,queue,owner,labels,progress,retry)' in method('chooseField')

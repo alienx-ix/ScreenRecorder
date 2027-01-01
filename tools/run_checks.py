@@ -30,5 +30,5 @@ sources.append(root / "tools/verification-tests/WarmMax945.java")
 sources.extend(sorted((root / "tools/writer-tests").rglob("*.java")))
 with TemporaryDirectory() as out:
     run(["javac", "-encoding", "UTF-8", "-d", out, *map(str, sources)], check=True)
-    for name in ["PolicyTest", "Check", "HdMatrix", "Smooth919", "Smooth920", "Smooth921", "Detail931", "Bridge932", "Near933", "Global934","Modes935","Max936","Native937","Backup938","Max939","Adaptive941","Recovery942","Floor943","Unified944","WarmMax945"]:
+    for name in ["PolicyTest", "Check", "TailTransaction264", "HdMatrix", "Smooth919", "Smooth920", "Smooth921", "Detail931", "Bridge932", "Near933", "Global934","Modes935","Max936","Native937","Backup938","Max939","Adaptive941","Recovery942","Floor943","Unified944","WarmMax945"]:
         run(["java", "-cp", out, package + "." + name], check=True)

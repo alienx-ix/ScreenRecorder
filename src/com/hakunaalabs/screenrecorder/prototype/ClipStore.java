@@ -25,6 +25,18 @@ final class ClipStore {
     // row protected until the writer actually exits.
     private static final Map<String,String> activePending=Collections.synchronizedMap(new HashMap<String,String>());
     String pendingKey;
+    // Only throwaway post-stop copies may be non-empty and incomplete.
+    private static final String CANDIDATE266=PENDING+"tail266.";
+    private static final String REPLACE268="replace268.", LEGACY268="legacytail268.";
+    private static final Pattern LEGACY_FILE268=Pattern.compile("[.]idle268-[0-9a-f-]{36}[.]tmp");
+    boolean candidate266;
+    // True once a durable verified replacement pair owns publication resolution.
+    // The writer must not publish the original or blindly discard either file.
+    boolean replacementPending269;
+    boolean journalFinished266(){
+        if(Build.VERSION.SDK_INT<29)return true;
+        return uri!=null&&Profiles.prefs(context).edit().putString(RECOVERY+name,uri.toString()).commit();
+    }
     boolean retryJournalFailed;
     final Context context;
     final boolean temporary;
@@ -52,7 +64,7 @@ final class ClipStore {
         // but before the URI or fragment marker is saved can still be found
         // by exact name, path and owner. No journal work on the capture loop.
         if(Build.VERSION.SDK_INT>=29) {
-            pendingKey=PENDING+UUID.randomUUID();
+            pendingKey=(candidate266?CANDIDATE266:PENDING)+UUID.randomUUID();
             activePending.put(pendingKey,name);
             if(!Profiles.prefs(context).edit().putString(pendingKey,name+"|").commit())
                 throw new IOException("Could not register recording storage.");
@@ -75,7 +87,16 @@ final class ClipStore {
         }
         File dir=new File(Environment.getExternalStorageDirectory(),FOLDER);
         if(!dir.isDirectory() && !dir.mkdirs())throw new IOException("Could not open Movies.");
-        File target=new File(dir,name);
+        File target;
+        if(candidate266){
+            // Hidden scratch, same filesystem, atomically replaces the as-yet
+            // unpublished original on API 24–28 only after verification.
+            String scratch=".idle268-"+UUID.randomUUID()+".tmp";
+            pendingKey=LEGACY268+UUID.randomUUID();activePending.put(pendingKey,name);
+            if(!Profiles.prefs(context).edit().putString(pendingKey,scratch).commit())
+                throw new IOException("Could not register legacy scratch");
+            target=new File(dir,scratch);
+        }else target=new File(dir,name);
         // Never give discard() a path we did not create (e.g. name collision).
         if(!target.createNewFile())throw new IOException("Recording already exists");
         old=target;
@@ -200,17 +221,225 @@ final class ClipStore {
             return pending==1?OWN_PENDING:pending==0?OWN_PUBLISHED:UNKNOWN;
         }catch(RuntimeException unavailable){return UNKNOWN;}
     }
+    // A verified, closed replacement may be published only after this pair is durable.
+    // The original is never deleted on ambiguity, and published originals are never
+    // auto-deleted. This covers a kill between candidate publication and original retirement.
+    private static FileSeal269 seal269(Context c,Uri target,long deadline,boolean recovery)throws IOException{
+        ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(target,"r");
+        if(fd==null)throw new IOException("Replacement file unavailable");
+        try(FileInputStream in=new ParcelFileDescriptor.AutoCloseInputStream(fd)){
+            return FileSeal269.read(in.getChannel(),deadline,recovery?()->{
+                if(RecorderService.current!=null)throw new IOException("Recovery paused for recording");
+            }:null);
+        }
+    }
+    // 1=match; 0=confirmed mismatch/empty; -1=unreadable/timeout. Never discard
+    // the last original because a provider is temporarily unavailable.
+    private static int checkSeal269(Context c,Uri target,FileSeal269 expected,long deadline,boolean recovery){
+        if(expected==null)return 0; // v0.2.68 journal had no byte-integrity seal
+        try{
+            try(ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(target,"r")){
+                if(fd==null)return -1;
+                long size=fd.getStatSize();if(size>=0&&size!=expected.size)return 0;
+            }
+            return expected.same(seal269(c,target,deadline,recovery))?1:0;
+        }catch(IOException|RuntimeException|OutOfMemoryError unavailable){return -1;}
+    }
+    // Take the first seal BEFORE semantic media validation, not after it.
+    // The same exact bytes must survive validation, sync and publication.
+    FileSeal269 prepareSeal270(long millisLeft)throws IOException{
+        if(!candidate266||temporary)throw new IOException("Invalid verification candidate");
+        long deadline=FileSeal269.deadlineNanos(millisLeft);FileSeal269.time(deadline);
+        if(Build.VERSION.SDK_INT<29){
+            if(old==null||!LEGACY_FILE268.matcher(old.getName()).matches())throw new IOException("Unverified legacy scratch");
+            try(RandomAccessFile f=new RandomAccessFile(old,"rw")){
+                f.getFD().sync();return FileSeal269.read(f.getChannel(),deadline);
+            }
+        }
+        if(fd==null||uri==null||!validAddress(uri.toString())||rowState(context,uri,name)!=OWN_PENDING)
+            throw new IOException("Verification candidate unavailable");
+        fd.getFileDescriptor().sync();
+        return seal269(context,uri,deadline,false);
+    }
+    ClipStore commitReplacement270(ClipStore original,FileSeal269 verified,long millisLeft)throws IOException{
+        if(verified==null)throw new IOException("Missing verification seal");
+
+        if(!candidate266||original==this||temporary||original.temporary)throw new IOException("Invalid replacement");
+        long deadline=FileSeal269.deadlineNanos(millisLeft);
+        FileSeal269.time(deadline);
+        if(Build.VERSION.SDK_INT<29){
+            if(old==null||original.old==null||!LEGACY_FILE268.matcher(old.getName()).matches()||
+                !old.getParentFile().equals(original.old.getParentFile())||!NAME.matcher(original.old.getName()).matches())
+                throw new IOException("Unverified legacy destination");
+            // Sync the verified hidden scratch before the atomic rename.
+            try(RandomAccessFile f=new RandomAccessFile(old,"rw")){
+                f.getFD().sync();
+                if(!verified.same(FileSeal269.read(f.getChannel(),deadline)))throw new IOException("Legacy candidate changed during verification");
+            }
+            close();original.close();
+            try{Os.rename(old.getAbsolutePath(),original.old.getAbsolutePath());}
+            catch(Exception e){throw new IOException("Could not replace finalized file",e);}
+            old=null;
+            if(pendingKey!=null)Profiles.prefs(context).edit().remove(pendingKey).apply();
+            endSession();
+            return original;
+        }
+        if(uri==null||original.uri==null||uri.equals(original.uri)||name.equals(original.name)||
+            !NAME.matcher(name).matches()||!NAME.matcher(original.name).matches()||
+            !validAddress(uri.toString())||!validAddress(original.uri.toString())||
+            rowState(context,uri,name)!=OWN_PENDING||rowState(context,original.uri,original.name)!=OWN_PENDING)
+            throw new IOException("Unverified replacement rows");
+        // Ensure the byte seal describes the final durable file, not an intermediate copy.
+        if(fd==null)throw new IOException("Candidate descriptor unavailable");
+        fd.getFileDescriptor().sync();
+        long hashStarted=System.nanoTime();
+        FileSeal269 seal=seal269(context,uri,deadline,false);
+        if(!verified.same(seal))throw new IOException("Candidate changed during verification");
+        long cost=Math.max(0,System.nanoTime()-hashStarted);
+        FileSeal269.time(deadline);
+        // Do not publish when the remaining optional budget is already too
+        // small for a second read. Slow storage cleanly retains the original.
+        if(deadline-System.nanoTime()<cost+100000000L)throw new IOException("Insufficient replacement verification time");
+        String key=REPLACE268+UUID.randomUUID();
+        String pair=original.name+"|"+original.uri+"|"+name+"|"+uri+"|"+seal.size+"|"+seal.hash;
+        SharedPreferences pref=Profiles.prefs(context);
+        if(!pref.edit().putString(key,pair).commit())throw new IOException("Could not register verified replacement");
+        original.replacementPending269=true;
+        // An uncertain provider response must not lead to a second publication
+        // or deletion of the candidate. The durable pair owns all next steps.
+        publish();
+        if(rowState(context,uri,name)!=OWN_PUBLISHED||checkSeal269(context,uri,seal,deadline,false)!=1||
+            rowState(context,uri,name)!=OWN_PUBLISHED)
+            throw new IOException("Replacement publication integrity pending");
+        original.close();
+        // Retire only the current writer's exact still-pending original. If
+        // cleanup fails, leave the pair for recovery; the candidate is safe.
+        if(rowState(context,original.uri,original.name)==OWN_PENDING){
+            boolean removed=context.getContentResolver().delete(original.uri,null,null)>0||
+                rowState(context,original.uri,original.name)==MISSING;
+            if(removed){
+                SharedPreferences.Editor edit=pref.edit();
+                retireMarkers268(pref,edit,original.name,original.uri.toString());
+                retireMarkers268(pref,edit,name,uri.toString());
+                edit.remove(key).commit();
+            }
+        }
+        return this;
+    }
+    private static String[] pair268(Object value){
+        if(!(value instanceof String))return null;
+        String[] p=((String)value).split("[|]",-1);
+        if((p.length!=4&&p.length!=6)||!NAME.matcher(p[0]).matches()||!NAME.matcher(p[2]).matches()||
+            !validAddress(p[1])||!validAddress(p[3])||p[1].equals(p[3])||p[0].equals(p[2]))return null;
+        if(p.length==6)try{new FileSeal269(Long.parseLong(p[4]),p[5]);}catch(IOException|NumberFormatException e){return null;}
+        return p;
+    }
+    private static boolean blocked268(SharedPreferences pref,String name,String address){
+        for(Map.Entry<String,?> e:pref.getAll().entrySet())if(e.getKey().startsWith(REPLACE268)){
+            String[] p=pair268(e.getValue());if(p!=null&&(p[0].equals(name)&&p[1].equals(address)||p[2].equals(name)&&p[3].equals(address)))return true;
+        }
+        return false;
+    }
+    private static void retireMarkers268(SharedPreferences pref,SharedPreferences.Editor edit,String name,String address){
+        if(address.equals(pref.getString(RECOVERY+name,"")))edit.remove(RECOVERY+name);
+        String v=name+"|"+address;
+        for(Map.Entry<String,?> e:pref.getAll().entrySet())if((e.getKey().startsWith(PENDING)||e.getKey().startsWith(MovieSink.PREFIX))&&v.equals(e.getValue()))
+            edit.remove(e.getKey());
+    }
+    private static boolean removePending268(Context c,Uri target,String name){
+        if(activePending.containsValue(name)||rowState(c,target,name)!=OWN_PENDING)return false;
+        return c.getContentResolver().delete(target,null,null)>0||rowState(c,target,name)==MISSING;
+    }
+    private static boolean publishPending268(Context c,Uri target,String name){
+        return !activePending.containsValue(name)&&rowState(c,target,name)==OWN_PENDING&&
+            complete(c,target)&&rowState(c,target,name)==OWN_PUBLISHED;
+    }
+    private static boolean cleanEmptyReplacement269(Context c,Uri original,String old,Uri candidate,String name){
+        // The original must already be visible. Only a proven zero-byte exact
+        // app-owned candidate is cleanable; any nonempty visible file is kept.
+        if(rowState(c,original,old)!=OWN_PUBLISHED||rowState(c,candidate,name)!=OWN_PUBLISHED||
+            !definitelyEmpty(c,candidate))return true;
+        if(rowState(c,candidate,name)!=OWN_PUBLISHED||!definitelyEmpty(c,candidate))return false;
+        return c.getContentResolver().delete(candidate,null,null)>0||rowState(c,candidate,name)==MISSING;
+    }
+    static void resolveReplacement268(Context c){
+        if(Build.VERSION.SDK_INT<29||RecorderService.current!=null||!mounted())return;
+        SharedPreferences pref=Profiles.prefs(c);
+        for(Map.Entry<String,?> e:pref.getAll().entrySet()){
+            if(RecorderService.current!=null)return;
+            if(!e.getKey().startsWith(REPLACE268))continue;
+            String[] p=pair268(e.getValue());if(p==null||activePending.containsValue(p[0])||activePending.containsValue(p[2]))continue;
+            try{
+                Uri original=Uri.parse(p[1]),candidate=Uri.parse(p[3]);
+                int o=rowState(c,original,p[0]),n=rowState(c,candidate,p[2]);
+                if(o==UNKNOWN||n==UNKNOWN)continue;
+                SharedPreferences.Editor edit=pref.edit();
+                FileSeal269 expected=p.length==6?new FileSeal269(Long.parseLong(p[4]),p[5]):null;
+                if(n==OWN_PUBLISHED){
+                    if(o==OWN_PENDING){
+                        // Old unsealed journals are not proof of candidate integrity.
+                        int safe=checkSeal269(c,candidate,expected,FileSeal269.deadlineNanos(15000),true);
+                        if(safe<0||RecorderService.current!=null)continue;
+                        if(safe==1){
+                            if(rowState(c,candidate,p[2])!=OWN_PUBLISHED||!removePending268(c,original,p[0]))continue;
+                        }else {
+                            // Definite mismatch (or old unsealed journal): publish the
+                            // original, never auto-delete the visible replacement.
+                            if(!publishPending268(c,original,p[0]))continue;
+                        }
+                        retireMarkers268(pref,edit,p[0],p[1]);
+                    }else if(o==MISSING)retireMarkers268(pref,edit,p[0],p[1]);
+                    if(!cleanEmptyReplacement269(c,original,p[0],candidate,p[2]))continue;
+                    retireMarkers268(pref,edit,p[2],p[3]);
+                }else if(n==OWN_PENDING){
+                    if(o==MISSING){
+                        // With no original, never publish an unverified replacement.
+                        if(checkSeal269(c,candidate,expected,FileSeal269.deadlineNanos(15000),true)!=1||RecorderService.current!=null||
+                            !publishPending268(c,candidate,p[2]))continue;
+                        retireMarkers268(pref,edit,p[0],p[1]);retireMarkers268(pref,edit,p[2],p[3]);
+                    }else{
+                        // No publication happened: prefer the safe original.
+                        if(!removePending268(c,candidate,p[2]))continue;
+                        if(o==OWN_PENDING&&!publishPending268(c,original,p[0]))continue;
+                        if(o==OWN_PENDING)retireMarkers268(pref,edit,p[0],p[1]);
+                        retireMarkers268(pref,edit,p[2],p[3]);
+                    }
+                }else{
+                    if(o==OWN_PENDING&&!publishPending268(c,original,p[0]))continue;
+                    if(o==OWN_PENDING)retireMarkers268(pref,edit,p[0],p[1]);
+                    retireMarkers268(pref,edit,p[2],p[3]);
+                    if(o==MISSING)retireMarkers268(pref,edit,p[0],p[1]);
+                }
+                edit.remove(e.getKey()).commit();
+            }catch(IOException|RuntimeException unavailable){/* retain both and retry later */}
+        }
+    }
+    private static void cleanLegacy268(Context c){
+        SharedPreferences pref=Profiles.prefs(c);
+        File dir=new File(Environment.getExternalStorageDirectory(),FOLDER);
+        for(Map.Entry<String,?> e:pref.getAll().entrySet()){
+            if(!e.getKey().startsWith(LEGACY268)||activePending.containsKey(e.getKey())||!(e.getValue() instanceof String))continue;
+            String name=(String)e.getValue();if(!LEGACY_FILE268.matcher(name).matches())continue;
+            try{
+                File f=new File(dir,name);if(!f.getCanonicalFile().equals(new File(dir.getCanonicalFile(),name)))continue;
+                if(!f.exists()||f.delete())pref.edit().remove(e.getKey()).apply();
+            }catch(IOException|RuntimeException unavailable){/* retry later */}
+        }
+    }
     static void retryPublish(Context c) {
-        if(Build.VERSION.SDK_INT<29 || RecorderService.current!=null||!mounted())return;
+        if(RecorderService.current!=null||!mounted())return;
+        if(Build.VERSION.SDK_INT<29){cleanLegacy268(c);return;}
+        resolveReplacement268(c);
         SharedPreferences pref=Profiles.prefs(c);
         for(Map.Entry<String,?> e:pref.getAll().entrySet()) {
+            if(RecorderService.current!=null)return;
             String k=e.getKey();
             if(!k.startsWith(RECOVERY))continue;
             String expected=k.substring(RECOVERY.length());
             if(activePending.containsValue(expected))continue;
             try{
                 String address=(String)e.getValue();
-                if(!NAME.matcher(expected).matches()||!validAddress(address))continue;
+                if(!NAME.matcher(expected).matches()||!validAddress(address)||blocked268(pref,expected,address))continue;
                 Uri target=Uri.parse(address);
                 int state=rowState(c,target,expected);
                 if(state==MISSING||state==OWN_PUBLISHED||state==OWN_PENDING&&complete(c,target))
@@ -271,13 +500,17 @@ final class ClipStore {
                 if(!NAME.matcher(name).matches()||!address.isEmpty()&&!validAddress(address))
                     throw new IOException("Invalid recording reference");
                 if(activePending.containsValue(name))continue;
+                if(blocked268(pref,name,address)){waiting++;continue;}
                 Uri target=address.isEmpty()?findPending(c,name):Uri.parse(address);
                 if(target==null){pref.edit().remove(key).apply();continue;}
                 int state=rowState(c,target,name);
                 if(state==MISSING||state==OWN_PUBLISHED){pref.edit().remove(key).apply();continue;}
                 if(state!=OWN_PENDING){waiting++;continue;}
                 if(alreadyJournaled(pref,name,target))continue;
-                if(!definitelyEmpty(c,target)){waiting++;continue;}
+                // A complete original is separately journaled before creating a
+                // disposable candidate. Never extend this exception to recordings.
+                boolean scratch=key.startsWith(CANDIDATE266)&&!address.isEmpty();
+                if(!scratch&&!definitelyEmpty(c,target)){waiting++;continue;}
                 // Revalidate identity just before removal, and do not touch a
                 // writer that became active since the preference snapshot.
                 if(activePending.containsKey(key)||activePending.containsValue(name)||rowState(c,target,name)!=OWN_PENDING){waiting++;continue;}
@@ -304,7 +537,7 @@ final class ClipStore {
                 boolean removed=context.getContentResolver().delete(uri,null,null)>0;
                 if(removed&&pendingKey!=null)clearPending(Profiles.prefs(context).edit());
             }
-            if(old!=null)old.delete();
+            if(old!=null){boolean gone=old.delete()||!old.exists();if(gone&&pendingKey!=null&&pendingKey.startsWith(LEGACY268))clearPending(Profiles.prefs(context).edit());}
         }catch(RuntimeException ignored){}
         finally{endSession();}
     }

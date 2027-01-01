@@ -1,3 +1,11 @@
+## v0.2.64 (68)
+
+- Post-stop, verified, optional idle-seek compatibility candidate for fragmented MP4, original-preserving fallback. No live capture changes from 0.2.62.
+
+## v0.2.62 (66)
+
+- Correct three Max startup error messages that previously mentioned Custom. No capture or selection behavior changed.
+
 ## v0.2.61 (65)
 
 - Max Native-first jointly ranks compatible spatial detail and sustainable cadence, not a fixed resolution or nominal FPS. Recent exact Direct start can qualify under verified moderate thermal conditions with a bounded pixel-rate increase when replacing a GPU-rotated path. The safe former plan is retained.
@@ -472,3 +480,24 @@ Restore v0.9.29 Classic; device-independent adaptive detail above 480p uses actu
 ## v0.9.32
 
 Actual 720p direct supports high-rate setup despite omitted metadata; add evidence-assisted nearest intermediate trials and optional 540/600/640 exact direct locks. The Classic capture/MP4 engine is unchanged.
+
+## v0.2.67 (71)
+- Preserve PCM SDR still color VUI and verify decoded color plus pixel equality.
+- Strengthen standard MP4 metadata/sample validation and mark independent candidate's new in-band video sample entry.
+- No live capture or profile changes; original preserved on unsupported candidate.
+
+## v0.2.68 (72)
+- HEVC idle IDR preserves delayed B pictures, including copied IDR NALs.
+- Source SPS exact VUI carry-through for generated SDR still.
+- Journal verified replacement before publication; recovery avoids duplicate pending original. Atomic same-path legacy replacement.
+- No live surface reconnect; actual storage and deadline guard replace fixed 256 MiB cap.
+
+## v0.2.69 (73)
+- Early finalized-original journal before optional work.
+- Seal verified replacement with SHA-256 and byte length; do not retire original on mismatch or unreadable candidate.
+- Defer ambiguous publication until safe reconciliation; pause recovery reads during capture, guard post-stop time. No live recording algorithm changes.
+
+## v0.2.70 (74)
+- Gate candidate publication/legacy replacement on exact SHA-256 seal taken before semantic verification and matched after.
+- Recheck all fragment CRCs after the initial seal; candidate must remain byte-identical.
+- Original finalized file retained on corruption, deadline or unsupported candidate; no capture-engine modification.

@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as wd:
  import android.content.*;import android.media.*;import android.os.*;import java.io.*;import java.nio.*;
  class Profiles { static SharedPreferences p=new SharedPreferences();static SharedPreferences prefs(Context c){return p;} }
  class Recovery {static boolean space(Context c,long n){return true;}}
- class ClipStore{ void endSession(){}
+ class ClipStore{ boolean replacementPending269; boolean journalFinished266(){return true;} void endSession(){}
  static final int MISSING=0,OWN_PENDING=1,OWN_PUBLISHED=2,UNKNOWN=3;
  static int rowOverride=-1;static boolean publicationPending;
  static boolean validAddress(String s){return s.matches("videos/[0-9]+");}

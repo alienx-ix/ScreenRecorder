@@ -53,7 +53,7 @@ class Live255 {
  void checkStartHeat()throws IOException{if(thermal>=3)throw new IOException("hot");}
  void observeVirtualRefresh(){}
  void releaseEncoder(){events.add("release");releases++;captureSurface=null;if(bridge!=null&&!test.equals("gpuStuck"))bridge.alive=false;bridge=null;}
- void select(Profiles.Screen screen)throws IOException{events.add("select");selects++;ck(writer==null,"old writer retired");if(!compatibleOnce256)ck(display!=null,"same display");if(!compatibleOnce256)ck(liveReplan255,"live replan");
+ void select(Profiles.Screen screen)throws IOException{events.add("select");selects++;if(test.equals("retryTimeout"))SystemClock.now+=26000;ck(writer==null,"old writer retired");if(!compatibleOnce256)ck(display!=null,"same display");if(!compatibleOnce256)ck(liveReplan255,"live replan");
   if(test.equals("setupFloor")&&settings.side>480){requestedEdge=settings.side;requestedRate=settings.fps;throw new IOException("Unsupported configuration");}
   if(maxLiveRetry261&&selects==1){settings.side=720;settings.fps=60;}
   choice=new Profiles.Choice(selects%2==1?"q.avc":"q.hevc",selects>=2);choice.w=settings.side;choice.h=Math.round(settings.side*2400f/1080);choice.rate=settings.fps;requestedEdge=settings.side;requestedRate=settings.fps;captureSurface=new Object();formatVariant=2;}
@@ -142,6 +142,20 @@ class Live255 {
     SystemClock.now=100;Live255 blocked=new Live255(reason);blocked.successAt=99;blocked.maxLiveRetry261=true;
     boolean expired=false;try{blocked.captureCustomLive255(new Profiles.Screen());}catch(IOException|RuntimeException e){expired=true;}
     ck(expired&&blocked.drains==1&&blocked.attached==0,"Max never retries unsafe session "+reason);
+  }
+  // Exercise the three exceptional branches through the actual retry code.
+  for(boolean maxMode:new boolean[]{false,true}){
+   String mode=maxMode?"Max":"Custom";
+   for(String reason:new String[]{"gpuStuck","slow","retryTimeout"}){
+    SystemClock.now=100;Live255 wording=new Live255(reason);wording.maxLiveRetry261=maxMode;wording.successAt=99;
+    String msg="";
+    try{wording.captureCustomLive255(new Profiles.Screen());}catch(IOException|RuntimeException e){msg=e.getMessage();}
+    String expected=reason.equals("gpuStuck")?"Previous GPU capture is still closing. "+mode+" settings unchanged.":
+        reason.equals("slow")?"Previous empty capture is still closing. "+mode+" settings unchanged.":
+        maxMode?"Max live startup check timed out. Max settings unchanged.":"Exact Custom live check timed out. Custom settings unchanged.";
+    ck(expected.equals(msg),"mode-specific "+reason+": "+msg);
+    ck(wording.created==1&&wording.drains==1&&wording.attached==0,"same bounded behavior "+reason);
+   }
   }
   System.out.println("PASS "+assertions+" extracted production live-retry and one-time compatible orchestration assertions");
  }

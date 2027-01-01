@@ -21,7 +21,10 @@ final class Writer extends Thread {
     // Private marker wakes an idle poll without interrupting a live muxer write.
     // Never enters the packet pool, track selection, sample counts or timestamps.
     private final Packet wake=new Packet();
-    final ClipStore store;
+    ClipStore store;
+    interface IdleTail { ClipStore publishCandidate(ClipStore original,MovieSink mux,long last,long end,long samples) throws IOException; }
+    IdleTail idleTail264;
+    volatile boolean idleAnchor264,idleTailSkipped264;
     final ArrayBlockingQueue<Packet> queue=new ArrayBlockingQueue<>(COUNT);
     final ArrayDeque<Packet> pending=new ArrayDeque<>();
     // Fixed buckets prevent a small audio sample from tying up a multi-MB keyframe buffer.
@@ -195,7 +198,9 @@ final class Writer extends Thread {
             mux.writeSampleData(p.audio?audioTrack:videoTrack,p.buffer,p.info);
             writes.add((System.nanoTime()-t)/1000);
             if(p.audio){lastAudio=p.info.presentationTimeUs;audioCount++;}
-            else {lastVideo=Math.max(lastVideo,p.info.presentationTimeUs);videoCount++;videoBytes+=p.info.size;}
+            else {
+                lastVideo=Math.max(lastVideo,p.info.presentationTimeUs);videoCount++;videoBytes+=p.info.size;
+            }
             long now=SystemClock.elapsedRealtime();
             if(now-p.queuedAt<200)slowStart=0;
             else if(slowStart==0)slowStart=now;
@@ -264,7 +269,22 @@ final class Writer extends Thread {
             }
             if(mux!=null)try{mux.release();}catch(RuntimeException ignored){}
             if(valid)try{
-                store.publish();saved=true;
+                // Only after the ordinary file is fully finalized and encoder released.
+                // The candidate is independently published and verified before replacing our own pending file.
+                if(idleTail264!=null&&error.isEmpty()&&lastVideo>=0&&endUs-lastVideo>=1500000L){
+                    ClipStore old=store;
+                    try{
+                        // Register the normal finalized original before ANY optional codec, copy or candidate work.
+                        ClipStore improved=old.journalFinished266()?idleTail264.publishCandidate(old,mux,lastVideo,endUs,videoCount):null;
+                        if(improved!=null){store=improved;idleAnchor264=true;if(improved!=old){saved=true;if(!old.replacementPending269)old.discard();else old.close();}}
+                        else idleTailSkipped264=true;
+                    }catch(Exception|OutOfMemoryError failure){idleTailSkipped264=true;}
+                }
+                if(!saved){
+                    if(store.replacementPending269){
+                        store.close();error="Finalized recording retained. Reopen the recorder to complete safe saving.";
+                    }else{store.publish();saved=true;}
+                }
             }catch(Exception ex){
                 store.close();
                 error=store.recoverLater();

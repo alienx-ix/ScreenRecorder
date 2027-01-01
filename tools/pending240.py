@@ -7,6 +7,7 @@ src=next((root.parent/'app/src/main').rglob('ClipStore.java'))
 with TemporaryDirectory() as td:
  d=Path(td)
  (d/'ClipStore.java').write_bytes(src.read_bytes())
+ (d/'FileSeal269.java').write_bytes((src.parent/'FileSeal269.java').read_bytes())
  def mock(pkg,name,content):
   (d/(name+'.java')).write_text('package android.'+pkg+';\n'+content)
  mock('annotation','SuppressLint','public @interface SuppressLint{String[] value();}')
@@ -53,13 +54,13 @@ with TemporaryDirectory() as td:
  public class Context{
   public static final String BASE="content://media/external/video/media";
   public static class Row{
-   public long id,actual;public String name,owner="studio",path="Movies/1MB Recorder/";public int pending=1;
+   public long id,actual;public int dataTag;public String name,owner="studio",path="Movies/1MB Recorder/";public int pending=1;
    Row(long i,String n){id=i;name=n;}
    Object col(String c){switch(c){case "id":return id;case "name":return name;case "owner":return owner;case "path":return path;case "pending":return pending;case "size":return 0L;default:return 0L;}}
   }
   public final SharedPreferences prefs=new SharedPreferences();
   public final Map<Long,Row> rows=new LinkedHashMap<>();
-  public boolean crashAfterInsert,failOpen,failUpdate,providerDown,failRead;
+  public boolean crashAfterInsert,failOpen,failUpdate,providerDown,failRead,failDelete;public boolean failAfterUpdate,corruptAfterUpdate;
   public int deletes,updates,inserts;
   public Context getApplicationContext(){return this;}public Context getContentResolver(){return this;}public String getPackageName(){return "studio";}
   public java.io.File getCacheDir(){return new java.io.File(".");}
@@ -69,10 +70,10 @@ with TemporaryDirectory() as td:
   public Uri insert(Uri u,ContentValues v){Row r=add((String)v.get("name"));if(crashAfterInsert)throw new IllegalArgumentException("simulated process death after insert");return uri(r);}
   public ParcelFileDescriptor openFileDescriptor(Uri u,String mode)throws java.io.IOException{
    if(failOpen&&mode.equals("rw")||failRead&&mode.equals("r"))throw new java.io.IOException("unavailable");
-   Row r=get(u);return r==null?null:new ParcelFileDescriptor(r.actual);
+   Row r=get(u);return r==null?null:new ParcelFileDescriptor(r.actual,r.dataTag);
   }
-  public int delete(Uri u,String s,String[] a){if(rows.remove(get(u)==null?-1L:get(u).id)!=null){deletes++;return 1;}return 0;}
-  public int update(Uri u,ContentValues v,String s,String[] args){updates++;Row r=get(u);if(failUpdate||r==null)return 0;r.pending=0;return 1;}
+  public int delete(Uri u,String s,String[] a){if(failDelete)return 0;if(rows.remove(get(u)==null?-1L:get(u).id)!=null){deletes++;return 1;}return 0;}
+  public int update(Uri u,ContentValues v,String s,String[] args){updates++;Row r=get(u);if(failUpdate||r==null)return 0;r.pending=0;if(corruptAfterUpdate){corruptAfterUpdate=false;r.dataTag^=1;}if(failAfterUpdate){failAfterUpdate=false;return 0;}return 1;}
   public Cursor query(Uri u,String[] columns,String s,String[] args,String sort){return query(u,columns,s,args,sort,null);}
   public Cursor query(Uri u,String[] columns,String s,String[] args,String sort,CancellationSignal stop){
    if(providerDown)return null;List<Object[]> out=new ArrayList<>();
@@ -89,16 +90,25 @@ with TemporaryDirectory() as td:
   }
  }''')
  mock('os','ParcelFileDescriptor','''public class ParcelFileDescriptor implements java.io.Closeable{
-  final long size;public ParcelFileDescriptor(long n){size=n;}public long getStatSize(){return size;}
-  public java.io.FileDescriptor getFileDescriptor(){return new java.io.FileDescriptor();}
-  public void close()throws java.io.IOException{}
+  final long size; final java.io.File path; final java.io.RandomAccessFile file;
+  public ParcelFileDescriptor(long n,int tag)throws java.io.IOException{
+    size=n;path=java.io.File.createTempFile("mock-recorder",".bin");file=new java.io.RandomAccessFile(path,"rw");file.setLength(n);
+    if(n>0){file.seek(0);file.write(tag);file.seek(0);}
+  }
+  public long getStatSize(){return size;}
+  public java.io.FileDescriptor getFileDescriptor()throws java.io.IOException{return file.getFD();}
+  public void close()throws java.io.IOException{try{file.close();}finally{path.delete();}}
+  public static class AutoCloseInputStream extends java.io.FileInputStream{final ParcelFileDescriptor owner;
+   public AutoCloseInputStream(ParcelFileDescriptor fd)throws java.io.IOException{super(fd.getFileDescriptor());owner=fd;}
+   public void close()throws java.io.IOException{try{super.close();}finally{owner.close();}}
+  }
  }''')
  mock('os','Build','public class Build{public static class VERSION{public static int SDK_INT=36;}}')
  mock('os','Environment','''public class Environment{public static final String DIRECTORY_MOVIES="Movies",MEDIA_MOUNTED="mounted";public static String getExternalStorageState(){return MEDIA_MOUNTED;}public static java.io.File getExternalStorageDirectory(){return new java.io.File(".");}}''')
  mock('os','CancellationSignal','public class CancellationSignal{public void throwIfCanceled(){}}')
  mock('os','StatFs','public class StatFs{public StatFs(String s){}public long getAvailableBytes(){return 10000000000L;}}')
  mock('system','StructStatVfs','public class StructStatVfs{public long f_bavail=1000000,f_frsize=4096;}')
- mock('system','Os','public class Os{public static StructStatVfs fstatvfs(java.io.FileDescriptor fd){return new StructStatVfs();}}')
+ mock('system','Os','public class Os{public static boolean failRename;public static StructStatVfs fstatvfs(java.io.FileDescriptor fd){return new StructStatVfs();}public static void rename(String a,String b)throws java.io.IOException{if(failRename)throw new java.io.IOException("rename");java.nio.file.Files.move(java.nio.file.Paths.get(a),java.nio.file.Paths.get(b),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);}}')
  mock('media','MediaMuxer','''public class MediaMuxer{public static class OutputFormat{public static int MUXER_OUTPUT_MPEG_4;}public MediaMuxer(java.io.FileDescriptor d,int t){}public MediaMuxer(String p,int t){}}''')
  mock('media','MediaMetadataRetriever','''public class MediaMetadataRetriever{public static int METADATA_KEY_DURATION,METADATA_KEY_VIDEO_WIDTH,METADATA_KEY_VIDEO_HEIGHT,METADATA_KEY_VIDEO_ROTATION,METADATA_KEY_BITRATE;public void setDataSource(android.content.Context c,android.net.Uri u){}public void setDataSource(String p){}public String extractMetadata(int k){return "0";}public void release(){}}''')
  mock('media','MediaScannerConnection','public class MediaScannerConnection{public static void scanFile(android.content.Context c,String[] p,String[] m,Object l){}}')
@@ -114,6 +124,11 @@ with TemporaryDirectory() as td:
   static String name(int i){return String.format("Studio_20261231_111100_%03d.mp4",i);}
   static void marker(Context c,String key,String value){c.prefs.edit().putString(key,value).apply();}
   static boolean has(Context c,String key){return c.prefs.contains(key);}
+  static String seal(Context.Row r)throws Exception{byte[] a=new byte[(int)r.actual];if(a.length>0)a[0]=(byte)r.dataTag;
+    byte[] hash=java.security.MessageDigest.getInstance("SHA-256").digest(a);StringBuilder h=new StringBuilder();
+    for(byte x:hash)h.append(String.format("%02x",x&255));return r.actual+"|"+h;}
+  static String pair(Context c,Context.Row o,Context.Row n)throws Exception{return o.name+"|"+c.uri(o)+"|"+n.name+"|"+c.uri(n)+"|"+seal(n);}
+
   static ClipStore store(Context c,int n){ClipStore s=new ClipStore(c);s.name=name(n);return s;}
   static void failed(ClipStore s)throws Exception{try{s.begin();throw new AssertionError("expected begin failure");}catch(IOException expected){}s.endSession();}
   public static void main(String[] args)throws Exception{
@@ -156,10 +171,155 @@ with TemporaryDirectory() as td:
    check(s.retryJournalFailed&&s.recoverLater().contains("may not recover"),"double failure is explicit");
    c.prefs.edit().remove("publish."+s.name).apply();s.endSession();check(ClipStore.reconcilePending(c)==1&&c.rows.size()==1,"nonempty unjournaled finalized data retained");
    c=new Context();s=store(c,13);s.begin();s.publish();check(!has(c,s.pendingKey)&&!has(c,"publish."+s.name)&&c.updates==1,"success clears both journals");
+   c=new Context();s=store(c,15);s.begin();
+   check(s.journalFinished266(),"finished standard original gets publication record");
+   Context.Row original=c.rows.values().iterator().next();original.actual=50000;
+   ClipStore temp=store(c,16);temp.candidate266=true;temp.begin();
+   for(Context.Row row:c.rows.values())if(row!=original)row.actual=9000;
+   check(ClipStore.reconcilePending(c)==0&&c.rows.size()==2,"active candidate protected");
+   s.close();s.endSession();temp.close();temp.endSession();
+   check(ClipStore.reconcilePending(c)==0&&c.rows.size()==1&&c.rows.containsValue(original),"only abandoned candidate removed");
+   ClipStore.retryPublish(c);check(original.pending==0,"original published after optional interruption");
+   c=new Context();r=c.add(name(17));r.actual=5000;r.owner="other";marker(c,"pending240.tail266.foreign",r.name+"|"+c.uri(r));
+   ClipStore.reconcilePending(c);check(c.rows.size()==1&&c.deletes==0,"foreign candidate never deleted");
    Build.VERSION.SDK_INT=28;c=new Context();s=store(c,14);File dir=new File("Movies/1MB Recorder");dir.mkdirs();
    File existing=new File(dir,s.name);try(FileOutputStream out=new FileOutputStream(existing)){out.write(21);}
    try{s.begin();throw new AssertionError();}catch(IOException expected){}
    s.discard();check(existing.isFile()&&existing.length()==1,"legacy file name collision never deleted");
+   // Exact production pair journal: explore before/after publish, failure, unknown owner,
+   // candidate missing, original missing, old published, and an active writer.
+   Build.VERSION.SDK_INT=36;
+   for(int mode=0;mode<10;mode++){
+    c=new Context();Context.Row o=c.add(name(101)),n=c.add(name(102));o.actual=5000;n.actual=6000;
+    String op=o.name+"|"+c.uri(o),np=n.name+"|"+c.uri(n);
+    marker(c,"replace268.test",pair(c,o,n));
+    marker(c,"publish."+o.name,c.uri(o).toString());marker(c,"publish."+n.name,c.uri(n).toString());
+    marker(c,"fragment229.22",op);marker(c,"pending240.tail266.test",np);
+    if(mode==1||mode==2||mode==5||mode==7)n.pending=0;
+    if(mode==2)c.failDelete=true;
+    if(mode==3)c.providerDown=true;
+    if(mode==4)n.owner="foreign";
+    if(mode==5)o.pending=0;
+    if(mode==6)c.rows.remove(n.id);
+    if(mode==7)c.rows.remove(o.id);
+    if(mode==8)c.rows.remove(o.id);
+    if(mode==9)o.pending=0;
+    ClipStore.retryPublish(c);
+    if(mode==0||mode==6||mode==9)check(c.rows.size()==1&&c.rows.containsValue(o)&&o.pending==0&&!has(c,"replace268.test"),"original chosen "+mode);
+    if(mode==1||mode==7||mode==8)check(c.rows.size()==1&&c.rows.containsValue(n)&&n.pending==0&&!has(c,"replace268.test")&&!has(c,"fragment229.22"),"candidate chosen "+mode);
+    if(mode==2||mode==3||mode==4){
+     check(o.pending==1&&c.rows.size()==2&&has(c,"replace268.test"),"ambiguous state retains both without publishing original "+mode);
+     if(mode==2){c.failDelete=false;ClipStore.retryPublish(c);check(c.rows.size()==1&&c.rows.containsValue(n)&&!has(c,"replace268.test"),"deletion retried safely");}
+    }
+    if(mode==5)check(c.rows.size()==2&&c.deletes==0&&!has(c,"replace268.test"),"both previously visible never auto-deleted");
+   }
+   // Replayed stale pair with identical display names on unrelated URIs.
+   for(int mode=0;mode<3;mode++){
+    c=new Context();Context.Row o=c.add(name(121)),n=c.add(name(122)),other=c.add(o.name);
+    o.actual=5000;n.actual=6000;other.actual=7000;
+    marker(c,"replace268.stale",pair(c,o,n));
+    marker(c,"publish."+o.name,c.uri(other).toString()); // ambiguous name-key now belongs to another recording
+    if(mode==1)c.rows.remove(n.id);
+    if(mode==2)n.pending=0;
+    ClipStore.resolveReplacement268(c);
+    check(c.rows.containsValue(other)&&other.pending==1&&has(c,"publish."+o.name),"other URI untouched "+mode);
+    if(mode==2)check(!c.rows.containsValue(o)&&c.rows.containsValue(n)&&n.pending==0,"published replacement converges");
+    else check(c.rows.containsValue(o)&&o.pending==0&&!c.rows.containsValue(n),"original converges despite stale candidate or name alias");
+    int updates=c.updates,deletes=c.deletes;ClipStore.resolveReplacement268(c);
+    check(c.updates==updates&&c.deletes==deletes&&!has(c,"replace268.stale"),"idempotent pair reconciliation");
+   }
+   // Commit actual verified replacement. Kill after publication before old discard.
+   c=new Context();s=store(c,110);s.begin();s.journalFinished266();temp=store(c,111);temp.candidate266=true;temp.begin();
+   for(Context.Row rr:c.rows.values())rr.actual=5000;
+   c.failDelete=true;ClipStore chosen=temp.commitReplacement270(s,temp.prepareSeal270(6000),6000);
+   check(chosen==temp&&c.rows.size()==2&&s.replacementPending269,"candidate published before original retired; failed cleanup deferred");c.failDelete=false;
+   s.close();s.endSession();temp.endSession();ClipStore.retryPublish(c);
+   check(c.rows.size()==1&&c.rows.values().iterator().next().name.equals(temp.name),"crash window leaves one recording");
+   // Failed pair journal cannot publish candidate; original survives.
+   c=new Context();s=store(c,112);s.begin();s.journalFinished266();temp=store(c,113);temp.candidate266=true;temp.begin();c.prefs.failCommit=1;
+   for(Context.Row rr:c.rows.values())rr.actual=5000;try{temp.commitReplacement270(s,temp.prepareSeal270(6000),6000);throw new AssertionError("expected journal failure");}catch(IOException expected){}
+   check(c.updates==0&&c.rows.size()==2,"pair journal gate");
+   temp.discard();s.publish();check(c.rows.size()==1&&c.rows.values().iterator().next().name.equals(s.name),"original publication fallback");
+   // Legacy scratch uses atomic same-directory move and one public destination.
+   Build.VERSION.SDK_INT=28;c=new Context();s=store(c,114);s.begin();temp=store(c,115);temp.candidate266=true;temp.begin();
+   File oldFile=s.old,scratchFile=temp.old;try(FileOutputStream out=new FileOutputStream(oldFile)){out.write(21);}try(FileOutputStream out=new FileOutputStream(scratchFile)){out.write(42);}
+   android.system.Os.failRename=true;
+   try{temp.commitReplacement270(s,temp.prepareSeal270(6000),6000);throw new AssertionError();}catch(IOException expected){}
+   check(java.nio.file.Files.readAllBytes(oldFile.toPath())[0]==21&&scratchFile.exists(),"legacy rename failure retains original");
+   android.system.Os.failRename=false;
+   check(temp.commitReplacement270(s,temp.prepareSeal270(6000),6000)==s&&!scratchFile.exists()&&java.nio.file.Files.readAllBytes(oldFile.toPath())[0]==42,"legacy atomic replacement");
+   s.discard();c=new Context();temp=store(c,116);temp.candidate266=true;temp.begin();scratchFile=temp.old;temp.endSession();
+   ClipStore.retryPublish(c);check(!scratchFile.exists(),"abandoned legacy scratch cleaned only by journal");
+   // Independent faults from v0.2.68: finalized original is journaled before
+   // optional processing, so an interruption before candidate creation is recoverable.
+   Build.VERSION.SDK_INT=36;c=new Context();s=store(c,180);s.begin();r=c.rows.values().iterator().next();r.actual=50000;
+   check(s.journalFinished266(),"journal before optional work");s.close();s.endSession();ClipStore.retryPublish(c);
+   check(r.pending==0,"standard original visible after optional pre-copy interruption");
+   // A published candidate can become empty or same-size corrupted after restart.
+   for(int mode=0;mode<4;mode++){
+     c=new Context();Context.Row old=c.add(name(181)),n=c.add(name(182));old.actual=50000;n.actual=60000;n.pending=0;
+     marker(c,"replace268.sealed",pair(c,old,n));marker(c,"publish."+old.name,c.uri(old).toString());
+     if(mode==0)n.actual=0;if(mode==1)n.dataTag=7;if(mode==2)c.failRead=true;
+     ClipStore.retryPublish(c);
+     if(mode==0)check(c.rows.size()==1&&c.rows.containsValue(old)&&old.pending==0,"empty candidate removed only after original visible");
+     if(mode==1)check(c.rows.size()==2&&old.pending==0&&c.rows.containsValue(old),"same-size corrupt candidate retains original and visible file");
+     if(mode==2){check(old.pending==1&&c.rows.size()==2&&has(c,"replace268.sealed"),"unreadable candidate never retires original");c.failRead=false;ClipStore.retryPublish(c);check(c.rows.size()==1&&c.rows.containsValue(n),"read retry converges");}
+     if(mode==3)check(c.rows.size()==1&&c.rows.containsValue(n)&&n.pending==0,"verified replacement retires original");
+   }
+   // An older v0.2.68 pair lacks the seal: prefer original over deletion.
+   c=new Context();Context.Row unsealedOld=c.add(name(185)),unsealedNew=c.add(name(186));unsealedOld.actual=10000;unsealedNew.actual=10000;unsealedNew.pending=0;
+   marker(c,"replace268.legacy",unsealedOld.name+"|"+c.uri(unsealedOld)+"|"+unsealedNew.name+"|"+c.uri(unsealedNew));
+   ClipStore.retryPublish(c);check(c.rows.size()==2&&unsealedOld.pending==0,"unsealed legacy pair retains original");
+   // Ambiguous provider update, failed cleanup: defer both until recovery, then exactly one.
+   c=new Context();s=store(c,183);s.begin();s.journalFinished266();temp=store(c,184);temp.candidate266=true;temp.begin();
+   for(Context.Row rr:c.rows.values())rr.actual=5000;
+   c.failAfterUpdate=true;c.failDelete=true;
+   try{temp.commitReplacement270(s,temp.prepareSeal270(6000),6000);throw new AssertionError("expected ambiguous reply");}catch(IOException expected){}
+   check(s.replacementPending269&&c.rows.size()==2,"ambiguous transaction owns resolution; do not publish original");
+   temp.close();temp.endSession();s.close();s.endSession();c.failDelete=false;
+   ClipStore.retryPublish(c);check(c.rows.size()==1&&c.rows.values().iterator().next().name.equals(temp.name),"ambiguous update reconciles once");
+   int up=c.updates,del=c.deletes;ClipStore.retryPublish(c);check(up==c.updates&&del==c.deletes,"ambiguous retry idempotent");
+   // Corruption after normal candidate publication but before retiring the original
+   // is detected by a second full byte seal. The visible damaged file is preserved.
+   c=new Context();s=store(c,187);s.begin();s.journalFinished266();temp=store(c,188);temp.candidate266=true;temp.begin();
+   for(Context.Row rr:c.rows.values())rr.actual=5000;
+   c.corruptAfterUpdate=true;
+   try{temp.commitReplacement270(s,temp.prepareSeal270(6000),6000);throw new AssertionError("expected post-publish seal mismatch");}catch(IOException expected){}
+   check(s.replacementPending269&&c.deletes==0&&c.rows.size()==2,"post-publication same-size corruption cannot retire original");
+   temp.close();temp.endSession();s.close();s.endSession();ClipStore.retryPublish(c);
+   check(c.rows.size()==2&&c.rows.values().iterator().next().pending==0,"safe original visible after post-publish damage");
+   // Empty candidate cleanup failure after original becomes visible, then retry.
+   c=new Context();Context.Row old=c.add(name(189)),empty=c.add(name(190));old.actual=5000;empty.actual=6000;empty.pending=0;
+   marker(c,"replace268.empty-retry",pair(c,old,empty));empty.actual=0;c.failDelete=true;
+   ClipStore.retryPublish(c);check(old.pending==0&&c.rows.size()==2&&has(c,"replace268.empty-retry"),"empty cleanup failure retains safe original and journal");
+   c.failDelete=false;ClipStore.retryPublish(c);check(c.rows.size()==1&&c.rows.containsValue(old),"empty cleanup retry converges");
+   // Already active recording suppresses background recovery I/O.
+   c=new Context();old=c.add(name(191));Context.Row replacement=c.add(name(192));old.actual=5000;replacement.actual=6000;replacement.pending=0;
+   marker(c,"replace268.active",pair(c,old,replacement));RecorderService.current=new Object();
+   ClipStore.retryPublish(c);check(c.rows.size()==2&&c.updates==0&&c.deletes==0,"recovery pauses during capture");
+   RecorderService.current=null;ClipStore.retryPublish(c);check(c.rows.size()==1&&c.rows.containsValue(replacement),"resume recovery after capture");
+   // Too little optional save time: do not expose a candidate that cannot be sealed twice.
+   c=new Context();s=store(c,193);s.begin();s.journalFinished266();temp=store(c,194);temp.candidate266=true;temp.begin();
+   for(Context.Row rr:c.rows.values())rr.actual=5000;
+   try{temp.commitReplacement270(s,temp.prepareSeal270(6000),50);throw new AssertionError("expected inadequate verification time");}catch(IOException expected){}
+   check(c.updates==0&&!s.replacementPending269,"deadline rejected before candidate publication");
+   temp.discard();s.publish();check(c.rows.size()==1&&c.rows.values().iterator().next().name.equals(s.name),"deadline fallback normal original");
+   // v0.2.69 gap: candidate altered after semantic verification and before
+   // publication. The pre-verification seal must match after verification.
+   Build.VERSION.SDK_INT=36;c=new Context();s=store(c,201);s.begin();s.journalFinished266();temp=store(c,202);temp.candidate266=true;temp.begin();
+   Context.Row keep=null,mutated=null;for(Context.Row rr:c.rows.values()){rr.actual=5000;if(rr.name.equals(s.name))keep=rr;else mutated=rr;}
+   FileSeal269 verified=temp.prepareSeal270(6000);mutated.dataTag=33;
+   try{temp.commitReplacement270(s,verified,6000);throw new AssertionError("expected pre-publication mismatch");}catch(IOException expected){}
+   check(c.updates==0&&!s.replacementPending269&&c.rows.containsValue(keep),"pre-publication same-size change never retires original");
+   temp.discard();s.publish();check(c.rows.size()==1&&c.rows.containsValue(keep)&&keep.pending==0,"original saved after pre-seal mismatch");
+   // Old SDK uses same exact byte-seal gate before atomic same-path replacement.
+   Build.VERSION.SDK_INT=28;c=new Context();s=store(c,203);s.begin();temp=store(c,204);temp.candidate266=true;temp.begin();
+   File oo=s.old,nn=temp.old;try(FileOutputStream out=new FileOutputStream(oo)){out.write(new byte[]{10,11,12});}
+   try(FileOutputStream out=new FileOutputStream(nn)){out.write(new byte[]{20,21,22});}
+   verified=temp.prepareSeal270(6000);try(RandomAccessFile f=new RandomAccessFile(nn,"rw")){f.seek(1);f.write(99);}
+   try{temp.commitReplacement270(s,verified,6000);throw new AssertionError("expected legacy seal mismatch");}catch(IOException expected){}
+   check(java.util.Arrays.equals(java.nio.file.Files.readAllBytes(oo.toPath()),new byte[]{10,11,12})&&nn.exists(),"legacy mismatch preserves exact original");
+   temp.discard();s.discard();Build.VERSION.SDK_INT=36;
    Build.VERSION.SDK_INT=36;c=new Context();s=new ClipStore(c,true);s.begin();check(s.pendingKey==null&&c.prefs.getAll().isEmpty(),"benchmark has no persistent intent");s.discard();
    System.out.println("PASS "+cases+" pending storage lifecycle assertions, provider ownership, missing row, crash windows, no duplicate publish and legacy collision");
   }
