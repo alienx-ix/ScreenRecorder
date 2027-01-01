@@ -420,13 +420,13 @@ public final class MainActivity extends Activity {
         deviceLine=add(deviceTexts,text("Device status",15,SUB,false),-1,-2);
         deviceLine.setSingleLine(true);
         deviceLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",15,0xffc3cfe0,true),-1,-2,5,0); // v0.2.90 lite increase (Alien)
+        displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",14,0xffc3cfe0,true),-1,-2,3,0); // v0.2.91 lite reduce + gap lite reduce (Alien)
         displayLine.setSingleLine(true);
         displayLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if(android.os.Build.VERSION.SDK_INT>=26){
             deviceLine.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,
                 android.util.TypedValue.COMPLEX_UNIT_SP);
-            displayLine.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,
+            displayLine.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,
                 android.util.TypedValue.COMPLEX_UNIT_SP);
         }
         space(deviceCard,4);
@@ -1063,6 +1063,30 @@ public final class MainActivity extends Activity {
             if(i+1<options.length)line(content);
         }
     }
+
+    // v0.2.91 (Alien): professional icon-card picker for Audio/Countdown.
+    // Presentation only: same selected index and same chosen callback/logic.
+    void cardPicker(String title,String detail,String[] options,String[] notes,int[] icons,int selected,Select chosen){
+        LinearLayout content=sheet(title,detail);
+        for(int i=0;i<options.length;i++){
+            final int n=i;boolean on=selected==i;
+            LinearLayout card=put(content,box(false),-1,-2,i==0?2:10,0);
+            card.setMinimumHeight(d(68));card.setPadding(d(13),d(11),d(13),d(11));
+            GradientDrawable bg=shape(on?0xff33262b:0xff202733,18);
+            bg.setStroke(d(on?2:1),on?RED:0xff2b3444);card.setBackground(bg);
+            FrameLayout badge=add(card,new FrameLayout(this),46,46);
+            badge.setBackground(shape(on?0x33ff8070:0xff2a3240,23));
+            Art art=new Art(this,icons[i],on?RED:SUB);
+            badge.addView(art,new FrameLayout.LayoutParams(d(25),d(25),Gravity.CENTER));
+            space(card,13);
+            LinearLayout texts=put(card,box(true),0,-2,0,1);
+            add(texts,text(options[i],16,on?RED:WHITE,true),-1,-2);
+            put(texts,text(notes[i],13,SUB,false),-1,-2,4,0);
+            if(on){space(card,8);icon(card,CHECK,RED,24);}
+            card.setSelected(on);card.setContentDescription(options[i]+(on?", selected":""));
+            click(card,v->{panel.dismiss();chosen.select(n);changed();});
+        }
+    }
     static final int FIELD_SIZE=0,FIELD_FPS=1,FIELD_CODEC=2;
     int fieldValue(Settings s,int field){
         return field==FIELD_SIZE?s.side:field==FIELD_FPS?s.fps:s.codec;
@@ -1550,8 +1574,10 @@ public final class MainActivity extends Activity {
     }
     void countdownSheet(){
         int[] delays={0,3,5,10};
-        picker("Countdown","Countdown shows inside the app, then recording starts as the app moves to the background.",
+        cardPicker("Countdown","Countdown shows inside the app, then recording starts as the app moves to the background.",
             new String[]{"Off","3 seconds","5 seconds","10 seconds"},
+            new String[]{"Recording starts immediately.","Recommended for most recordings.","More time to get ready.","Longest preparation time."},
+            new int[]{TIMER,TIMER,TIMER,TIMER},
             indexOf(delays,settings.delay),i->settings.delay=delays[i]);
     }
     LinearLayout settingGroup(LinearLayout content){
@@ -1614,7 +1640,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.90  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.91  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1625,8 +1651,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.90",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.90  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.91",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.91  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1855,9 +1881,13 @@ public final class MainActivity extends Activity {
     }
     void soundSheet(){
         String[] options=Build.VERSION.SDK_INT>=29?SOUNDS:new String[]{"Off","Microphone"};
-        picker("Audio source",Build.VERSION.SDK_INT>=29?
+        cardPicker("Audio source",Build.VERSION.SDK_INT>=29?
                 "Only apps that allow audio capture can be recorded. Use headphones when combining device audio and microphone.":
-                "Device audio capture needs Android 10 or newer.",options,settings.audio,i->settings.audio=i);
+                "Device audio capture needs Android 10 or newer.",options,
+                Build.VERSION.SDK_INT>=29?new String[]{"No sound in the recording.","Your voice from the microphone.","Sound playing on this device.","Device sound plus your voice."}
+                    :new String[]{"No sound in the recording.","Your voice from the microphone."},
+                Build.VERSION.SDK_INT>=29?new int[]{MUTE,SOUND,SOUND,SOUND}:new int[]{MUTE,SOUND},
+                settings.audio,i->settings.audio=i);
     }
     void report(){showReport("Last session",prefs(this).getString("report","No recorded session yet."));}
     void savedReport(){
