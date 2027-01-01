@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
     int lastFinished=-1,loadVersion;
     String lastScreen="";
     boolean active,requesting,minimize,shownNotif;
+    String highlightName276="";
     long waiting;
     Intent granted;
     ClipStore.Page gallery=new ClipStore.Page();
@@ -66,7 +67,8 @@ public final class MainActivity extends Activity {
         public void run(){
             if(!active)return;
             refresh();checkDevice();refreshDisplayStatus();
-            ui.postDelayed(this,RecorderService.current==null && waiting==0?1000:350);
+            RecorderService svc=RecorderService.current;
+            ui.postDelayed(this,svc==null && waiting==0?1000:svc!=null&&!svc.running&&svc.countdown>0?100:350);
         }
     };
 
@@ -170,7 +172,7 @@ public final class MainActivity extends Activity {
                 if(budget==0)return;
                 int recordCap=Math.max(0,Math.min(width,d(HomeLayout272.MAX_RECORD_DP))-preferred);
                 int[] caps={recordCap,d(20),d(20),d(12),modeSecondary==null?0:d(12),
-                        d(11),d(11),d(8),d(6),d(6),d(16)};
+                        d(11),d(11),d(8),d(6),d(6),0};
                 int[] extra=HomeLayout272.distribute(budget,caps,new int[]{1,3,3,2,2,2,2,1,2,2,1});
                 int allocated=0;for(int n:extra)allocated+=n;
                 int rest=budget-allocated;
@@ -277,11 +279,10 @@ public final class MainActivity extends Activity {
         put(cr,text("Countdown",15,WHITE,true),0,-2,0,1);
         countdownValue=value(cr);space(cr,5);icon(cr,ARROW,DIM,20);space(cr,12);
         click(cr,v->countdownSheet());
-        protection=put(setup,center(recoveryLabel(),12,SUB,false),-2,-2,8,0);
-        protection.setMinHeight(d(34));protection.setPadding(d(16),0,d(16),0);
-        GradientDrawable pillShape=shape(0xff1c232f,20);pillShape.setStroke(d(1),0xff374353);
-        protection.setBackground(pillShape);
-        click(protection,v->recoverySheet());
+        // v0.2.76: Crash Recovery text removed from Home (Alien). It stays
+        // in Settings. The hidden view keeps layout/recovery code unchanged.
+        protection=put(setup,center("",12,SUB,false),-2,-2,0,0);
+        protection.setVisibility(View.GONE);
         int windowHeight=getResources().getConfiguration().screenHeightDp;
         recordingsFooter=add(homePage,box(false),-1,-2);
         recordingsFooter.setMinimumHeight(d(HomeLayout272.footerHeight(windowHeight)));
@@ -580,6 +581,23 @@ public final class MainActivity extends Activity {
         }
         RecorderService s=RecorderService.current;
         if(lastFinished!=RecorderService.finished){lastFinished=RecorderService.finished;if(active){galleryPage=0;preparePreset();scheduleSetup();loadClips();}}
+        // v0.2.76 flow: after a saved recording, land on Recording Videos
+        // with the just-saved clip highlighted at the top, instead of Home.
+        // Failure/cancel clears the pending flag and stays on Home (banner).
+        if(active&&s==null&&prefs(this).getBoolean("openVideosAfterSave276",false)){
+            String done=RecorderService.message;
+            if(done.startsWith("Saved")&&!RecorderService.savingLate()){
+                prefs(this).edit().putBoolean("openVideosAfterSave276",false).apply();
+                highlightName276=prefs(this).getString("savedName",prefs(this).getString("lastName",""));
+                galleryFilter275=0;galleryQuery="";
+                if(gallerySearch!=null)gallerySearch.setText("");
+                paintGalleryChips();
+                if(panel!=null)panel.dismiss();
+                if(!galleryOpen)openVideos();else{closeVideos();openVideos();}
+            }else if(!done.isEmpty()&&!RecorderService.savingLate()&&waiting==0){
+                prefs(this).edit().putBoolean("openVideosAfterSave276",false).apply();
+            }
+        }
         if(waiting>0 && SystemClock.elapsedRealtime()-waiting>5000){waiting=0;preparePreset();}
         if(s!=null)waiting=0;
         String key=s==null?("idle"+Recovery.busy+Recovery.generation+RecorderService.savingLate()+waiting+RecorderService.message+screen.hz+screen.maxHz+screen.width+screen.height+(device==null?-1:device.thermal)):
@@ -631,16 +649,19 @@ public final class MainActivity extends Activity {
             boolean preparing=!s.running && !s.stopping;
             record.state=preparing && s.countdown>0?1:2;record.number=""+s.countdown;
             record.setContentDescription(s.stopping?"Saving recording":preparing?"Cancel countdown":"Stop recording");
-            setLabel(status,s.stopping?"Finishing":s.paused?"Paused":preparing?"Preparing":"●   Recording");
+            setLabel(status,s.stopping?"Finishing":s.paused?"Paused":preparing?(s.countdown>0?"Starting in "+s.countdown+"s":"Preparing"):"●   Recording");
             if(!recordStyle){status.setBackground(shape(0xff382027,20));status.setTextColor(RED);recordStyle=true;}
-            setLabel(heading,s.stopping?(s.began>0?"Saving video…":"Cancelling…"):preparing?"Tap to cancel":
+            setLabel(heading,s.stopping?(s.began>0?"Saving video…":"Cancelling…"):preparing?(s.countdown>0?"Recording starts in "+s.countdown:"Starting recording…"):
                     RecorderService.time(s.activeUs()/1000000));
             setLabel(pause,s.paused?"Resume":"Pause");
-            setLabel(hint,preparing?(s.customCompatibility259()?s.details+"\n":"")+"Switch to the app you want to record":s.details+
+            setLabel(hint,preparing?(s.customCompatibility259()?s.details+"\n":"")+(s.countdown>0?"Stay here — the app moves to the background when recording starts. Tap the button to cancel.":"Switch to the app you want to record"):s.details+
                     (s.running && !s.paused?"\n"+s.liveFps+" encoded fps":"")+
                     (s.warning.isEmpty()?"":"\n"+s.warning)+
                     (s.outputNotice.isEmpty()?"":"\n"+s.outputNotice));
-            if(minimize && !s.stopping && (!s.lightOnce||s.running)){
+            // v0.2.76: keep the countdown visible inside the app. Leave only
+            // once it reaches zero, so recording starts right after leaving
+            // instead of the user waiting outside with missing seconds.
+            if(minimize && !s.stopping && s.countdown==0 && (!s.lightOnce||s.running)){
                 minimize=false;
                 if(getSystemService(NotificationManager.class).areNotificationsEnabled())moveTaskToBack(true);
             }
@@ -854,9 +875,10 @@ public final class MainActivity extends Activity {
         granted=null;waiting=SystemClock.elapsedRealtime();minimize=true;
         try{
             if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);
+            prefs(this).edit().putBoolean("openVideosAfterSave276",true).apply();
             ui.removeCallbacks(tick);ui.post(tick);
         }
-        catch(RuntimeException e){waiting=0;minimize=false;notice("Unable to start. Keep the recorder open and try again.");}
+        catch(RuntimeException e){waiting=0;minimize=false;prefs(this).edit().putBoolean("openVideosAfterSave276",false).apply();notice("Unable to start. Keep the recorder open and try again.");}
     }
 
     LinearLayout sheet(String title,String detail) {
@@ -1399,7 +1421,7 @@ public final class MainActivity extends Activity {
     }
     void countdownSheet(){
         int[] delays={0,3,5,10};
-        picker("Countdown","Time to switch apps before recording starts.",
+        picker("Countdown","Countdown shows inside the app, then recording starts as the app moves to the background.",
             new String[]{"Off","3 seconds","5 seconds","10 seconds"},
             indexOf(delays,settings.delay),i->settings.delay=delays[i]);
     }
@@ -1442,7 +1464,7 @@ public final class MainActivity extends Activity {
     void helpSheet(){
         LinearLayout content=sheet("Help and guide","");
         String[][] topics={
-            {"Record","Tap the red button to start. Use Pause or Stop while recording, or from the notification."},
+            {"Record","Tap the red button to start. The countdown shows inside the app, then recording starts as the app moves to the background. Use Pause or Stop while recording, or from the notification. After stopping, your video opens in Recording Videos."},
             {"Modes","Auto balances detail and smooth motion. Quality keeps finer detail. Max pushes the phone hardest. Custom lets you choose resolution, frame rate and encoder."},
             {"Audio","Choose Device, Microphone, both, or Off from the Audio row on Home."},
             {"Recording Videos","Play, share, rename, save a copy or delete recordings from the Recording Videos page."},
@@ -1463,7 +1485,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.75  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.76  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         LinearLayout stats=put(content,box(false),-1,-2,12,0);
         String[][] values={
             {"Recordings",gallery.available?""+gallery.total:"—"},
@@ -1487,8 +1509,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.75",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.75  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.76",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.76  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
@@ -1778,6 +1800,7 @@ public final class MainActivity extends Activity {
     }
     void closeVideos(){
         if(!galleryOpen)return;
+        highlightName276="";
         galleryOpen=false;cancelClips();cancelThumbs(true);unregisterGalleryBack();
         historyBox.setVisibility(View.GONE);clipList.removeAllViews();homePage.setVisibility(View.VISIBLE);
     }
@@ -1893,7 +1916,9 @@ public final class MainActivity extends Activity {
             ClipStore.Clip clip=clips.get(i);
             LinearLayout row=put(clipList,box(false),-1,-2,i==0?0:10,0);
             row.setMinimumHeight(d(104));row.setPadding(d(10),d(10),d(8),d(10));
-            GradientDrawable rowShape=shape(PANEL,18);rowShape.setStroke(d(1),0xff2b3444);
+            boolean justSaved=!highlightName276.isEmpty()&&clip.name.equals(highlightName276);
+            GradientDrawable rowShape=shape(justSaved?0xff2a1e26:PANEL,18);
+            rowShape.setStroke(d(justSaved?2:1),justSaved?0xffff5f4d:0xff2b3444);
             row.setBackground(rowShape);
             FrameLayout thumb=add(row,new FrameLayout(this),100,76);
             thumb.setBackground(shape(0xff10151e,12));thumb.setClipToOutline(true);
@@ -1915,6 +1940,7 @@ public final class MainActivity extends Activity {
             space(row,12);
             LinearLayout meta=put(row,box(true),0,-2,0,1);
             String name=clipTitle(clip);
+            if(justSaved)add(meta,text("● Just saved",11,GREEN,true),-1,-2);
             TextView title=add(meta,text(name,14,WHITE,true),-1,-2);
             title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             TextView timing=put(meta,text(clipDate275(clip),12,SUB,false),-1,-2,5,0);

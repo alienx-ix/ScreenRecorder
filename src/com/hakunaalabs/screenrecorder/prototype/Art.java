@@ -105,10 +105,22 @@ final class Art extends View {
                 p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
                 canvas.drawText("?",12,17.5f,p);break;
             case GEAR:
-                canvas.drawCircle(12,12,3.2f,p);
-                for(int i=0;i<8;i++){double a=Math.toRadians(45*i);
-                    line(canvas,12+(float)Math.cos(a)*6.2f,12+(float)Math.sin(a)*6.2f,
-                            12+(float)Math.cos(a)*9.2f,12+(float)Math.sin(a)*9.2f);}
+                // Proper settings gear: eight trapezoidal teeth, solid rim,
+                // punched hub. The old spoke drawing read as a sun icon.
+                fill(color);path.reset();
+                for(int i=0;i<8;i++){
+                    double a=Math.toRadians(45*i-90);
+                    double[][] pts={{7.1,-19},{9.6,-10.5},{9.6,10.5},{7.1,19},{7.1,26}};
+                    for(double[] pt:pts){
+                        double t=a+Math.toRadians(pt[1]);
+                        float x=12+(float)(Math.cos(t)*pt[0]),y=12+(float)(Math.sin(t)*pt[0]);
+                        if(i==0&&pt==pts[0])path.moveTo(x,y);else path.lineTo(x,y);
+                    }
+                }
+                path.close();canvas.drawPath(path,p);
+                p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+                canvas.drawCircle(12,12,3.4f,p);p.setXfermode(null);
+                stroke(color,1.6f);canvas.drawCircle(12,12,3.4f,p);
                 break;
             case SHIELD:
                 path.reset();path.moveTo(12,3);path.lineTo(19,5.5f);path.lineTo(19,11);
@@ -134,9 +146,16 @@ final class Art extends View {
                 path.cubicTo(13,5,16.2f,4,18.5f,6.8f);path.cubicTo(21,10,20,14.5f,12,20);
                 path.close();canvas.drawPath(path,p);break;
             case REFRESH:
-                path.reset();path.arcTo(4.5f,4.5f,19.5f,19.5f,-40,285,false);
+                // Proper refresh: open circular arrow. Gap at top-right with a
+                // filled arrowhead pointing clockwise; the old arc+lines read
+                // as a power symbol.
+                stroke(color,2.1f);
+                path.reset();path.arcTo(4.2f,4.2f,19.8f,19.8f,-55,300,false);
                 canvas.drawPath(path,p);
-                line(canvas,18.8f,3.8f,18.9f,8.6f);line(canvas,18.9f,8.6f,14.2f,8.2f);break;
+                fill(color);path.reset();
+                path.moveTo(20.6f,2.6f);path.lineTo(20.9f,8.8f);path.lineTo(15.0f,6.4f);
+                path.close();canvas.drawPath(path,p);
+                break;
             case DB:
                 canvas.drawOval(4,3.5f,20,9.5f,p);
                 path.reset();path.moveTo(4,6.5f);path.lineTo(4,17.5f);
