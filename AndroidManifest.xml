@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
+    <queries><package android:name="com.femilaa.app"/></queries>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <application android:name=".RecorderApp" android:label="1MB Recorder" android:icon="@mipmap/launcher"
         android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/transfer" android:theme="@style/AppTheme" android:supportsRtl="true">
