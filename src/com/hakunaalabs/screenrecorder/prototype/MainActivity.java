@@ -367,7 +367,7 @@ public final class MainActivity extends Activity {
         // v0.2.82 (Alien): warning/result pill above the temp box removed
         // entirely; the temp box sits directly under the estimate, clean.
         // Temp text must never cut: shorter long-case labels (below),
-        // correct font sizes (13sp / 14sp, was 14/16 which ellipsised
+        // correct font sizes (v0.2.83: first line 15sp, second 14sp; was 14/16 which ellipsised
         // "Moderate thermal" and "120 Hz max" on Alien's phone), a
         // slightly smaller badge for text width, and bounded autosize
         // (API 26+) as the long-case/narrow-screen safety net.
@@ -380,14 +380,14 @@ public final class MainActivity extends Activity {
         space(deviceCard,9);
         LinearLayout deviceTexts=put(deviceCard,box(true),0,-2,0,1);
         deviceTexts.setGravity(Gravity.CENTER_VERTICAL);
-        deviceLine=add(deviceTexts,text("Device status",13,SUB,false),-1,-2);
+        deviceLine=add(deviceTexts,text("Device status",15,SUB,false),-1,-2);
         deviceLine.setSingleLine(true);
         deviceLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         displayLine=put(deviceTexts,text("Display \u00b7 Checking\u2026",14,0xffc3cfe0,true),-1,-2,5,0);
         displayLine.setSingleLine(true);
         displayLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         if(android.os.Build.VERSION.SDK_INT>=26){
-            deviceLine.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,
+            deviceLine.setAutoSizeTextTypeUniformWithConfiguration(11,15,1,
                 android.util.TypedValue.COMPLEX_UNIT_SP);
             displayLine.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,
                 android.util.TypedValue.COMPLEX_UNIT_SP);
@@ -451,17 +451,19 @@ public final class MainActivity extends Activity {
         // First line exact approved format: status | temp · thermal.
         String tempPart=s.temp==Integer.MIN_VALUE?"Unavailable":s.battery();
         String thermalPart=s.thermal<0?"N/A":s.heat();
-        String firstLine=title+"  |  "+tempPart+" · "+thermalPart;
+        String firstLine=title+" | "+tempPart+" · "+thermalPart;
         if(!firstLine.contentEquals(deviceLine.getText())){
             android.text.SpannableString span=new android.text.SpannableString(firstLine);
             int titleEnd=title.length();
-            int tempStart=titleEnd+5;
+            int tempStart=titleEnd+3;
             int tempEnd=tempStart+tempPart.length();
             span.setSpan(new android.text.style.ForegroundColorSpan(color),0,titleEnd,0);
             span.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),0,titleEnd,0);
             span.setSpan(new android.text.style.ForegroundColorSpan(DIM),titleEnd,tempStart,0);
             span.setSpan(new android.text.style.ForegroundColorSpan(WHITE),tempStart,tempEnd,0);
             span.setSpan(new android.text.style.ForegroundColorSpan(SUB),tempEnd,firstLine.length(),0);
+            // v0.2.83 (Alien): thermal level (Light/Moderate/...) bold.
+            span.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),tempEnd+3,firstLine.length(),0);
             deviceLine.setText(span);
         }
         deviceWarningText=warning; // v0.2.82: no pill; kept for a11y + device sheet
@@ -1570,7 +1572,7 @@ public final class MainActivity extends Activity {
         icon(app,LOGO,WHITE,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.82  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.83  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recording Videos","",SUB,
@@ -1581,8 +1583,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.82",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.82  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.83",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.83  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
