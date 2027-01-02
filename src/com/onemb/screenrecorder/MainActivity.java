@@ -1727,7 +1727,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.111)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.112)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.111  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.112  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         // v0.2.111 (Alien): Profile exact approved image, same theme/style.
         // Help repeated row removed (Home headset keeps Help). Rate neutral
@@ -1788,13 +1788,105 @@ public final class MainActivity extends Activity {
         boolean notificationsOn=notificationsOn109();
         settingRow(group,BELL,WHITE,0xff2a3240,"Notifications",
             notificationsOn?"On":"Off",notificationsOn?GREEN:SUB,this::openNotificationSettings109,true);
-        settingRow(group,INFO,SUB,0xff2a3240,"Privacy","",SUB,()->sheet("Privacy",
-            "Recordings stay on your device in Movies / 1MB Screen Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
+        settingRow(group,SHIELD,WHITE,0xff2a3240,"Privacy Policy","",SUB,
+            ()->legalSheet112("Privacy Policy",PRIVACY_112),true);
+        settingRow(group,INFO,WHITE,0xff2a3240,"Terms of Use","",SUB,
+            ()->legalSheet112("Terms of Use",TERMS_112),true);
         settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
         settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
-        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.111",SUB,()->sheet("1MB Screen Recorder",
-            "Version 0.2.111  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Screen Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.112",SUB,
+            this::aboutSheet112,false);
+    }
+
+    // v0.2.112 (Alien): full Privacy Policy, Terms of Use, proprietary
+    // licence notice and professional About. Presentation/legal text only;
+    // recording engine untouched. Support mail stays hidden in the UI.
+    static final String PRIVACY_112=
+        "Effective 2 January 2027\n\n"+
+        "1MB Screen Recorder is developed by Hakunaa Labs. This policy explains what the app does with your information.\n\n"+
+        "Data we collect\n"+
+        "None. The app has no account, no ads, no analytics and no network permission. We do not collect, sell or share your personal data.\n\n"+
+        "Data stored on your device\n"+
+        "Recordings are saved on your device in Movies / 1MB Screen Recorder. Settings, favourites, opened marks, performance tuning and crash-recovery files are stored only in the app's private storage on your device.\n\n"+
+        "Permissions\n"+
+        "Screen capture is used only when you start a recording and approve Android's screen-sharing prompt. Microphone is used only if you choose Microphone or Device + mic audio. Notifications show recording controls. On Android 9 and below, storage permission is used only to save recordings to Movies.\n\n"+
+        "Sharing you choose\n"+
+        "Nothing is uploaded by the app. If you tap Share, Compress with Femilaa, Rate or Contact us, Android opens the app you choose and only the item you selected is handed to it. Those apps follow their own privacy policies.\n\n"+
+        "Protected content\n"+
+        "Android and other apps may block protected content such as banking or streaming screens. Such content may appear blank or black in a recording.\n\n"+
+        "Retention and deletion\n"+
+        "Recordings stay until you delete them. Deleting a recording in the app or your gallery removes it from your device. Uninstalling the app removes its private settings and recovery files; recordings in Movies remain until you delete them.\n\n"+
+        "Children\n"+
+        "The app is a general utility and does not knowingly collect data from anyone, including children.\n\n"+
+        "Changes and contact\n"+
+        "If this policy changes, the updated version will be published with the app and on its public source page. For privacy questions, use Contact us in Help and guide; our team will reply within 24 hours.";
+    static final String TERMS_112=
+        "Effective 2 January 2027\n\n"+
+        "By using 1MB Screen Recorder, developed by Hakunaa Labs, you agree to these terms.\n\n"+
+        "Use of the app\n"+
+        "You may use the app to record your own screen for lawful purposes. You are responsible for obtaining any consent required before recording other people, calls, meetings or content you do not own, and for following the rules of the apps and services you record.\n\n"+
+        "Your recordings\n"+
+        "Your recordings belong to you. The app does not upload them. You are responsible for storing, sharing and deleting them safely.\n\n"+
+        "Limits\n"+
+        "Recording quality and frame rate depend on your device, heat, battery and the content being recorded. Protected content may appear blank. The app is provided \"as is\" without warranty of uninterrupted or error-free operation, to the fullest extent allowed by law.\n\n"+
+        "Liability\n"+
+        "To the fullest extent allowed by law, Hakunaa Labs is not liable for indirect or consequential loss arising from use of the app, including lost recordings. Nothing in these terms limits liability that cannot legally be limited.\n\n"+
+        "Intellectual property\n"+
+        "The app, its name, icon and design are the property of Hakunaa Labs and are licensed, not sold, under the proprietary licence notice in About Hakunaa Labs.\n\n"+
+        "Changes\n"+
+        "These terms may be updated with a new app version. Continued use after an update means you accept the updated terms.";
+    static final String LICENCE_112=
+        "1MB Screen Recorder\n"+
+        "Copyright © 2027 Hakunaa Labs. All rights reserved.\n\n"+
+        "This app and its source code are proprietary. No part of the app, its source code, name, icon or design may be copied, modified, redistributed, sublicensed, sold or used to create derivative works without prior written permission from Hakunaa Labs.\n\n"+
+        "Viewing the public source repository does not grant any licence or permission to use the code. Reverse engineering is prohibited except where applicable law expressly permits it despite this notice.\n\n"+
+        "The app is provided \"as is\", without warranty of any kind, to the fullest extent allowed by law.";
+    void legalSheet112(String title,String body){
+        LinearLayout content=sheet(title,"");
+        TextView text=put(content,text(body,14,SUB,false),-1,-2,2,0);
+        text.setLineSpacing(d(5),1);
+        LinearLayout back=put(content,box(false),-1,50,20,0);
+        back.setGravity(Gravity.CENTER);
+        GradientDrawable bg=shape(0xff202733,16);bg.setStroke(d(1),0xff2b3444);
+        back.setBackground(bg);
+        add(back,text("Back to Profile",14,WHITE,true),-2,-2);
+        back.setContentDescription("Back to Profile");
+        click(back,v->profileSheet());
+    }
+    void aboutRow112(LinearLayout group,String label,String value,boolean divider){
+        LinearLayout row=row(group,52);
+        put(row,text(label,14,SUB,false),0,-2,0,1);
+        TextView v=add(row,text(value,14,WHITE,true),-2,-2);
+        v.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        row.setContentDescription(label+", "+value);
+        if(divider)line(group);
+    }
+    void aboutSheet112(){
+        LinearLayout content=sheet("About Hakunaa Labs","");
+        LinearLayout app=put(content,box(false),-1,-2,4,0);
+        app.setPadding(d(16),d(14),d(16),d(14));
+        GradientDrawable appShape=shape(0xff202733,20);appShape.setStroke(d(1),0xff2b3444);
+        app.setBackground(appShape);
+        appIcon(app,44);space(app,13);
+        LinearLayout names=put(app,box(true),0,-2,0,1);
+        add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
+        put(names,text("Smooth recording under 1 MB",13,SUB,false),-1,-2,3,0);
+        LinearLayout info=settingGroup(content);
+        aboutRow112(info,"Developer","Hakunaa Labs",true);
+        aboutRow112(info,"Version","0.2.112 (116)",true);
+        aboutRow112(info,"Package","com.onemb.screenrecorder",true);
+        aboutRow112(info,"Recordings","Movies / 1MB Screen Recorder",true);
+        aboutRow112(info,"Privacy","Offline · No ads · No analytics",false);
+        LinearLayout legal=settingGroup(content);
+        settingRow(legal,SHIELD,WHITE,0xff2a3240,"Privacy Policy","",SUB,
+            ()->legalSheet112("Privacy Policy",PRIVACY_112),true);
+        settingRow(legal,INFO,WHITE,0xff2a3240,"Terms of Use","",SUB,
+            ()->legalSheet112("Terms of Use",TERMS_112),true);
+        settingRow(legal,LAB,WHITE,0xff2a3240,"Licence","Proprietary",SUB,
+            ()->legalSheet112("Licence",LICENCE_112),false);
+        TextView note=put(content,text("© 2027 Hakunaa Labs. All rights reserved.",12,DIM,false),-1,-2,16,0);
+        note.setGravity(Gravity.CENTER);
     }
     boolean notificationsOn109(){
         boolean enabled=getSystemService(NotificationManager.class).areNotificationsEnabled();

@@ -27,8 +27,8 @@ import zipfile
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(BASE, "out")
-VERSION_CODE = "115"
-VERSION_NAME = "0.2.111"
+VERSION_CODE = "116"
+VERSION_NAME = "0.2.112"
 FINAL_APK = os.environ.get(
     "OUTPUT_APK",
     os.path.join(OUT, f"ScreenRecorder-v{VERSION_NAME}.apk"))
