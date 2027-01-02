@@ -8,7 +8,8 @@ final class Art extends View {
     static final int LOGO=1, TUNE=2, VIDEO=3, SOUND=4, ARROW=5, FILES=6, PLAY=7, MORE=8,
             CHECK=10, RECORD=12, MUTE=13, CLOSE=14, TIMER=15, INFO=16, THERMOMETER=17,
             PROFILE=18, HELP=19, GEAR=20, SHIELD=21, LEAFBAT=22, DIAG=23, SEARCH=24,
-            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30, PREMIUM_DIAMOND=31, HEADSET=32;
+            HEART=25, REFRESH=26, DB=27, SPARKLE=28, DIAMOND=29, FLAME=30, PREMIUM_DIAMOND=31, HEADSET=32,
+            BELL=33, STAR=34, SHARE=35, LAB=36;
     int kind;
     int color;
     long progress;
@@ -278,6 +279,51 @@ final class Art extends View {
                 line(canvas,18.7f,4.2f,18.7f,6.4f);
                 line(canvas,17.6f,5.3f,19.8f,5.3f);
                 break;
+            case BELL:
+                // v0.2.109 (Alien): Profile Notifications bell.
+                path.reset();path.moveTo(6,18);path.lineTo(6,11);
+                path.arcTo(6,4,18,16,180,180,false);path.lineTo(18,18);
+                path.close();canvas.drawPath(path,p);
+                line(canvas,4,18,20,18);
+                path.reset();path.arcTo(9.5f,17.5f,14.5f,22.5f,0,180,false);
+                canvas.drawPath(path,p);
+                fill(color);canvas.drawCircle(12,3.4f,1.2f,p);break;
+            case STAR:
+                // v0.2.109 (Alien): Rate neutral star, no red heart/badge.
+                fill(color);path.reset();
+                for(int i=0;i<10;i++){
+                    double a=Math.toRadians(-90+36*i);
+                    float r=i%2==0?8.6f:3.6f;
+                    float x=12+(float)(Math.cos(a)*r),y=12+(float)(Math.sin(a)*r);
+                    if(i==0)path.moveTo(x,y);else path.lineTo(x,y);
+                }
+                path.close();canvas.drawPath(path,p);break;
+            case SHARE:
+                // v0.2.109 (Alien): Profile Share App nodes.
+                stroke(color,1.9f);
+                line(canvas,8.2f,10.8f,15.6f,6.4f);
+                line(canvas,8.2f,13.2f,15.6f,17.6f);
+                fill(color);
+                canvas.drawCircle(6.5f,12,2.6f,p);
+                canvas.drawCircle(17.5f,5.5f,2.6f,p);
+                canvas.drawCircle(17.5f,18.5f,2.6f,p);break;
+            case LAB:
+                // v0.2.109 (Alien): About Hakunaa Labs sparkle lab icon,
+                // no app icon. Flask outline + small sparkle top-right.
+                path.reset();path.moveTo(9,3.5f);path.lineTo(15,3.5f);
+                path.moveTo(10,3.5f);path.lineTo(10,9);path.lineTo(5.4f,18.2f);
+                path.quadTo(5,20.5f,7.4f,20.5f);path.lineTo(16.6f,20.5f);
+                path.quadTo(19,20.5f,18.6f,18.2f);path.lineTo(14,9);
+                path.lineTo(14,3.5f);canvas.drawPath(path,p);
+                line(canvas,7.6f,15,16.4f,15);
+                fill(color);canvas.drawCircle(10.6f,17.6f,1.1f,p);
+                canvas.drawCircle(13.8f,18.4f,.8f,p);
+                path.reset();path.moveTo(19,2.6f);
+                path.quadTo(19.6f,4.6f,21.4f,5.2f);
+                path.quadTo(19.6f,5.8f,19,7.8f);
+                path.quadTo(18.4f,5.8f,16.6f,5.2f);
+                path.quadTo(18.4f,4.6f,19,2.6f);path.close();
+                canvas.drawPath(path,p);break;
             case RECORD:
                 fill(Color.WHITE);p.setShader(glow);canvas.drawCircle(100,100,99,p);p.setShader(null);
                 stroke(0xff553639,1.35f);canvas.drawLines(minorTicks,p);

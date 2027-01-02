@@ -1724,7 +1724,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.108)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.109)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1773,19 +1773,50 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.108  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.109  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
+        // v0.2.109 (Alien): Profile exact approved image, same theme/style.
+        // Help repeated row removed (Home headset keeps Help). Rate neutral
+        // star no red; About sparkle lab icon, no app icon.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
             ()->{panel.dismiss();openVideos();},true);
-        settingRow(group,HELP,WHITE,0xff2a3240,"Help and guide","",SUB,this::helpSheet,true);
         settingRow(group,VIDEO,RED,0xff3a2226,"Compress with Femilaa","",SUB,this::openFemilaa,true);
+        boolean notificationsOn=notificationsOn109();
+        settingRow(group,BELL,WHITE,0xff2a3240,"Notifications",
+            notificationsOn?"On":"Off",notificationsOn?GREEN:SUB,this::openNotificationSettings109,true);
         settingRow(group,INFO,SUB,0xff2a3240,"Privacy","",SUB,()->sheet("Privacy",
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
-        settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
+        settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.108",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.108  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.109",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.109  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+    }
+    boolean notificationsOn109(){
+        boolean enabled=getSystemService(NotificationManager.class).areNotificationsEnabled();
+        return enabled&&(Build.VERSION.SDK_INT<33||allowed(Manifest.permission.POST_NOTIFICATIONS));
+    }
+    void openNotificationSettings109(){
+        try{
+            Intent intent=new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName());
+            startActivity(intent);
+        }catch(RuntimeException unavailable){
+            try{
+                Intent fallback=new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:"+getPackageName()));
+                startActivity(fallback);
+            }catch(RuntimeException noSettings){notice("Open phone Settings to change notifications.");}
+        }
+    }
+    void shareApp109(){
+        Intent share=new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder");
+        share.putExtra(Intent.EXTRA_TEXT,"Try 1MB Recorder by Hakunaa Labs — smooth screen recording under 1 MB.");
+        try{startActivity(Intent.createChooser(share,"Share App"));}
+        catch(RuntimeException unavailable){notice("No app found to share with.");}
     }
     void openFemilaa(){
         try{
