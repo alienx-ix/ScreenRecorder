@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.hakunaalabs.screenrecorder.prototype">
+    package="com.onemb.screenrecorder">
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <queries><package android:name="com.femilaa.app"/></queries>
-    <application android:name=".RecorderApp" android:label="1MB Recorder" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher"
+    <application android:name=".RecorderApp" android:label="1MB Screen Recorder" android:icon="@mipmap/launcher" android:roundIcon="@mipmap/launcher"
         android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/transfer" android:theme="@style/AppTheme" android:supportsRtl="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

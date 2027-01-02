@@ -1,3 +1,24 @@
+# 1MB Screen Recorder
+
+Smooth Android screen recording in an app under 1 MB — by Hakunaa Labs.
+
+- **Package:** `com.onemb.screenrecorder`
+- **Version:** 0.2.110 (versionCode 114)
+- **Modes:** Auto · Quality · Max · Custom (fresh open starts in Auto)
+- **Honest FPS:** real encoded frames only — no fake, repeated or interpolated frames
+- **Offline:** no network permission, no ads, no analytics; recordings stay on your device in `Movies / 1MB Screen Recorder`
+- **Crash recovery:** fragmented MP4 protection, on by default
+- **Size:** ~0.33 MB APK (manual `aapt2 + javac + d8` build, no heavy libraries)
+
+Build: `python3 build.py` (JDK 17 + Android SDK build-tools 35, targetSdk 36, minSdk 24).
+
+---
+
+## History
+
+Earlier version notes below are historical; package/name before v0.2.110 were
+`com.hakunaalabs.screenrecorder.prototype` / "1MB Recorder".
+
 # v0.2.64 • See [idle-tail candidate validation and limitations](V0264-VALIDATION.md).
 
 # v0.2.62 • See [current validation and package instructions](V0262-VALIDATION.md). Diagnostic wording only.
