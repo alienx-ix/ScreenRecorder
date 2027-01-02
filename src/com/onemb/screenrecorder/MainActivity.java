@@ -1727,7 +1727,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.113)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.114)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.113  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.114  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         // v0.2.111 (Alien): Profile exact approved image, same theme/style.
         // Help repeated row removed (Home headset keeps Help). Rate neutral
@@ -1791,15 +1791,15 @@ public final class MainActivity extends Activity {
         settingRow(group,SHIELD,WHITE,0xff2a3240,"Privacy Policy","",SUB,
             ()->legalSheet112("Privacy Policy",PRIVACY_112,"Open privacy website","https://alienx-ix.github.io/1MB-Screen-Recorder/privacy.html"),true);
         settingRow(group,INFO,WHITE,0xff2a3240,"Terms of Use","",SUB,
-            ()->legalSheet112("Terms of Use",TERMS_112,"Open Terms online","https://github.com/alienx-ix/1MB-Screen-Recorder/blob/main/TERMS.md"),true);
+            ()->legalSheet112("Terms of Use",TERMS_112,"Open Terms website","https://alienx-ix.github.io/1MB-Screen-Recorder/terms.html"),true);
         settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
         settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
-        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.113",SUB,
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.114",SUB,
             this::aboutSheet112,false);
     }
 
-    // v0.2.113 (Alien): full Privacy Policy, Terms of Use, proprietary
+    // v0.2.114 (Alien): full Privacy Policy, Terms of Use, proprietary
     // licence notice and professional About. Presentation/legal text only;
     // recording engine untouched. Support mail stays hidden in the UI.
     static final String PRIVACY_112=
@@ -1850,7 +1850,7 @@ public final class MainActivity extends Activity {
         LinearLayout content=sheet(title,"");
         TextView text=put(content,text(body,14,SUB,false),-1,-2,2,0);
         text.setLineSpacing(d(5),1);
-        // v0.2.113 (Alien): public website link inside Privacy/Terms/Licence.
+        // v0.2.114 (Alien): public website link inside Privacy/Terms/Licence.
         LinearLayout link=put(content,box(false),-1,50,20,0);
         link.setGravity(Gravity.CENTER);
         link.setBackground(shape(0xfff06455,16));
@@ -1885,7 +1885,7 @@ public final class MainActivity extends Activity {
         put(names,text("Smooth recording under 1 MB",13,SUB,false),-1,-2,3,0);
         LinearLayout info=settingGroup(content);
         aboutRow112(info,"Developer","Hakunaa Labs",true);
-        aboutRow112(info,"Version","0.2.113 (117)",true);
+        aboutRow112(info,"Version","0.2.114 (118)",true);
         aboutRow112(info,"Package","com.onemb.screenrecorder",true);
         aboutRow112(info,"Recordings","Movies / 1MB Screen Recorder",true);
         aboutRow112(info,"Privacy","Offline · No ads · No analytics",true);
@@ -1895,9 +1895,9 @@ public final class MainActivity extends Activity {
         settingRow(legal,SHIELD,WHITE,0xff2a3240,"Privacy Policy","",SUB,
             ()->legalSheet112("Privacy Policy",PRIVACY_112,"Open privacy website","https://alienx-ix.github.io/1MB-Screen-Recorder/privacy.html"),true);
         settingRow(legal,INFO,WHITE,0xff2a3240,"Terms of Use","",SUB,
-            ()->legalSheet112("Terms of Use",TERMS_112,"Open Terms online","https://github.com/alienx-ix/1MB-Screen-Recorder/blob/main/TERMS.md"),true);
+            ()->legalSheet112("Terms of Use",TERMS_112,"Open Terms website","https://alienx-ix.github.io/1MB-Screen-Recorder/terms.html"),true);
         settingRow(legal,LAB,WHITE,0xff2a3240,"Licence","Proprietary",SUB,
-            ()->legalSheet112("Licence",LICENCE_112,"Open Licence online","https://github.com/alienx-ix/1MB-Screen-Recorder/blob/main/LICENSE"),false);
+            ()->legalSheet112("Licence",LICENCE_112,"Open Licence website","https://alienx-ix.github.io/1MB-Screen-Recorder/licence.html"),false);
         TextView note=put(content,text("© 2027 Hakunaa Labs. All rights reserved.",12,DIM,false),-1,-2,16,0);
         note.setGravity(Gravity.CENTER);
     }

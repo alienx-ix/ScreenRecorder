@@ -34,7 +34,7 @@ be limited.
 ## Intellectual property
 
 The app, its name, icon and design are the property of Hakunaa Labs and
-are licensed, not sold, under the proprietary [LICENSE](LICENSE).
+are licensed, not sold, under the proprietary [Licence](https://alienx-ix.github.io/1MB-Screen-Recorder/licence.html) ([LICENSE](LICENSE)).
 
 ## Changes
 
