@@ -170,6 +170,22 @@ public final class MainActivity extends Activity {
         super.onCreate(b);
         boolean legacyRate=Profiles.legacyRateNotice944(this);
         settings=new Settings(this);
+        // v0.2.108 (Alien): a fresh app open always starts in Auto; the
+        // last-used mode is not restored. Only a fresh launch (no saved
+        // state) resets, so rotation/recreate keeps the selected mode,
+        // and an ongoing recording or late save is never disturbed.
+        // Custom values are preserved in manual.* before preset(AUTO)
+        // clears side/fps/codec, so tapping Custom restores them exact.
+        // changed() below saves mode935=AUTO, so RecorderService (which
+        // reloads Settings from prefs) also records in Auto.
+        if(b==null&&RecorderService.current==null&&!RecorderService.savingLate()
+                &&settings.mode!=AUTO){
+            if(settings.mode==CUSTOM)prefs(this).edit()
+                    .putInt("manual.side",settings.side)
+                    .putInt("manual.fps",settings.fps)
+                    .putInt("manual.codec",settings.codec).apply();
+            settings.preset(AUTO);
+        }
         screen=new Screen(this);
         if(b!=null){String from=b.getString("exportSource272");if(from!=null)exportSource=android.net.Uri.parse(from);requesting=b.getBoolean("request");shownNotif=b.getBoolean("notif");lightOnce=requesting&&b.getBoolean("lightOnce227");criticalOnce=lightOnce&&b.getBoolean("critical232");compatibleOnce256=requesting&&b.getBoolean("compatibleOnce256");}
         if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
@@ -1708,7 +1724,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.107)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Recorder support (v0.2.108)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1757,7 +1773,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.107  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.108  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         LinearLayout group=settingGroup(content);
         settingRow(group,FILES,WHITE,0xff2a3240,"Recorded Videos","",SUB,
@@ -1768,8 +1784,8 @@ public final class MainActivity extends Activity {
             "Recordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),true);
         settingRow(group,HEART,RED,0xff3a2226,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
-        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.107",SUB,()->sheet("1MB Recorder",
-            "Version 0.2.107  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LOGO,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.108",SUB,()->sheet("1MB Recorder",
+            "Version 0.2.108  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     void openFemilaa(){
         try{
