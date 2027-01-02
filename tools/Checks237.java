@@ -1,9 +1,9 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 
 import java.util.*;
 import android.content.Context;
 
-import static com.hakunaalabs.screenrecorder.studio.Profiles.*;
+import static com.onemb.screenrecorder.Profiles.*;
 class Checks237 {
     static int checks;
     static void check(boolean b,String name){

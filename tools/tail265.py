@@ -44,7 +44,7 @@ def exercise(d):
    anchor=False # original stays unchanged when candidate unavailable
    with open('packets','wb') as f:
     for i,p in enumerate(rows[:n]):f.write(struct.pack('>iiq',len(src[i]),int('K' in p['flags']),i*500000)+src[i])
-   run('java','-Dmime=video/'+mime,'com.hakunaalabs.screenrecorder.studio.Integration',end,mode,str(anchor).lower())
+   run('java','-Dmime=video/'+mime,'com.onemb.screenrecorder.Integration',end,mode,str(anchor).lower())
    out='sample.mp4';actual=packets(out)
    assert raw(out,actual)==src[:n]+([src[n-1]] if anchor else [])
    assert decoded(out)==orig[:n]+([orig[n-1]] if anchor else [])

@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.content.*;import java.util.*;
 public class Profiles255{
  static int checks;

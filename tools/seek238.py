@@ -10,7 +10,7 @@ def frames(f,seek=None):
  opts=[] if seek is None else ['-ss',str(seek/60)]
  tail=[] if seek is None else ['-frames:v','1']
  return [line.split(b',')[-1] for line in ff(*opts,'-i',f,'-an','-fps_mode','passthrough',*tail,'-f','framemd5','-').splitlines() if not line.startswith(b'#')]
-def java(*args):run('java','com.hakunaalabs.screenrecorder.studio.Fragment229Test',*args)
+def java(*args):run('java','com.onemb.screenrecorder.Fragment229Test',*args)
 def index(data):
  assert data[-8:]==b'\0\0\0\x08free'
  i=data.index(b'sidx')-4

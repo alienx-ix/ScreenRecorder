@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.nio.*;
 import java.nio.file.*;
 import java.io.*;

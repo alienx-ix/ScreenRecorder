@@ -42,6 +42,17 @@ final class IdleTail264 {
         boolean same(Picture p){return p!=null&&w==p.w&&h==p.h&&color.same(p.color)&&Arrays.deepEquals(yuv,p.yuv);}
     }
     // Only the explicit Gallery job has this guard. No polling in live capture.
+    // v0.2.111: clear skip reason for the manual Gallery copy. Recording
+    // logic is unchanged; this only names why a copy was not made.
+    static volatile String lastReason285="";
+    private static ClipStore fail285(String reason){lastReason285=reason;return null;}
+    static String reason285(Throwable failure){
+        String m=failure==null?"":String.valueOf(failure.getMessage());
+        if(m.contains("time limit"))return "Copy timed out after 2 minutes. Original unchanged.";
+        if(m.contains("device load"))return "Phone got hot or recording started, so the copy stopped. Let it cool and try again. Original unchanged.";
+        if(m.contains("HDR"))return "This video uses HDR, so a safe copy cannot be made. Original unchanged.";
+        return "Could not verify a playback copy. Original unchanged.";
+    }
     private static volatile Thread manualWorker;
     private static android.content.Context manualApp;
     private static long nextPoll;
@@ -355,6 +366,7 @@ final class IdleTail264 {
         if(ReadyPlan.heat(app)>=3)return "Let the phone cool before making a playback copy.";
         if(clip.bytes>0&&(clip.bytes>MAX_COPY||!Recovery.space(app,clip.bytes+LIMIT)))
             return "Free up space for another copy and try again.";
+        lastReason285="";
         long deadline=SystemClock.elapsedRealtime()+120000;
         ClipStore source=new ClipStore(app);source.uri=clip.uri;
         manualApp=app;nextPoll=0;manualWorker=Thread.currentThread();
@@ -375,23 +387,27 @@ final class IdleTail264 {
             if(last<0||end<=0)throw new IOException("Missing timing");
             if(end-last<GAP)return "No long still ending found. No copy created.";
             ClipStore copy=attempt285(source,null,last,end,count,true,deadline);
-            if(copy==null)return "Could not verify this copy. Check heat and free space. Original unchanged.";
+            if(copy==null)return lastReason285.isEmpty()?"Could not verify this copy. Original unchanged.":lastReason285;
             return "Playback copy saved in All. Original unchanged.";
         }finally{manualWorker=null;manualApp=null;}
     }
     private static ClipStore attempt285(ClipStore original,MovieSink mux,long last,long end,long samples,boolean lossless,long deadline)throws IOException{
         boolean separate=mux==null;
         Fragments movie=separate?null:mux.movie;
-        if(original.temporary||end-last<GAP||ReadyPlan.heat(original.context)>=3)return null;
-        if(movie==null){if(!lossless||(!separate&&mux.standard==null))return null;}
-        else if(movie.finalHold264<0||Math.abs(movie.index.end-end)>50000L)return null;
-        try{android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();original.context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);if(memory.lowMemory)return null;}catch(RuntimeException unavailable){return null;}
+        if(original.temporary)return fail285("This recording is still being saved. Try again in a moment. Original unchanged.");
+        if(end-last<GAP)return fail285("No long still ending found. No copy created. Original unchanged.");
+        if(ReadyPlan.heat(original.context)>=3)return fail285("Let the phone cool before making a playback copy. Original unchanged.");
+        if(movie==null){if(!lossless||(!separate&&mux.standard==null))return fail285("This video format cannot be copied safely. Original unchanged.");}
+        else if(movie.finalHold264<0||Math.abs(movie.index.end-end)>50000L)return fail285("The still ending could not be verified. Original unchanged.");
+        try{android.app.ActivityManager.MemoryInfo memory=new android.app.ActivityManager.MemoryInfo();original.context.getSystemService(android.app.ActivityManager.class).getMemoryInfo(memory);if(memory.lowMemory)return fail285("Phone memory is low. Close other apps and try again. Original unchanged.");}catch(RuntimeException unavailable){return fail285("Phone memory could not be checked. Try again. Original unchanged.");}
         if(movie!=null)end=movie.index.end;long anchor=end-1000;
         long lastPts=movie==null?last:Fragments.ticks(last,Fragments.UNIT)*Fragments.UNIT;
         ClipStore candidate=null;boolean published=false;
         try(ReadFile file=new ReadFile(original)){
             long size;try(FileInputStream in=file.stream()){size=in.getChannel().size();}
-            if(size<=0||size>MAX_COPY||!Recovery.space(original.context,size+LIMIT))return null;
+            if(size<=0)return fail285("This video file could not be read. Original unchanged.");
+            if(size>MAX_COPY)return fail285("This video is too large to copy safely. Original unchanged.");
+            if(!Recovery.space(original.context,size+LIMIT))return fail285("Free up space for another copy and try again. Original unchanged.");
             MediaExtractor e=file.extractor();MediaFormat format;byte[] packet=null;Picture finalPicture;
             boolean inBand=false;
             try{
@@ -427,7 +443,7 @@ final class IdleTail264 {
                 inBand=true;
             }
             time(deadline);
-            if(ReadyPlan.heat(original.context)>=3)return null;
+            if(ReadyPlan.heat(original.context)>=3)return fail285("Phone got hot, so the copy stopped. Let it cool and try again. Original unchanged.");
             // Pending originals remain recoverable if Android kills the process
             // during the optional copy. Never touch an unjournaled standard file.
             candidate=new ClipStore(original.context);candidate.candidate266=true;
@@ -462,13 +478,14 @@ final class IdleTail264 {
             }
             time(deadline);
             if(separate){
-                if(ReadyPlan.heat(original.context)>=3||RecorderService.current!=null||
-                    !verified.same(candidate.prepareSeal270(deadline-SystemClock.elapsedRealtime())))return null;
+                if(ReadyPlan.heat(original.context)>=3)return fail285("Phone got hot, so the copy stopped. Let it cool and try again. Original unchanged.");
+                if(RecorderService.current!=null)return fail285("Recording started, so the copy stopped. Try again after recording. Original unchanged.");
+                if(!verified.same(candidate.prepareSeal270(deadline-SystemClock.elapsedRealtime())))return fail285("The copy changed while checking, so it was not saved. Original unchanged.");
                 time(deadline);
                 candidate.publish();published=true;return candidate;
             }
             ClipStore result=candidate.commitReplacement270(original,verified,deadline-SystemClock.elapsedRealtime());published=true;return result;
-        }catch(RuntimeException|OutOfMemoryError failure){return null;}
+        }catch(RuntimeException|OutOfMemoryError failure){return fail285(reason285(failure));}
         finally{if(candidate!=null&&!published){
             if(original.replacementPending269){candidate.close();candidate.endSession();}
             else candidate.discard();

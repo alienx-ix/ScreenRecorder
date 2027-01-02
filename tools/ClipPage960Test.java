@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 public class ClipPage960Test {
     public static void main(String[] a){
         int cases=0;

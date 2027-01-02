@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 final class MovieSink extends android.media.MediaMuxer {
  long reorderHintUs;
  void idle(long now){}

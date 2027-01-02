@@ -1,7 +1,7 @@
 """Source-level Custom gate and navigation checks; physical UI not simulated."""
 from pathlib import Path
 import re
-src=Path(__file__).resolve().parents[1]/"app/src/main/java/com/hakunaalabs/screenrecorder/studio"
+src=Path(__file__).resolve().parents[1]/"src/com/onemb/screenrecorder"
 ui=(src/"MainActivity.java").read_text()
 def method(name):
     if name=="scheduleSetup":return ui.split("void scheduleSetup(boolean cooled)",1)[1].split("\n    }",1)[0]

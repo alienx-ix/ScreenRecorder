@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as t:
         for fast in (False,True):
             ff('-f','lavfi','-i','testsrc2=size=320x180:rate=30:duration=1','-f','lavfi','-i','sine=frequency=1000:sample_rate=48000:duration=1','-c:v',enc,'-threads',1,'-bf',0,*extra,'-tag:v',old,'-c:a','aac',*(['-movflags','+faststart'] if fast else []),'original.mp4')
             before=Path('original.mp4').read_bytes();shutil.copyfile('original.mp4','candidate.mp4')
-            java=['java','-cp',d,'com.hakunaalabs.screenrecorder.studio.FlatTagTest267']
+            java=['java','-cp',d,'com.onemb.screenrecorder.FlatTagTest267']
             run(*java,'candidate.mp4',str(codec=='hevc').lower(),'true')
             assert Path('original.mp4').read_bytes()==before
             assert packet_list('original.mp4')==packet_list('candidate.mp4')

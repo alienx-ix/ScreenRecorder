@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 o=$(mktemp -d)
 trap 'rm -rf "$o"' EXIT
-d=app/src/main/java/com/hakunaalabs/screenrecorder/studio
+d=src/com/onemb/screenrecorder
 cat >"$o/Context.java" <<'JAVA'
 package android.content;
 public class Context { public <T> T getSystemService(Class<T> c){try{return c.getDeclaredConstructor().newInstance();}catch(Exception e){throw new RuntimeException(e);}} }
@@ -22,7 +22,7 @@ echo 'package android.os; public class Environment{public static java.io.File ge
 echo 'package android.os; public class StatFs{public StatFs(String s){} public long getAvailableBytes(){return Long.MAX_VALUE;}}' >"$o/StatFs.java"
 echo 'package android.os; public class SystemClock{public static long t;public static long elapsedRealtime(){return t;}}' >"$o/SystemClock.java"
 cat >"$o/LaunchTest.java" <<'JAVA'
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.content.Context;
 import java.util.*;
 class ClipStore{static boolean mounted(){return true;}}
@@ -86,4 +86,4 @@ class LaunchTest extends Profiles{
 }
 JAVA
 javac -d "$o" "$o"/*.java "$d"/{ReadyPlan,Policy,PresetPreview249}.java
-java -cp "$o" com.hakunaalabs.screenrecorder.studio.LaunchTest
+java -cp "$o" com.onemb.screenrecorder.LaunchTest

@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.*;
 public class Jitter252 {
  public static void main(String[] args){

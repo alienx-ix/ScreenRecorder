@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ff('-i','reference.mp4','-map','0:v','-vf',f'select=eq(n\\,{2*rate-1})','-frames:v',1,'-pix_fmt',pix,'-f','rawvideo','last.yuv')
         # Exact production Color267.iso maps Android SDR-video (3) to ISO transfer 1.
         iso={1:1,4:6,6:9}[standard]
-        print(run('java','-cp',d,'com.hakunaalabs.screenrecorder.studio.StillTest268',w,h,codec,rangeval,iso).decode().strip())
+        print(run('java','-cp',d,'com.onemb.screenrecorder.StillTest268',w,h,codec,rangeval,iso).decode().strip())
         source=Path('reference.mp4'); rows=json.loads(run('ffprobe','-v','error','-show_packets','-of','json',source))['packets'];packet=Path(codec+'.packet').read_bytes();offset=source.stat().st_size
         with source.open('ab') as f:f.write(packet)
         with open('samples.tsv','w') as f:
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 if p>=0: print(x['pos'],x['size'],p,int('K'in x['flags']),x['stream_index'],p//1000,sep='\t',file=f)
             print(offset,len(packet),57649000,1,0,57649,sep='\t',file=f)
         try:
-            run('java',f'-Dw={w}',f'-Dh={h}',f'-Dfps={rate}',f'-Dstandard={standard}',f'-Drange={rangeval}','-cp',d,'com.hakunaalabs.screenrecorder.studio.TailFile264Test',codec,'audio')
+            run('java',f'-Dw={w}',f'-Dh={h}',f'-Dfps={rate}',f'-Dstandard={standard}',f'-Drange={rangeval}','-cp',d,'com.onemb.screenrecorder.TailFile264Test',codec,'audio')
         except sp.CalledProcessError:
             raise
         orig,cand=inspect('original.mp4'),inspect('candidate.mp4');assert len(orig[0])==2*rate and orig[0]==cand[0][:-1] and orig[1]==cand[1]

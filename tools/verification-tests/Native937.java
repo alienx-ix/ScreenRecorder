@@ -1,6 +1,6 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.*;
-import static com.hakunaalabs.screenrecorder.studio.Global934.*;
+import static com.onemb.screenrecorder.Global934.*;
 public class Native937 {
  static int n;
  static void ok(boolean b){if(!b)throw new AssertionError("Native937 "+n);n++;}

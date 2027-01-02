@@ -5,7 +5,7 @@ src=Path(__file__).resolve().parents[1]
 def run(*a):return subprocess.check_output([str(x) for x in a])
 def probe(p):
  return json.loads(run('ffprobe','-v','error','-show_packets','-show_streams','-of','json',p))
-def mux(*args):run('java','com.hakunaalabs.screenrecorder.studio.Reorder241',*args)
+def mux(*args):run('java','com.onemb.screenrecorder.Reorder241',*args)
 with tempfile.TemporaryDirectory() as tmp:
  os.chdir(tmp)
  run('javac','-d','.',next((src/'app/src/main').rglob('Fragments.java')),src/'tools/Reorder241.java')

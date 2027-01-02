@@ -4,7 +4,7 @@ import tempfile, subprocess
 src = next(Path('app/src/main').rglob('Profiles.java'))
 p = src.read_text()
 logic = p[p.index('    static long pressureStamp('):p.index('    static final class Choice extends')]
-test = """package com.hakunaalabs.screenrecorder.studio;
+test = """package com.onemb.screenrecorder;
 class Probe236 {
  static final int AUTO=0, QUALITY=1, MAX=2, CUSTOM=3;
  static class Settings {
@@ -54,4 +54,4 @@ with tempfile.TemporaryDirectory() as tmp:
     unit=Path(tmp)/'Probe236.java'
     unit.write_text(test)
     subprocess.run(['javac','-d',tmp,src.with_name('Policy.java'),unit],check=True)
-    subprocess.run(['java','-cp',tmp,'com.hakunaalabs.screenrecorder.studio.Probe236'],check=True)
+    subprocess.run(['java','-cp',tmp,'com.onemb.screenrecorder.Probe236'],check=True)

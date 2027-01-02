@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 public final class DisplayStatusTest {
     static int count;
     static void eq(String expected,String value) {

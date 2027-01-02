@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as td:
   for color in ('0','1'):
    b=[]
    for tag in ['old','new']:
-    subprocess.run(['java','-cp',str(p/tag),'com.hakunaalabs.screenrecorder.studio.Color240',codec,'1',color],check=True)
+    subprocess.run(['java','-cp',str(p/tag),'com.onemb.screenrecorder.Color240',codec,'1',color],check=True)
     b.append(Path('generated.mp4').read_bytes())
    assert len(b[0])==len(b[1]),(codec,color,len(b[0]),len(b[1]))
    at=struct.unpack_from('>I',b[1],56)[0];base=at-65536;allowed=set(range(40,48))|set(range(68,72))|set(range(base+112,base+124))
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory() as td:
    assert differences<=allowed,(codec,color,sorted(differences-allowed)[:10])
    assert b[0][at:]==b[1][at:]
    Path('legacy-with-audio.mp4').write_bytes(b[0])
-   subprocess.run(['java','-cp',str(p/'new'),'com.hakunaalabs.screenrecorder.studio.Color240','repair','legacy-with-audio.mp4'],check=True)
+   subprocess.run(['java','-cp',str(p/'new'),'com.onemb.screenrecorder.Color240','repair','legacy-with-audio.mp4'],check=True)
    assert Path('legacy-with-audio.mp4').read_bytes()==b[0]
    print('PASS valid legacy',codec,'AAC, color',color,'repair byte-identical',flush=True)
    print('PASS payload and all fragments byte-identical vs v0.2.49',codec,'color',color,'only initialization guard differs',len(differences),'bytes',flush=True)

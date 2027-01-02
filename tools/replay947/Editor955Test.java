@@ -1,7 +1,7 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.*;
-import static com.hakunaalabs.screenrecorder.studio.CustomEditor955.*;
-import static com.hakunaalabs.screenrecorder.studio.CustomMatrix950.*;
+import static com.onemb.screenrecorder.CustomEditor955.*;
+import static com.onemb.screenrecorder.CustomMatrix950.*;
 public class Editor955Test {
     static int count;
     static void expect(boolean b){if(!b)throw new AssertionError("Failed "+count);count++;}

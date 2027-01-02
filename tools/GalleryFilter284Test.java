@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.prototype;
+package com.onemb.screenrecorder;
 import java.util.*;
 final class GalleryFilter284Test {
  static int assertions;

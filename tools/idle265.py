@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile,subprocess as sp
 base=Path(__file__).resolve().parent
 src=next((base.parent/'app/src/main').rglob('Writer.java')).parent
-code="""package com.hakunaalabs.screenrecorder.studio;
+code="""package com.onemb.screenrecorder;
 import java.nio.*;import android.media.*;
 class Idle265Test {
  static int checks;
@@ -55,4 +55,4 @@ with tempfile.TemporaryDirectory() as temp:
  files.remove(m);mock=d/'MediaMuxer.java'
  mock.write_text(m.read_text().replace('b.get(0)!=(byte)55','(b.get(0)!=(byte)55 && b.getInt(0)!=1)').replace('public boolean failStop,allowVideoReorder;', 'public boolean failStop,allowVideoReorder=true;'))
  sp.run(['javac','-d',d,src/'Policy.java',src/'Writer.java',src/'ReplayLog.java',f,mock,*files],check=True)
- sp.run(['java','-cp',d,'com.hakunaalabs.screenrecorder.studio.Idle265Test'],check=True,timeout=20)
+ sp.run(['java','-cp',d,'com.onemb.screenrecorder.Idle265Test'],check=True,timeout=20)

@@ -4,9 +4,9 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parent.parent
-package = "com.hakunaalabs.screenrecorder.studio"
+package = "com.onemb.screenrecorder"
 relative = Path(*package.split("."))
-main = root / "app/src/main/java" / relative
+main = root / "src" / relative
 test = root / "app/src/test/java" / relative
 sources = [main / "Policy.java", main / "Writer.java", main / "ReplayLog.java", test / "PolicyTest.java"]
 sources.append(root / "tools/verification-tests/HdMatrix.java")

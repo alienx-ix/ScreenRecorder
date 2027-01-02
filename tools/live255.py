@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile,subprocess
 root=Path(__file__).resolve().parents[1]; src=next((root/'app/src/main').rglob('RecorderService.java'));s=src.read_text()
 i=s.index('    private String compatibleNote256(');j=s.index('    private void capture(){',i);method=s[i:j]
-code=r'''package com.hakunaalabs.screenrecorder.studio;
+code=r'''package com.onemb.screenrecorder;
 import java.util.*;import java.io.*;
 class Live255 {
  static int assertions;
@@ -182,4 +182,4 @@ print("PASS actual first-frame/one-projection/retirement source integration")
 with tempfile.TemporaryDirectory() as t:
  f=Path(t)/'Live255.java';f.write_text(code)
  subprocess.run(['javac','-d',t,str(src.parent/'Policy.java'),str(f)],check=True)
- subprocess.run(['java','-cp',t,'com.hakunaalabs.screenrecorder.studio.Live255'],check=True)
+ subprocess.run(['java','-cp',t,'com.onemb.screenrecorder.Live255'],check=True)

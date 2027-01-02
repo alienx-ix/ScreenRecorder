@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.content.Context;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;

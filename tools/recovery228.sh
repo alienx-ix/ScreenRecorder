@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 base="$(cd "$(dirname "$0")"/.. && pwd)"
-src="$base/app/src/main/java/com/hakunaalabs/screenrecorder/studio"
+src="$base/src/com/onemb/screenrecorder"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -12,9 +12,9 @@ for type in h264 hevc;do
     ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=60 -frames:v 120 "${enc[@]}" -threads 2 -preset ultrafast -bf 0 -f "$type" input
     ffprobe -v error -f "$type" -show_entries packet=size -of csv=p=0 input > sizes
     rc=0
-    java com.hakunaalabs.screenrecorder.studio.Replay228Test crash || rc=$?
+    java com.onemb.screenrecorder.Replay228Test crash || rc=$?
     test "$rc" = 19
-    java com.hakunaalabs.screenrecorder.studio.Replay228Test "$type"
+    java com.onemb.screenrecorder.Replay228Test "$type"
     cmp input replayed
     ffmpeg -loglevel error -y -f "$type" -r 60 -i replayed -c copy output.mp4
     ffmpeg -loglevel error -xerror -i output.mp4 -f null -

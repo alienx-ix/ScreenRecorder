@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as td:
   for color in ('0','1'):
    b=[]
    for tag in ['old','new']:
-    subprocess.run(['java','-cp',str(p/tag),'com.hakunaalabs.screenrecorder.studio.Color240',codec,'1',color],check=True)
+    subprocess.run(['java','-cp',str(p/tag),'com.onemb.screenrecorder.Color240',codec,'1',color],check=True)
     b.append(Path('generated.mp4').read_bytes())
    assert b[0]==b[1],(codec,color,len(b[0]),len(b[1]))
    print('PASS byte-identical normal/no-B',codec,'color',color,'sha256',hashlib.sha256(b[0]).hexdigest(),flush=True)

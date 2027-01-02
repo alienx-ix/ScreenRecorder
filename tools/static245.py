@@ -22,7 +22,7 @@ def chunks(b):
 def durations(p):
  b=Path(p).read_bytes()
  return [struct.unpack_from('>I',b,i)[0] for i in chunks(b)]
-def java(*args):run('java','-cp','.', 'com.hakunaalabs.screenrecorder.studio.Reorder241',*args)
+def java(*args):run('java','-cp','.', 'com.onemb.screenrecorder.Reorder241',*args)
 with tempfile.TemporaryDirectory() as d:
  os.chdir(d)
  src=next((root/'app/src/main').rglob('Fragments.java'))

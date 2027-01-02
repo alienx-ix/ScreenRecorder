@@ -117,7 +117,7 @@ with TemporaryDirectory() as td:
  mock('media','MediaMuxer','''public class MediaMuxer{public static class OutputFormat{public static int MUXER_OUTPUT_MPEG_4;}public MediaMuxer(java.io.FileDescriptor d,int t){}public MediaMuxer(String p,int t){}}''')
  mock('media','MediaMetadataRetriever','''public class MediaMetadataRetriever{public static int METADATA_KEY_DURATION,METADATA_KEY_VIDEO_WIDTH,METADATA_KEY_VIDEO_HEIGHT,METADATA_KEY_VIDEO_ROTATION,METADATA_KEY_BITRATE;public void setDataSource(android.content.Context c,android.net.Uri u){}public void setDataSource(String p){}public String extractMetadata(int k){return "0";}public void release(){}}''')
  mock('media','MediaScannerConnection','public class MediaScannerConnection{public static void scanFile(android.content.Context c,String[] p,String[] m,Object l){}}')
- (d/'Pending240Test.java').write_text('''package com.hakunaalabs.screenrecorder.studio;
+ (d/'Pending240Test.java').write_text('''package com.onemb.screenrecorder;
  import android.content.*;import android.os.*;import android.net.*;import java.io.*;import java.util.*;
  class Profiles{static SharedPreferences prefs(Context c){return c.prefs;}}
  class MovieSink{static final String PREFIX="fragment229.";MovieSink(ClipStore s,int f){}}
@@ -371,4 +371,4 @@ with TemporaryDirectory() as td:
  }
  ''')
  sp.run(['javac','-d','.',*map(str,d.glob('*.java'))],check=True,cwd=td)
- sp.run(['java','com.hakunaalabs.screenrecorder.studio.Pending240Test'],check=True,cwd=td)
+ sp.run(['java','com.onemb.screenrecorder.Pending240Test'],check=True,cwd=td)

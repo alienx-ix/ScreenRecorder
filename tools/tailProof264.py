@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
     t=round(float(p['pts_time'])*1e6)
     if t>=0:print(p['pos'],p['size'],t,int('K'in p['flags']),p['stream_index'],t//1000,sep='\t',file=f)
    print(offset,len(anchor),57649000,1,0,57649,sep='\t',file=f)
-  print(run('java','-cp',d,'com.hakunaalabs.screenrecorder.studio.TailFile264Test',codec,*(['audio'] if audio else [])).decode().strip())
+  print(run('java','-cp',d,'com.onemb.screenrecorder.TailFile264Test',codec,*(['audio'] if audio else [])).decode().strip())
   a,b=packets('original.mp4'),packets('candidate.mp4');assert len(a[0])==60 and a[0]==b[0][:-1] and a[1]==b[1]
   h=hashes('original.mp4');assert hashes('candidate.mp4')==h+[h[-1]]
   for t in (10,30,55,57):

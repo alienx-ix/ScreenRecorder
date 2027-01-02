@@ -36,7 +36,7 @@ def decode_ranges(path):
    prev[track]=base+span
    count+=1
  return count,dict(overlap),dict(worst)
-def jav(*args):subprocess.run(['java','-cp','classes','com.hakunaalabs.screenrecorder.studio.Reorder241',*args],check=True)
+def jav(*args):subprocess.run(['java','-cp','classes','com.onemb.screenrecorder.Reorder241',*args],check=True)
 rng=random.Random(241)
 failures=[]
 with tempfile.TemporaryDirectory() as tmp:
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
   for ratio in (.25,.5,.75,.95):
    cut=int(len(data)*ratio);Path('cut.mp4').write_bytes(data[:cut])
    if cut<72:continue
-   n=int(run('java','-cp','classes','com.hakunaalabs.screenrecorder.studio.ShortRepairAudit','cut.mp4').strip())
+   n=int(run('java','-cp','classes','com.onemb.screenrecorder.ShortRepairAudit','cut.mp4').strip())
    expected_count=sum(x<=cut for x in mdat_ends)
    if n!=expected_count:errors.append(('recovery complete fragments',ratio,n,expected_count))
    if n==0:continue

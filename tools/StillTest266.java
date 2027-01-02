@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.nio.*;import java.nio.file.*;
 public class StillTest266{
  public static void main(String[] a)throws Exception{

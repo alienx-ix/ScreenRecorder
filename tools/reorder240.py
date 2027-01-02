@@ -20,7 +20,7 @@ def colr(f):
  b=Path(f).read_bytes();tag=b.find(b'colrnclx')
  return None if tag<0 else struct.unpack_from('>HHHB',b,tag+8)
 def jav(*args):
- subprocess.run(['java','com.hakunaalabs.screenrecorder.studio.Color240',*args],check=True)
+ subprocess.run(['java','com.onemb.screenrecorder.Color240',*args],check=True)
 with tempfile.TemporaryDirectory() as wd:
  os.chdir(wd)
  subprocess.run(['javac','-d','.',str(src),str(root/'Color240.java')],check=True)

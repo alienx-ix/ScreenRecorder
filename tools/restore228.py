@@ -41,7 +41,7 @@ with TemporaryDirectory() as td:
  public android.database.Cursor query(Object... o){return new android.database.Cursor();}
  public Context openFileDescriptor(Object...o){return this;}
  public java.io.FileDescriptor getFileDescriptor(){return null;}''')
- (d/'Restore.java').write_text("""package com.hakunaalabs.screenrecorder.studio;
+ (d/'Restore.java').write_text("""package com.onemb.screenrecorder;
  import android.content.*;import android.os.*;import android.media.*;import java.io.*;import java.nio.*;
  class Fragments {interface Progress {void scanned(long bytes,long total)throws IOException;}}
  class MovieSink { static int[] recover(Context c,Fragments.Progress p){return new int[2];} }
@@ -100,4 +100,4 @@ with TemporaryDirectory() as td:
  System.out.println("PASS Recovery.Session and restore, mocked Android APIs, CSD, 25+25 samples, timestamps, rotation, low storage and failed publish retries, cleanup");
  }}""")
  sp.run(['javac','-d','.',*map(str,d.glob('*.java'))],cwd=d,check=True)
- sp.run(['java','com.hakunaalabs.screenrecorder.studio.Restore'],cwd=d,check=True)
+ sp.run(['java','com.onemb.screenrecorder.Restore'],cwd=d,check=True)

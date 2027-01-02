@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.media.*;
 import java.nio.ByteBuffer;
 import java.io.IOException;

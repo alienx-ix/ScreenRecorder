@@ -8,7 +8,7 @@ with tempfile.TemporaryDirectory() as tmp:
   size=w*h*3//2
   raw=random.Random(w+h).randbytes(size) if w!=640 else bytes(size)
   Path('last.yuv').write_bytes(raw)
-  sp.run(['java','com.hakunaalabs.screenrecorder.studio.StillTest266',str(w),str(h)],check=True)
+  sp.run(['java','com.onemb.screenrecorder.StillTest266',str(w),str(h)],check=True)
   for codec in ('h264','hevc'):
    y=sp.check_output(['ffmpeg','-v','error','-xerror','-threads','1','-f',codec,'-i',codec+'.annex','-f','rawvideo','-'])
    assert y==raw,(w,h,codec,len(y),len(raw))

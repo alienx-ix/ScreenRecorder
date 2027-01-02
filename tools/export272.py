@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as td:
   s.st_ino=((Number)Files.getAttribute(p,"unix:ino")).longValue();return s;
  }
  }''')
- put('ExportTest','''package com.hakunaalabs.screenrecorder.studio;import android.net.Uri;import android.content.Context;import java.io.*;import java.nio.file.*;import java.util.*;
+ put('ExportTest','''package com.onemb.screenrecorder;import android.net.Uri;import android.content.Context;import java.io.*;import java.nio.file.*;import java.util.*;
  public class ExportTest{
  static void reject(Context c,Uri a,Uri b)throws Exception{try{GalleryExport272.copy(c,a,b);throw new AssertionError("unsafe accepted");}catch(IOException expected){}}
  public static void main(String[] args)throws Exception{
@@ -58,4 +58,4 @@ with tempfile.TemporaryDirectory() as td:
  }
  }''')
  sp.run(['javac','-d',td,*map(str,d.glob('*.java'))],check=True)
- sp.run(['java','-cp',td,'com.hakunaalabs.screenrecorder.studio.ExportTest',td],check=True)
+ sp.run(['java','-cp',td,'com.onemb.screenrecorder.ExportTest',td],check=True)

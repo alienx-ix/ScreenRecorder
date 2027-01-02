@@ -14,4 +14,4 @@ with tempfile.TemporaryDirectory() as td:
    cmd+=[str(p)];sp.run(cmd,check=True)
    probe=sp.check_output(['ffprobe','-v','error','-select_streams','v:0','-count_packets','-show_entries','stream=nb_read_packets','-of','json',str(p)])
    count=json.loads(probe)['streams'][0]['nb_read_packets']
-   sp.run(['java','-cp',td,'com.hakunaalabs.screenrecorder.studio.Mp4Facts272Test',str(p),count],check=True)
+   sp.run(['java','-cp',td,'com.onemb.screenrecorder.Mp4Facts272Test',str(p),count],check=True)

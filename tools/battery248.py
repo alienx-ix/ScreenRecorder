@@ -2,7 +2,7 @@
 from pathlib import Path
 import tempfile, subprocess
 root=Path(__file__).resolve().parents[1]
-src=root/'app/src/main/java/com/hakunaalabs/screenrecorder/studio'
+src=root/'src/com/onemb/screenrecorder'
 ui=(src/'MainActivity.java').read_text()
 battery=(src/'BatteryReliability.java').read_text()
 manifest=(root/'app/src/main/AndroidManifest.xml').read_text()
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
  public java.util.ArrayList<android.content.Intent> tries=new java.util.ArrayList<>();public java.util.HashSet<String> rejected=new java.util.HashSet<>();
  public void startActivity(android.content.Intent i){tries.add(i);if(rejected.contains(i.action))throw new IllegalStateException("unavailable");}
  }''')
- write('Battery248Test.java','''package com.hakunaalabs.screenrecorder.studio;
+ write('Battery248Test.java','''package com.onemb.screenrecorder;
  import android.app.Activity;import android.os.Build;import android.provider.Settings;
  public class Battery248Test{
  static int checks;static void ck(boolean b,String m){checks++;if(!b)throw new AssertionError(m);}
@@ -82,4 +82,4 @@ with tempfile.TemporaryDirectory() as tmp:
  }''')
  files=[str(p) for p in d.rglob('*.java')]
  subprocess.run(['javac','-d',str(d),str(src/'BatteryReliability.java'),*files],check=True)
- subprocess.run(['java','-cp',str(d),'com.hakunaalabs.screenrecorder.studio.Battery248Test'],check=True)
+ subprocess.run(['java','-cp',str(d),'com.onemb.screenrecorder.Battery248Test'],check=True)

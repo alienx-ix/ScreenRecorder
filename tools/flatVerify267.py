@@ -55,19 +55,19 @@ with tempfile.TemporaryDirectory() as t:
  public void stop(){if(fault==4)throw new IllegalStateException("stop");started=false;if(fault==5)f.f.get(0).v.put("rotation-degrees",0);}
  public void release(){}
  }''')
- put('TestContext','''package com.hakunaalabs.screenrecorder.studio; class TestContext { <T>T getSystemService(Class<T> c){return c.cast(new android.app.ActivityManager());} }''')
- put('ClipStore','''package com.hakunaalabs.screenrecorder.studio;import android.media.*;import java.io.*;
+ put('TestContext','''package com.onemb.screenrecorder; class TestContext { <T>T getSystemService(Class<T> c){return c.cast(new android.app.ActivityManager());} }''')
+ put('ClipStore','''package com.onemb.screenrecorder;import android.media.*;import java.io.*;
  class ClipStore {
  static ClipStore latest;final TestContext context;boolean temporary,published,discarded,isCandidate;MediaExtractor.FileData data=new MediaExtractor.FileData();File path;
  ClipStore(TestContext c)throws IOException{context=c;isCandidate=true;latest=this;path=File.createTempFile("idle266",".mp4");try(FileOutputStream o=new FileOutputStream(path)){o.write(new byte[32]);}}
  MediaMuxer open(){return new MediaMuxer(data);}void publish()throws IOException{if(MediaMuxer.fault==8)throw new IOException("publish");published=true;}
  void discard(){discarded=true;path.delete();}
  }''')
- put('ReadyPlan','package com.hakunaalabs.screenrecorder.studio; class ReadyPlan { static int heat(TestContext c){return 1;} }')
- put('Recovery','package com.hakunaalabs.screenrecorder.studio; class Recovery { static boolean space(TestContext c,long n){return true;} }')
- put('Fragments','package com.hakunaalabs.screenrecorder.studio; class Fragments { static int get(byte[] a,int p){return java.nio.ByteBuffer.wrap(a).getInt(p);} }')
- put('MovieSink','package com.hakunaalabs.screenrecorder.studio; class MovieSink { static byte[] bytes(android.media.MediaFormat f,int i){return (byte[])f.v.get("csd-"+i);} }')
- put('IdleTail264','''package com.hakunaalabs.screenrecorder.studio;import java.io.*;import android.media.*;
+ put('ReadyPlan','package com.onemb.screenrecorder; class ReadyPlan { static int heat(TestContext c){return 1;} }')
+ put('Recovery','package com.onemb.screenrecorder; class Recovery { static boolean space(TestContext c,long n){return true;} }')
+ put('Fragments','package com.onemb.screenrecorder; class Fragments { static int get(byte[] a,int p){return java.nio.ByteBuffer.wrap(a).getInt(p);} }')
+ put('MovieSink','package com.onemb.screenrecorder; class MovieSink { static byte[] bytes(android.media.MediaFormat f,int i){return (byte[])f.v.get("csd-"+i);} }')
+ put('IdleTail264','''package com.onemb.screenrecorder;import java.io.*;import android.media.*;
  class IdleTail264 {
  static final int LIMIT=16384;static final long GAP=1500000,MAX_COPY=256L<<20;
  static class ReadFile implements Closeable {final ClipStore store;ReadFile(ClipStore s){store=s;}MediaExtractor extractor(){return new MediaExtractor(store.data);}FileInputStream stream()throws IOException{return new FileInputStream(store.path);}public void close(){}}
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as t:
   return new byte[]{0,0,0,2,(byte)(f.getString("mime").equals("video/hevc")?38:101),9};
  }
  }''')
- put('FlatAudit','package com.hakunaalabs.screenrecorder.studio;import android.media.*;import java.io.*;import java.nio.*;import java.util.*;class FlatAudit{'+methods+"""
+ put('FlatAudit','package com.onemb.screenrecorder;import android.media.*;import java.io.*;import java.nio.*;import java.util.*;class FlatAudit{'+methods+"""
  static int videoTrack(MediaExtractor e){return 0;}
  static void time(long d){}
  static final class ReadFile {final MediaExtractor.FileData f;ReadFile(MediaExtractor.FileData f){this.f=f;}MediaExtractor extractor(){return new MediaExtractor(f);}}
@@ -121,4 +121,4 @@ with tempfile.TemporaryDirectory() as t:
  }
  }""")
  sp.run(['javac','-d',t,*map(str,d.glob('*.java'))],check=True)
- sp.run(['java','-cp',t,'com.hakunaalabs.screenrecorder.studio.FlatAudit'],check=True)
+ sp.run(['java','-cp',t,'com.onemb.screenrecorder.FlatAudit'],check=True)

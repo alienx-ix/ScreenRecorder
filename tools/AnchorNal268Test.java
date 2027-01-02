@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.*;
 class AnchorNal268Test {
  static void check(boolean b){if(!b)throw new AssertionError();}

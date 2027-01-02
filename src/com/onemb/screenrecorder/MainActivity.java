@@ -272,7 +272,7 @@ public final class MainActivity extends Activity {
         
         LinearLayout brand=put(header,box(true),0,-2,0,1);
         TextView title=add(brand,text("1MB Screen Recorder",21,WHITE,true),-1,-2);
-        title.setSingleLine(true); // v0.2.110 longer name: shrink, never cut
+        title.setSingleLine(true); // v0.2.111 longer name: shrink, never cut
         if(android.os.Build.VERSION.SDK_INT>=26)
             title.setAutoSizeTextTypeUniformWithConfiguration(15,21,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         title.setLetterSpacing(-.025f);
@@ -586,11 +586,12 @@ public final class MainActivity extends Activity {
                     ". "+deviceWarningText+" Tap for device details.");
         }
     }
-    void statRow(LinearLayout p,String label,String value){
+    TextView statRow(LinearLayout p,String label,String value){
         LinearLayout r=row(p,42);
         put(r,text(label,14,SUB,false),0,-2,0,1);
         TextView data=put(r,text(value,14,WHITE,true),0,-2,0,1);
         data.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        return data;
     }
     void deviceSheet(){
         if(device==null){notice("Checking device…");return;}
@@ -1726,7 +1727,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.110)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.111)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1775,9 +1776,9 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.110  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.111  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
-        // v0.2.110 (Alien): Profile exact approved image, same theme/style.
+        // v0.2.111 (Alien): Profile exact approved image, same theme/style.
         // Help repeated row removed (Home headset keeps Help). Rate neutral
         // star no red; About sparkle lab icon, no app icon.
         LinearLayout group=settingGroup(content);
@@ -1792,8 +1793,8 @@ public final class MainActivity extends Activity {
         settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
         settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
-        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.110",SUB,()->sheet("1MB Screen Recorder",
-            "Version 0.2.110  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Screen Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.111",SUB,()->sheet("1MB Screen Recorder",
+            "Version 0.2.111  ·  Hakunaa Labs\n\nRecordings stay on your device in Movies / 1MB Screen Recorder. The app has no network permission.\n\nPause or stop from the notification. Protected content may appear blank."),false);
     }
     boolean notificationsOn109(){
         boolean enabled=getSystemService(NotificationManager.class).areNotificationsEnabled();
@@ -2507,13 +2508,38 @@ public final class MainActivity extends Activity {
         GalleryMedia272.Info info=mediaCache.get(mediaKey(clip));
         LinearLayout p=sheet("Recording details","");
         statRow(p,"Name",displayName277(clip));statRow(p,"Stored file",clip.name);
-        statRow(p,"Duration",RecorderService.time(info!=null&&info.durationMs>0?info.durationMs/1000:clip.seconds));
+        TextView durationRow=statRow(p,"Duration",RecorderService.time(info!=null&&info.durationMs>0?info.durationMs/1000:clip.seconds));
         statRow(p,"File size",HomeScreen271.bytes(clip.bytes));
-        statRow(p,"Resolution",info==null?"Checking…":info.quality());
-        statRow(p,"Average file FPS",info==null?"Checking…":info.fps());
+        TextView resolutionRow=statRow(p,"Resolution",info==null?"Checking…":info.quality());
+        TextView fpsRow=statRow(p,"Average file FPS",info==null?"Checking…":info.fps());
         statRow(p,"Location","Movies / 1MB Screen Recorder");
-        if(info!=null&&info.samples>0)statRow(p,"Video samples",""+info.samples);
+        TextView samplesRow=statRow(p,"Video samples",info!=null&&info.samples>0?""+info.samples:"—");
         if(clip.name.equals(prefs(this).getString("savedName",prefs(this).getString("lastName",""))))option(p,"Session report","",this::savedReport);
+        if(info!=null)return;
+        // v0.2.111: Details must never sit on Checking… forever. Load the
+        // facts if the card had not cached them yet, and after 4 seconds
+        // show Unavailable instead (reopening Details retries).
+        final boolean[] settled={false};
+        Runnable timeout=()->{
+            if(settled[0]||isDestroyed())return;settled[0]=true;
+            resolutionRow.setText("Unavailable");fpsRow.setText("Unavailable");
+        };
+        ui.postDelayed(timeout,4000);
+        final Context app=getApplicationContext();final String key=mediaKey(clip);
+        try{io.execute(()->{
+            GalleryMedia272.Info got;
+            try{got=GalleryMedia272.read(app,clip.uri,clip.durationMillis,new CancellationSignal());}
+            catch(RuntimeException|OutOfMemoryError unavailable){got=null;}
+            final GalleryMedia272.Info loaded=got;
+            ui.post(()->{
+                if(settled[0]||isDestroyed())return;settled[0]=true;ui.removeCallbacks(timeout);
+                if(loaded==null){resolutionRow.setText("Unavailable");fpsRow.setText("Unavailable");return;}
+                mediaCache.put(key,loaded);
+                if(loaded.durationMs>0)durationRow.setText(RecorderService.time(loaded.durationMs/1000));
+                resolutionRow.setText(loaded.quality());fpsRow.setText(loaded.fps());
+                if(loaded.samples>0)samplesRow.setText(""+loaded.samples);
+            });
+        });}catch(RuntimeException unavailable){ui.removeCallbacks(timeout);timeout.run();}
     }
     void saveAs(ClipStore.Clip clip){
         if(GalleryExport272.busy.get()){notice("A copy is already being saved.");return;}
@@ -2549,7 +2575,7 @@ public final class MainActivity extends Activity {
             Thread worker=new Thread(()->{
                 String message;
                 try{message=IdleTail264.seekCopy285(app,clip);}
-                catch(Exception|OutOfMemoryError failure){message="Could not verify a playback copy. Original unchanged.";}
+                catch(Exception|OutOfMemoryError failure){message=IdleTail264.reason285(failure);}
                 finally{GalleryExport272.busy.set(false);}
                 String result=message;
                 ui.post(()->{

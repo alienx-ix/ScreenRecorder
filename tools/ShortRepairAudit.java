@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.io.*;
 public class ShortRepairAudit {
  public static void main(String[] args)throws Exception {

@@ -36,7 +36,7 @@ def decode_ranges(path):
    prev[track]=base+span
    count+=1
  return count,dict(overlap),dict(worst)
-def jav(*args):subprocess.run(['java','-cp','classes','com.hakunaalabs.screenrecorder.studio.Reorder241',*args],check=True)
+def jav(*args):subprocess.run(['java','-cp','classes','com.onemb.screenrecorder.Reorder241',*args],check=True)
 rng=random.Random(241)
 failures=[]
 with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
      n=n[:1]+esc
     out.extend(b'\x00\x00\x00\x01'+n)
    Path('input.annex').write_bytes(out)
-  depth=int(run('java','-cp','classes','com.hakunaalabs.screenrecorder.studio.Sps243',codec,'input.annex').strip())
+  depth=int(run('java','-cp','classes','com.onemb.screenrecorder.Sps243',codec,'input.annex').strip())
   print('SPS reorder capacity',codec,fps,bf,mode,depth,flush=True)
   assert depth>0, 'expected startup guard'
   inp=[p for p in packets('reference.mp4') if p['stream_index']==0 or us(p['pts_time'])>=0]
@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as tmp:
     wall=shift(us(p['dts_time']))//1000
     f.write(f"{p['pos']}\t{p['size']}\t{t}\t{int('K' in p['flags'])}\t{p['stream_index']}\t{wall}\n")
   end=shift(round(seconds*1e6))
-  log=run('java','-cp','classes','com.hakunaalabs.screenrecorder.studio.Reorder241',codec,str(fps),str(int(audio)),str(end),mode).decode()
+  log=run('java','-cp','classes','com.onemb.screenrecorder.Reorder241',codec,str(fps),str(int(audio)),str(end),mode).decode()
   print(log.strip(),flush=True)
   assert 'signed offsets 0' in log
   out=packets('generated.mp4');reference=frames('reference.mp4');actual=frames('generated.mp4');errors=[]
@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory() as tmp:
   for ratio in (.25,.5,.75,.95):
    cut=int(len(data)*ratio);Path('cut.mp4').write_bytes(data[:cut])
    if cut<72:continue
-   n=int(run('java','-cp','classes','com.hakunaalabs.screenrecorder.studio.ShortRepairAudit','cut.mp4').strip())
+   n=int(run('java','-cp','classes','com.onemb.screenrecorder.ShortRepairAudit','cut.mp4').strip())
    expected_count=sum(x<=cut for x in mdat_ends)
    if n!=expected_count:errors.append(('recovery complete fragments',ratio,n,expected_count))
    if n==0:continue

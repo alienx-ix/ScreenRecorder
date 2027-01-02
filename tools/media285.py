@@ -17,8 +17,8 @@ with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp); j=d/'TailFile264Test.java'
     s=(root/'tools/TailFile264Test.java').read_text().replace('c.w=320;c.h=180;c.fps=30;','c.w=Integer.getInteger("w",320);c.h=Integer.getInteger("h",180);c.fps=Integer.getInteger("fps",30);')
     # The tool uses an existing Fragments muxer & app's real PCM encoder.
-    j.write_text(s.replace('screenrecorder.studio','screenrecorder.prototype'))
-    (d/'StillTest268.java').write_text((root/'tools/StillTest268.java').read_text().replace('screenrecorder.studio','screenrecorder.prototype'))
+    j.write_text(s.replace('screenrecorder','screenrecorder.prototype'))
+    (d/'StillTest268.java').write_text((root/'tools/StillTest268.java').read_text().replace('screenrecorder','screenrecorder.prototype'))
     run('javac','-d',d,src/'Fragments.java',src/'FileSeal269.java',src/'Still266.java',src/'ColorSps268.java',d/'StillTest268.java',j)
     def trial(codec,rate,bframes,w,h,standard,rangeval,space,source_transfer,expect):
         folder=d/(codec+str(rate)+str(bframes)+str(w)+space+source_transfer);folder.mkdir();os.chdir(folder)
@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ff('-i','reference.mp4','-map','0:v','-vf',f'select=eq(n\\,{2*rate-1})','-frames:v',1,'-pix_fmt',pix,'-f','rawvideo','last.yuv')
         # Exact production Color267.iso maps Android SDR-video (3) to ISO transfer 1.
         iso={1:1,4:6,6:9}[standard]
-        print(run('java','-cp',d,'com.hakunaalabs.screenrecorder.prototype.StillTest268',w,h,codec,rangeval,iso).decode().strip())
+        print(run('java','-cp',d,'com.onemb.screenrecorder.StillTest268',w,h,codec,rangeval,iso).decode().strip())
         source=Path('reference.mp4'); rows=json.loads(run('ffprobe','-v','error','-show_packets','-of','json',source))['packets'];packet=Path(codec+'.packet').read_bytes();offset=source.stat().st_size
         with source.open('ab') as f:f.write(packet)
         with open('samples.tsv','w') as f:
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 if p>=0: print(x['pos'],x['size'],p,int('K'in x['flags']),x['stream_index'],p//1000,sep='\t',file=f)
             print(offset,len(packet),57649000,1,0,57649,sep='\t',file=f)
         try:
-            run('java',f'-Dw={w}',f'-Dh={h}',f'-Dfps={rate}',f'-Dstandard={standard}',f'-Drange={rangeval}','-cp',d,'com.hakunaalabs.screenrecorder.prototype.TailFile264Test',codec,'audio')
+            run('java',f'-Dw={w}',f'-Dh={h}',f'-Dfps={rate}',f'-Dstandard={standard}',f'-Drange={rangeval}','-cp',d,'com.onemb.screenrecorder.TailFile264Test',codec,'audio')
         except sp.CalledProcessError:
             raise
         orig,cand=inspect('original.mp4'),inspect('candidate.mp4');assert len(orig[0])==2*rate and orig[0]==cand[0][:-1] and orig[1]==cand[1]

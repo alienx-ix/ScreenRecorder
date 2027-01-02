@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.content.Context;
 import android.media.MediaCodec;
 import java.util.*;

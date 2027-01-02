@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.content.*;import java.util.*;
 public class Runtime254 {
  static int checks;

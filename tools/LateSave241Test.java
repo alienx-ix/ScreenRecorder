@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 public class LateSave241Test {

@@ -1,7 +1,7 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import android.content.Context;
 import android.media.MediaCodecInfo;
-import static com.hakunaalabs.screenrecorder.studio.Profiles.*;
+import static com.onemb.screenrecorder.Profiles.*;
 class Compare237 {
  public static void main(String[] args){
   Context ctx=AutoOptions947.context();

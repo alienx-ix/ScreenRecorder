@@ -15,7 +15,7 @@ def method(signature):
 members='\n'.join(method(x) for x in ['private void protectLateForeground()','private void endLateForeground(boolean timedOut)','void finish(String result)'])
 with tempfile.TemporaryDirectory() as wd:
     d=Path(wd);p=d/'Lifecycle250.java'
-    p.write_text('''package com.hakunaalabs.screenrecorder.studio;
+    p.write_text('''package com.onemb.screenrecorder;
 class Lifecycle250 {
  static final int ID=701,STOP_FOREGROUND_REMOVE=1;
  static class Build {static class VERSION{static int SDK_INT;}}
@@ -75,4 +75,4 @@ class Lifecycle250 {
 }
 ''')
     sp.run(['javac','-d',str(d),str(src/'LateSave241.java'),str(p)],check=True)
-    sp.run(['java','-cp',str(d),'com.hakunaalabs.screenrecorder.studio.Lifecycle250'],check=True)
+    sp.run(['java','-cp',str(d),'com.onemb.screenrecorder.Lifecycle250'],check=True)

@@ -6,7 +6,7 @@ src=(d/'RecorderService.java').read_text()
 i=src.index('double factor=hotAuto')
 
 branch=src[i:src.index('} else if(autoEvidence',i)]+'}'
-code="""package com.hakunaalabs.screenrecorder.studio;
+code="""package com.onemb.screenrecorder;
 import java.util.*;
 class Hot252 {
  static class SharedPreferences {
@@ -61,4 +61,4 @@ class Hot252 {
 with tempfile.TemporaryDirectory() as tmp:
     f=Path(tmp)/'Hot252.java';f.write_text(code)
     subprocess.run(['javac','-d',tmp,str(d/'Policy.java'),str(f)],check=True)
-    subprocess.run(['java','-cp',tmp,'com.hakunaalabs.screenrecorder.studio.Hot252',*sys.argv[1:]],check=True)
+    subprocess.run(['java','-cp',tmp,'com.onemb.screenrecorder.Hot252',*sys.argv[1:]],check=True)

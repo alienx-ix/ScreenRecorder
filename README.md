@@ -3,14 +3,19 @@
 Smooth Android screen recording in an app under 1 MB — by Hakunaa Labs.
 
 - **Package:** `com.onemb.screenrecorder`
-- **Version:** 0.2.110 (versionCode 114)
+- **Version:** 0.2.111 (versionCode 115)
 - **Modes:** Auto · Quality · Max · Custom (fresh open starts in Auto)
 - **Honest FPS:** real encoded frames only — no fake, repeated or interpolated frames
 - **Offline:** no network permission, no ads, no analytics; recordings stay on your device in `Movies / 1MB Screen Recorder`
 - **Crash recovery:** fragmented MP4 protection, on by default
 - **Size:** ~0.33 MB APK (manual `aapt2 + javac + d8` build, no heavy libraries)
 
-Build: `python3 build.py` (JDK 17 + Android SDK build-tools 35, targetSdk 36, minSdk 24).
+Build: `python3 build.py` (JDK 17 + Android SDK, targetSdk 36, minSdk 24).
+Set `ANDROID_HOME`/`JAVA_HOME` if they are not on PATH. Image resources are
+stored as text in `res-images/*.b64` and restored byte-for-byte by build.py,
+so a fresh GitHub clone builds directly. Signing: set `KEYSTORE_PATH`,
+`KEYSTORE_PASS`, `KEY_ALIAS`, `KEY_PASS` for a release key; without them a
+local debug key is used (prototype only, never for Play).
 
 ---
 

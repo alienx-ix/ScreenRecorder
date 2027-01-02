@@ -1,7 +1,7 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.*;
 import android.content.Context;
-import static com.hakunaalabs.screenrecorder.studio.CustomMatrix950.*;
+import static com.onemb.screenrecorder.CustomMatrix950.*;
 public class Guide954Test {
  static int n;
  static void check(boolean result){if(!result)throw new AssertionError("check "+n);n++;}

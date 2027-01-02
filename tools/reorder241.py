@@ -14,7 +14,7 @@ def framehash(f,seek=None):
  lines=run('ffmpeg','-v','error',*opts,'-i',f,'-map','0:v:0','-fps_mode','passthrough',*tail,'-f','framemd5','-').decode().splitlines()
  return [x.split(',')[-1].strip() for x in lines if not x.startswith('#')]
 def duration(f):return float(run('ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',f).strip())
-def jav(*args):subprocess.run(['java','com.hakunaalabs.screenrecorder.studio.Reorder241',*args],check=True)
+def jav(*args):subprocess.run(['java','com.onemb.screenrecorder.Reorder241',*args],check=True)
 fail=0
 with tempfile.TemporaryDirectory() as wd:
  os.chdir(wd);subprocess.run(['javac','-d','.',str(src),str(root/'Reorder241.java')],check=True)

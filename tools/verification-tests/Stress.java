@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 public class Stress {

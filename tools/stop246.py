@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as wd:
  public static class AutoCloseOutputStream extends FileOutputStream{public AutoCloseOutputStream(ParcelFileDescriptor fd)throws IOException{super(fd.getFileDescriptor());}}
  public static class AutoCloseInputStream extends FileInputStream{public AutoCloseInputStream(ParcelFileDescriptor fd)throws IOException{super(fd.getFileDescriptor());}}
  }""")
- (d/'Integration.java').write_text("""package com.hakunaalabs.screenrecorder.studio;
+ (d/'Integration.java').write_text("""package com.onemb.screenrecorder;
  import android.content.*;import android.media.*;import android.os.*;import java.io.*;import java.nio.*;
  class Profiles { static SharedPreferences p=new SharedPreferences();static SharedPreferences prefs(Context c){return p;} }
  class Recovery {static boolean space(Context c,long n){return true;}}
@@ -72,4 +72,4 @@ with tempfile.TemporaryDirectory() as wd:
  }
  }}""")
  sp.run(['javac','-d','.',*map(str,d.glob('*.java'))],check=True,cwd=wd)
- sp.run(['java','com.hakunaalabs.screenrecorder.studio.Integration'],check=True,cwd=wd)
+ sp.run(['java','com.onemb.screenrecorder.Integration'],check=True,cwd=wd)

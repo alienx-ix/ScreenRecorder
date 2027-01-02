@@ -7,7 +7,7 @@ body=s[s.index('    static void copy('):s.index('    // Recovery OFF')]
 maxconst=s[s.index('    static final long MAX_COPY='):s.index('    static final int LIMIT')]
 with tempfile.TemporaryDirectory() as t:
  d=Path(t);j=d/'LargeCopy268.java'
- j.write_text('''package com.hakunaalabs.screenrecorder.studio;import java.io.*;import java.nio.*;import java.nio.channels.*;
+ j.write_text('''package com.onemb.screenrecorder;import java.io.*;import java.nio.*;import java.nio.channels.*;
  class LargeCopy268 {
  static int polls,failAt;static void time(long deadline)throws IOException{if(++polls==failAt)throw new IOException("deadline");}
  '''+maxconst+body+'''
@@ -25,4 +25,4 @@ with tempfile.TemporaryDirectory() as t:
  }''')
  f=next((root/'app/src/main').rglob('Fragments.java'))
  sp.run(['javac','-d',d,f,j],check=True)
- sp.run(['java','-cp',d,'com.hakunaalabs.screenrecorder.studio.LargeCopy268'],cwd=d,check=True)
+ sp.run(['java','-cp',d,'com.onemb.screenrecorder.LargeCopy268'],cwd=d,check=True)

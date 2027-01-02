@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parent.parent
 src=next(root.rglob("DisplayStatus948.java")).parent
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["javac","-encoding","UTF-8","-d",tmp,src/"DisplayStatus948.java",root/"tools/replay948/DisplayStatusTest.java"],check=True)
-    subprocess.run(["java","-cp",tmp,"com.hakunaalabs.screenrecorder.studio.DisplayStatusTest"],check=True)
+    subprocess.run(["java","-cp",tmp,"com.onemb.screenrecorder.DisplayStatusTest"],check=True)
 ui=(src/"MainActivity.java").read_text()
 status=ui.split("void refreshDisplayStatus(){",1)[1].split("\n    }",1)[0]
 assert "RecorderService.current!=null" in status and "!active" in status

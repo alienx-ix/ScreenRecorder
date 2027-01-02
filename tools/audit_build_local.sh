@@ -10,22 +10,22 @@ mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 mkdir -p "$OUT"/{classes,generated,dex}
 SRC="$ROOT/app/src/main"
 # Same package, target and resources as Gradle preview; no signing secret here.
-python3 - "$SRC/AndroidManifest.xml" "$OUT/AndroidManifest.xml" "${RECORDER_PREVIEW_PACKAGE:-com.hakunaalabs.screenrecorder.prototype.safe262}" <<'PY'
+python3 - "$SRC/AndroidManifest.xml" "$OUT/AndroidManifest.xml" "${RECORDER_PREVIEW_PACKAGE:-com.onemb.screenrecorder.safe262}" <<'PY'
 import sys
 from pathlib import Path
 s=Path(sys.argv[1]).read_text()
 s=s.replace('<manifest ', '<manifest package="'+sys.argv[3]+'" ',1)
 s=s.replace('${recorderLabel}', '1MB Recorder 0.2.73 Test')
 # Gradle manifest merger qualifies relative class names against namespace.
-s=s.replace('android:name=".DeviceBenchmark"', 'android:name="com.hakunaalabs.screenrecorder.studio.DeviceBenchmark"')
-s=s.replace('android:name=".RecorderApp"', 'android:name="com.hakunaalabs.screenrecorder.studio.RecorderApp"')
-s=s.replace('android:name=".MainActivity"', 'android:name="com.hakunaalabs.screenrecorder.studio.MainActivity"')
-s=s.replace('android:name=".RecorderService"', 'android:name="com.hakunaalabs.screenrecorder.studio.RecorderService"')
+s=s.replace('android:name=".DeviceBenchmark"', 'android:name="com.onemb.screenrecorder.DeviceBenchmark"')
+s=s.replace('android:name=".RecorderApp"', 'android:name="com.onemb.screenrecorder.RecorderApp"')
+s=s.replace('android:name=".MainActivity"', 'android:name="com.onemb.screenrecorder.MainActivity"')
+s=s.replace('android:name=".RecorderService"', 'android:name="com.onemb.screenrecorder.RecorderService"')
 Path(sys.argv[2]).write_text(s)
 PY
 "$TOOLS/aapt2" compile --dir "$SRC/res" -o "$OUT/resources.zip"
 "$TOOLS/aapt2" link -I "$PLATFORM" --manifest "$OUT/AndroidManifest.xml" \
-    --custom-package com.hakunaalabs.screenrecorder.studio --java "$OUT/generated" \
+    --custom-package com.onemb.screenrecorder --java "$OUT/generated" \
     --min-sdk-version 24 --target-sdk-version 36 --version-code 77 --version-name 0.2.73 \
     -o "$OUT/resources.apk" "$OUT/resources.zip"
 find "$SRC/java" "$OUT/generated" -name '*.java' > "$OUT/sources.txt"

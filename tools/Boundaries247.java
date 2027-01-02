@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.io.*;import java.nio.*;import java.nio.file.*;import java.util.*;
 public final class Boundaries247 {
  static void ck(boolean b,String m){if(!b)throw new AssertionError(m);}

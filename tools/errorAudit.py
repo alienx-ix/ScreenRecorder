@@ -35,7 +35,7 @@ text=text[:i]+''' if(args[0].equals("recover")){
  }
  throw new AssertionError("checkpoint not written");
 ''' +text[j:]
-text=text[:text.rindex(" sp.run(['java'")]+''' cmd=['java','com.hakunaalabs.screenrecorder.studio.Integration']
+text=text[:text.rindex(" sp.run(['java'")]+''' cmd=['java','com.onemb.screenrecorder.Integration']
  assert sp.run(cmd+['halt'],cwd=wd,timeout=15).returncode==0
  sp.run(cmd+['recover'],cwd=wd,check=True)
 '''

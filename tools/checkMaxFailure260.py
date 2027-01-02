@@ -4,7 +4,7 @@ root=Path(__file__).resolve().parents[1]
 p=next((root/'app/src/main').rglob('RecorderService.java'));s=p.read_text()
 a=s.index('    private void markRuntimeFailure254(');b=s.index('    private void drainVideo()',a)
 method=s[a:b]
-code='''package com.hakunaalabs.screenrecorder.studio;
+code='''package com.onemb.screenrecorder;
 class MaxFailure260{
  static class Profiles{static final int AUTO=0,QUALITY=1,MAX=2,CUSTOM=3;}
  static class Choice{boolean reusedCustomStart260;}
@@ -32,4 +32,4 @@ assert 'choice.runtimeFailure254(this,screen,formatVariant)' in s
 with tempfile.TemporaryDirectory() as tmp:
  f=Path(tmp)/'MaxFailure260.java';f.write_text(code)
  subprocess.run(['javac','-d',tmp,p.parent/'Policy.java',f],check=True)
- subprocess.run(['java','-cp',tmp,'com.hakunaalabs.screenrecorder.studio.MaxFailure260'],check=True)
+ subprocess.run(['java','-cp',tmp,'com.onemb.screenrecorder.MaxFailure260'],check=True)

@@ -5,7 +5,7 @@ d=next((Path(__file__).resolve().parents[1]/'app/src/main').rglob('RecorderServi
 src=(d/'RecorderService.java').read_text()
 gate=src[src.index('boolean auto=settings.mode==Profiles.AUTO;'):src.index('double realCadence=')]
 warning=src[src.index('boolean uneven=settings.mode==Profiles.AUTO'):src.index('String key=screen.key(settings);',src.index('boolean uneven=settings.mode==Profiles.AUTO'))]
-code="""package com.hakunaalabs.screenrecorder.studio;
+code="""package com.onemb.screenrecorder;
 class Service251 {
   static class Profiles {static final int AUTO=0;static String[] MODES={"Auto","Quality","Max","Custom"};}
   int mode,audioMode,rate=60,changes,min, audioCount=1;
@@ -65,4 +65,4 @@ with tempfile.TemporaryDirectory() as t:
     f=Path(t)/'Service251.java'
     f.write_text(code)
     subprocess.run(['javac','-d',t,str(d/'Policy.java'),str(f)],check=True)
-    subprocess.run(['java','-Xmx128m','-cp',t,'com.hakunaalabs.screenrecorder.studio.Service251'],check=True)
+    subprocess.run(['java','-Xmx128m','-cp',t,'com.onemb.screenrecorder.Service251'],check=True)

@@ -12,7 +12,7 @@ assert 'settings.mode==Profiles.AUTO && !choice.matches(output)' in s
 assert 'settings.mode==Profiles.CUSTOM?choice.mismatch(output)' in s
 body=s[s.index('int visibleW=0'):s.index('writer.videoFormat=output;')]
 crop=p[p.index('int[] visibleSize('):p.index('double number(MediaFormat')]
-test="""package com.hakunaalabs.screenrecorder.studio;
+test="""package com.onemb.screenrecorder;
 import android.media.MediaFormat;
 import static android.media.MediaFormat.*;
 class Notice {
@@ -54,4 +54,4 @@ class Notice {
 with tempfile.TemporaryDirectory() as d:
  file=Path(d)/'Notice.java';file.write_text(test)
  subprocess.run(['javac','-d',d,src/'Policy.java',root/'replay953/MediaFormat.java',file],check=True)
- subprocess.run(['java','-cp',d,'com.hakunaalabs.screenrecorder.studio.Notice'],check=True)
+ subprocess.run(['java','-cp',d,'com.onemb.screenrecorder.Notice'],check=True)

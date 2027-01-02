@@ -4,7 +4,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parent
 src=next((root.parent/'app/src/main').rglob('Fragments.java'))
 def run(*a):return sp.check_output(a)
-def java(*args):return run('java','com.hakunaalabs.screenrecorder.studio.Fragment229Test',*map(str,args))
+def java(*args):return run('java','com.onemb.screenrecorder.Fragment229Test',*map(str,args))
 def ff(*args):return run('ffmpeg','-nostdin','-y','-loglevel','error','-xerror',*args)
 def probe(name):
  return json.loads(run('ffprobe','-v','error','-show_streams','-show_packets','-show_entries','packet=pts,stream_index:stream=codec_name,time_base,channels,duration','-of','json',name))
@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as d:
     assert abs(info['streams'][0]['side_data_list'][0]['rotation'])==rot
     ff('-i','test.mp4','-map','0:a','-f','null','-')
    print('PASS',fmt,fps,mode,'all decoded frame hashes and packet timestamps, audio',sound,'rotation',rot,flush=True)
-  result=sp.run(['java','com.hakunaalabs.screenrecorder.studio.Fragment229Test',fmt,str(fps),'1','0','kill'])
+  result=sp.run(['java','com.onemb.screenrecorder.Fragment229Test',fmt,str(fps),'1','0','kill'])
   assert result.returncode==19
   raw=Path('test.mp4').read_bytes()
   for mode in ['killed','torn','corrupt']:

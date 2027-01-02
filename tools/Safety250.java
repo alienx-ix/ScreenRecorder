@@ -1,4 +1,4 @@
-package com.hakunaalabs.screenrecorder.studio;
+package com.onemb.screenrecorder;
 import java.io.*;import java.nio.*;import java.nio.file.*;import java.util.*;
 /** Real AVC/HEVC controls, every immutable metadata byte and extreme duration. */
 public final class Safety250 {
