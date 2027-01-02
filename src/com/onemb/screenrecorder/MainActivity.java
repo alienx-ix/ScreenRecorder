@@ -1727,7 +1727,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.114)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.115)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.114  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.115  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         // v0.2.111 (Alien): Profile exact approved image, same theme/style.
         // Help repeated row removed (Home headset keeps Help). Rate neutral
@@ -1795,7 +1795,7 @@ public final class MainActivity extends Activity {
         settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
         settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
-        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.114",SUB,
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.115",SUB,
             this::aboutSheet112,false);
     }
 
@@ -1837,11 +1837,56 @@ public final class MainActivity extends Activity {
         "Changes\n"+
         "These terms may be updated with a new app version. Continued use after an update means you accept the updated terms.";
     static final String LICENCE_112=
+        "Software Licence\n"+
         "1MB Screen Recorder\n"+
-        "Copyright © 2027 Hakunaa Labs. All rights reserved.\n\n"+
-        "This app and its source code are proprietary. No part of the app, its source code, name, icon or design may be copied, modified, redistributed, sublicensed, sold or used to create derivative works without prior written permission from Hakunaa Labs.\n\n"+
-        "Viewing the public source repository does not grant any licence or permission to use the code. Reverse engineering is prohibited except where applicable law expressly permits it despite this notice.\n\n"+
-        "The app is provided \"as is\", without warranty of any kind, to the fullest extent allowed by law.";
+        "Developed by Hakunaa Labs\n"+
+        "Last updated January 2, 2027\n"+
+        "\n"+
+        "© 2027 Hakunaa Labs. All rights reserved.\n"+
+        "1. Ownership\n"+
+        "1MB Screen Recorder is proprietary software developed by Hakunaa Labs. All rights, title and interest in the application, including its original source code, recording technology, user interface, graphics, icons, branding and documentation, remain with Hakunaa Labs or their respective rights holders.\n"+
+        "2. Licence to Use\n"+
+        "Hakunaa Labs grants you a limited, non-exclusive, non-transferable licence to install and use 1MB Screen Recorder on compatible devices that you own or are authorized to use, for lawful personal, educational and commercial purposes, subject to this Licence and our Terms of Use.\n"+
+        "3. Restrictions\n"+
+        "Except where applicable law permits otherwise or prior written permission has been obtained from Hakunaa Labs, you may not:\n"+
+        "- Copy, modify or redistribute the application or its source code beyond the rights granted by this Licence.\n"+
+        "- Sell, sublicense, rent or commercially distribute the application.\n"+
+        "- Reverse engineer, decompile or disassemble the application.\n"+
+        "- Create derivative software using proprietary portions of the application.\n"+
+        "- Remove or alter copyright notices or ownership information.\n"+
+        "- Use our branding, application name or icons in a manner that falsely implies affiliation or endorsement.\n"+
+        "4. Your Recordings\n"+
+        "You retain all rights you hold in the recordings and content you create using 1MB Screen Recorder.\n"+
+        "\n"+
+        "Hakunaa Labs does not claim ownership of your recordings or require a licence to your recorded content.\n"+
+        "\n"+
+        "You are responsible for ensuring that your recordings respect applicable laws, copyright, privacy and third-party rights.\n"+
+        "5. Public Source Availability\n"+
+        "Portions of the application's source code may be publicly accessible for transparency and reference purposes.\n"+
+        "\n"+
+        "Public availability does not make the software open source or grant additional rights to modify, redistribute or commercially exploit the source code.\n"+
+        "\n"+
+        "Any rights granted under the applicable source hosting platform's terms of service, including permitted viewing and forking, remain unaffected.\n"+
+        "6. Third-Party Components\n"+
+        "The application may use Android platform APIs, system services and device-provided media codecs.\n"+
+        "\n"+
+        "Any third-party components included in the application remain subject to their respective licences. Nothing in this Licence restricts rights granted under those licences.\n"+
+        "7. Disclaimer of Warranty\n"+
+        "The application is provided on an “as is” and “as available” basis, without warranties of any kind, to the fullest extent permitted by applicable law.\n"+
+        "\n"+
+        "Recording performance, frame rate, video quality, audio availability and recovery capabilities may vary depending on device hardware, operating system restrictions, available storage, temperature and system resources.\n"+
+        "\n"+
+        "Uninterrupted operation, successful recording or complete recovery of interrupted recordings cannot be guaranteed.\n"+
+        "8. Limitation of Liability\n"+
+        "To the fullest extent permitted by applicable law, Hakunaa Labs shall not be liable for indirect or consequential damages arising from the use of the application, including loss of recordings, data loss or recording interruptions.\n"+
+        "\n"+
+        "Nothing in this Licence excludes or limits any rights or liabilities that cannot legally be excluded or limited.\n"+
+        "9. Updates to This Licence\n"+
+        "We may update this Licence to reflect changes to the application, applicable laws or our licensing practices. The latest version will be available on this page, together with its updated date.\n"+
+        "10. Contact\n"+
+        "For licensing enquiries, commercial permissions or intellectual property concerns, please contact us.\n"+
+        "\n"+
+        "Hakunaa Labs";
     void openLink113(String url){
         try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)));}
         catch(RuntimeException unavailable){notice("No browser found to open this link.");}
@@ -1885,7 +1930,7 @@ public final class MainActivity extends Activity {
         put(names,text("Smooth recording under 1 MB",13,SUB,false),-1,-2,3,0);
         LinearLayout info=settingGroup(content);
         aboutRow112(info,"Developer","Hakunaa Labs",true);
-        aboutRow112(info,"Version","0.2.114 (118)",true);
+        aboutRow112(info,"Version","0.2.115 (119)",true);
         aboutRow112(info,"Package","com.onemb.screenrecorder",true);
         aboutRow112(info,"Recordings","Movies / 1MB Screen Recorder",true);
         aboutRow112(info,"Privacy","Offline · No ads · No analytics",true);
@@ -1897,7 +1942,7 @@ public final class MainActivity extends Activity {
         settingRow(legal,INFO,WHITE,0xff2a3240,"Terms of Use","",SUB,
             ()->legalSheet112("Terms of Use",TERMS_112,"Open Terms website","https://alienx-ix.github.io/1MB-Screen-Recorder/terms.html"),true);
         settingRow(legal,LAB,WHITE,0xff2a3240,"Licence","Proprietary",SUB,
-            ()->legalSheet112("Licence",LICENCE_112,"Open Licence website","https://alienx-ix.github.io/1MB-Screen-Recorder/licence.html"),false);
+            ()->legalSheet112("Software Licence",LICENCE_112,"Open Licence website","https://alienx-ix.github.io/1MB-Screen-Recorder/licence.html"),false);
         TextView note=put(content,text("© 2027 Hakunaa Labs. All rights reserved.",12,DIM,false),-1,-2,16,0);
         note.setGravity(Gravity.CENTER);
     }

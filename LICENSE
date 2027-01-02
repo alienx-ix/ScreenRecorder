@@ -1,14 +1,50 @@
+Software Licence
 1MB Screen Recorder
-Copyright © 2027 Hakunaa Labs. All rights reserved.
+Developed by Hakunaa Labs
+Last updated January 2, 2027
 
-This app and its source code are proprietary. No part of the app, its
-source code, name, icon or design may be copied, modified, redistributed,
-sublicensed, sold or used to create derivative works without prior written
-permission from Hakunaa Labs.
+© 2027 Hakunaa Labs. All rights reserved.
+1. Ownership
+1MB Screen Recorder is proprietary software developed by Hakunaa Labs. All rights, title and interest in the application, including its original source code, recording technology, user interface, graphics, icons, branding and documentation, remain with Hakunaa Labs or their respective rights holders.
+2. Licence to Use
+Hakunaa Labs grants you a limited, non-exclusive, non-transferable licence to install and use 1MB Screen Recorder on compatible devices that you own or are authorized to use, for lawful personal, educational and commercial purposes, subject to this Licence and our Terms of Use.
+3. Restrictions
+Except where applicable law permits otherwise or prior written permission has been obtained from Hakunaa Labs, you may not:
+- Copy, modify or redistribute the application or its source code beyond the rights granted by this Licence.
+- Sell, sublicense, rent or commercially distribute the application.
+- Reverse engineer, decompile or disassemble the application.
+- Create derivative software using proprietary portions of the application.
+- Remove or alter copyright notices or ownership information.
+- Use our branding, application name or icons in a manner that falsely implies affiliation or endorsement.
+4. Your Recordings
+You retain all rights you hold in the recordings and content you create using 1MB Screen Recorder.
 
-Viewing this public source repository does not grant any licence or
-permission to use the code. Reverse engineering is prohibited except where
-applicable law expressly permits it despite this notice.
+Hakunaa Labs does not claim ownership of your recordings or require a licence to your recorded content.
 
-The app is provided "as is", without warranty of any kind, to the fullest
-extent allowed by law.
+You are responsible for ensuring that your recordings respect applicable laws, copyright, privacy and third-party rights.
+5. Public Source Availability
+Portions of the application's source code may be publicly accessible for transparency and reference purposes.
+
+Public availability does not make the software open source or grant additional rights to modify, redistribute or commercially exploit the source code.
+
+Any rights granted under the applicable source hosting platform's terms of service, including permitted viewing and forking, remain unaffected.
+6. Third-Party Components
+The application may use Android platform APIs, system services and device-provided media codecs.
+
+Any third-party components included in the application remain subject to their respective licences. Nothing in this Licence restricts rights granted under those licences.
+7. Disclaimer of Warranty
+The application is provided on an “as is” and “as available” basis, without warranties of any kind, to the fullest extent permitted by applicable law.
+
+Recording performance, frame rate, video quality, audio availability and recovery capabilities may vary depending on device hardware, operating system restrictions, available storage, temperature and system resources.
+
+Uninterrupted operation, successful recording or complete recovery of interrupted recordings cannot be guaranteed.
+8. Limitation of Liability
+To the fullest extent permitted by applicable law, Hakunaa Labs shall not be liable for indirect or consequential damages arising from the use of the application, including loss of recordings, data loss or recording interruptions.
+
+Nothing in this Licence excludes or limits any rights or liabilities that cannot legally be excluded or limited.
+9. Updates to This Licence
+We may update this Licence to reflect changes to the application, applicable laws or our licensing practices. The latest version will be available on this page, together with its updated date.
+10. Contact
+For licensing enquiries, commercial permissions or intellectual property concerns, please contact us.
+
+Hakunaa Labs
