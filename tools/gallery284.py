@@ -57,7 +57,7 @@ with TemporaryDirectory() as td:
  public class Context{
   public static final String BASE="content://media/external/video/media";
   public static class Row{
-   public long id,actual,date;public Long shownSize=0L;public long duration=5000;public int dataTag;public String name,owner="studio",path="Movies/1MB Recorder/";public int pending=1;
+   public long id,actual,date;public Long shownSize=0L;public long duration=5000;public int dataTag;public String name,owner="studio",path="Movies/1MB Screen Recorder/";public int pending=1;
    Row(long i,String n){id=i;date=i;name=n;}
    Object col(String c){switch(c){case "id":return id;case "name":return name;case "owner":return owner;case "path":return path;case "pending":return pending;case "size":return shownSize;case "duration":return duration;case "date":return date;default:return 0L;}}
   }
@@ -156,7 +156,7 @@ with TemporaryDirectory() as td:
    check(ClipStore.reconcilePending(c)==0&&c.rows.size()==1,"fragment owns pending file");
    c=new Context();r=c.add(name(7));r.owner="other";marker(c,"pending240.foreign",r.name+"|"+c.uri(r));check(ClipStore.reconcilePending(c)==1&&c.deletes==0,"foreign owner not deleted");
    r.owner="studio";r.path="Movies/Unrelated/";check(ClipStore.reconcilePending(c)==1&&c.deletes==0,"wrong path not deleted");
-   r.path="Movies/1MB Recorder/";r.owner=null;check(ClipStore.reconcilePending(c)==1&&c.deletes==0,"unknown owner not deleted");
+   r.path="Movies/1MB Screen Recorder/";r.owner=null;check(ClipStore.reconcilePending(c)==1&&c.deletes==0,"unknown owner not deleted");
    r.owner="studio";r.pending=0;check(ClipStore.reconcilePending(c)==0&&c.rows.size()==1&&!has(c,"pending240.foreign"),"published row untouched and marker cleared");
    c=new Context();r=c.add(name(8));r.owner=null;marker(c,"pending240.unknown",r.name+"|");
    check(ClipStore.reconcilePending(c)==1&&c.deletes==0&&has(c,"pending240.unknown"),"unknown pre-URI owner marker retained");
@@ -187,7 +187,7 @@ with TemporaryDirectory() as td:
    ClipStore.retryPublish(c);check(original.pending==0,"original published after optional interruption");
    c=new Context();r=c.add(name(17));r.actual=5000;r.owner="other";marker(c,"pending240.tail266.foreign",r.name+"|"+c.uri(r));
    ClipStore.reconcilePending(c);check(c.rows.size()==1&&c.deletes==0,"foreign candidate never deleted");
-   Build.VERSION.SDK_INT=28;c=new Context();s=store(c,14);File dir=new File("Movies/1MB Recorder");dir.mkdirs();
+   Build.VERSION.SDK_INT=28;c=new Context();s=store(c,14);File dir=new File("Movies/1MB Screen Recorder");dir.mkdirs();
    File existing=new File(dir,s.name);try(FileOutputStream out=new FileOutputStream(existing)){out.write(21);}
    try{s.begin();throw new AssertionError();}catch(IOException expected){}
    s.discard();check(existing.isFile()&&existing.length()==1,"legacy file name collision never deleted");
@@ -364,7 +364,7 @@ with TemporaryDirectory() as td:
    // Exact production cursor path: search/favorite across hidden pages, totals, paging, mutation and cancellation.
    long today=System.currentTimeMillis()/1000L;
    java.util.ArrayList<Context.Row> valid=new java.util.ArrayList<>();
-   for(Context.Row g:c.rows.values())if(g.pending==0&&g.path.equals("Movies/1MB Recorder/")&&g.name.matches("Studio_[0-9]+_[0-9]+_[0-9]+[.]mp4"))valid.add(g);
+   for(Context.Row g:c.rows.values())if(g.pending==0&&g.path.equals("Movies/1MB Screen Recorder/")&&g.name.matches("Studio_[0-9]+_[0-9]+_[0-9]+[.]mp4"))valid.add(g);
    check(valid.size()==31,"valid fixture");
    for(int i=0;i<valid.size();i++){
      Context.Row g=valid.get(i);g.date=today;

@@ -1727,7 +1727,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.116)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.117)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.116  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.117  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         // v0.2.111 (Alien): Profile exact approved image, same theme/style.
         // Help repeated row removed (Home headset keeps Help). Rate neutral
@@ -1795,7 +1795,7 @@ public final class MainActivity extends Activity {
         settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
         settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
-        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.116",SUB,
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.117",SUB,
             this::aboutSheet112,false);
     }
 
@@ -1930,7 +1930,7 @@ public final class MainActivity extends Activity {
         put(names,text("Smooth recording under 1 MB",13,SUB,false),-1,-2,3,0);
         LinearLayout info=settingGroup(content);
         aboutRow112(info,"Developer","Hakunaa Labs",true);
-        aboutRow112(info,"Version","0.2.116 (120)",true);
+        aboutRow112(info,"Version","0.2.117 (121)",true);
         aboutRow112(info,"Package","com.onemb.screenrecorder",true);
         aboutRow112(info,"Recordings","Movies / 1MB Screen Recorder",true);
         aboutRow112(info,"Privacy","Offline · No ads · No analytics",true);
@@ -2616,11 +2616,11 @@ public final class MainActivity extends Activity {
         String[] labels={"Open",favorite275(clip)?"Remove favorite":"Add to favorites",
             "Rename","Save","Save as","Details","Share","Delete"};
         for(int i=0;i<labels.length;i++)menu.getMenu().add(0,i, i,labels[i]);
-        if(Build.VERSION.SDK_INT>=29)menu.getMenu().add(0,8,6,"Fix idle seeking…");
+        if(Build.VERSION.SDK_INT>=29)menu.getMenu().add(0,8,6,"Repair playback…");
         menu.setOnMenuItemClickListener(item->{
             switch(item.getItemId()){
-                case 8:new AlertDialog.Builder(this).setTitle("Fix idle seeking?")
-                    .setMessage("Use this if you can’t seek through a still ending. Keep this screen open while a separate copy is checked. You’ll need space for another video. The original stays unchanged.")
+                case 8:new AlertDialog.Builder(this).setTitle("Repair playback?")
+                    .setMessage("Use this if a recording stops playing early or will not seek. A separate compatibility copy is checked without changing the original. Keep this screen open; free space for another video is needed.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Create copy",(d,w)->seekCopy285(clip)).show();break;
                 case 0:open(clip,false);break;
                 case 1:prefs(this).edit().putBoolean("fav275."+clipKey(clip),!favorite275(clip)).apply();
@@ -2724,7 +2724,7 @@ public final class MainActivity extends Activity {
         try{
             Thread worker=new Thread(()->{
                 String message;
-                try{message=IdleTail264.seekCopy285(app,clip);}
+                try{message=FlatSave117.manual(app,clip);}
                 catch(Exception|OutOfMemoryError failure){message=IdleTail264.reason285(failure);}
                 finally{GalleryExport272.busy.set(false);}
                 String result=message;
@@ -2732,8 +2732,8 @@ public final class MainActivity extends Activity {
                     if(!isDestroyed()){notice(result);if(galleryOpen&&active)loadClips();}
                     else Toast.makeText(app,result,Toast.LENGTH_LONG).show();
                 });
-            },"Verify idle playback");
-            worker.start();notice("Checking the still ending…");
+            },"Verify recording playback");
+            worker.start();notice("Checking playback compatibility…");
         }catch(RuntimeException|OutOfMemoryError failure){GalleryExport272.busy.set(false);notice("Could not start copy.");}
     }
     void deleteClip(ClipStore.Clip clip){

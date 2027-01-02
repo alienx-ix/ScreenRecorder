@@ -865,6 +865,9 @@ public final class RecorderService extends Service {
                 captureBoundaryUs=Policy.explicitEnd(stopReason,controlledHeatStop)?activeUs():0;
                 if(clean&&!benchmark&&!lightOnce){
                     writer.idleTail264=idleMode265==0?IdleTail264::publish:IdleTail264::publish266;
+                    // Recovery stays fragmented while capturing. Create a flat MP4
+                    // only after the final frame, encoder release and durable finalization.
+                    if(MovieSink.enabled(this))writer.playbackFinish117=FlatSave117::automatic;
                 }
                 if(!writer.finishWithin(captureBoundaryUs,8000)){
                     lateSavePending=true;
@@ -1030,7 +1033,7 @@ public final class RecorderService extends Service {
                 reportEdit.apply();
             }
             if(!error.isEmpty() && (writer==null || !writer.saved)) {
-                String failed=error+"\nBuild 0.2.116 / 120\nStop reason: "+stopReason+heatDetails()+(compatibleOnce256?"\n"+compatibleNote256():"")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+" · "+(compatibleOnce256?compatibleOriginalEdge256:requestedEdge)+"p · "+(compatibleOnce256?compatibleOriginalRate256:requestedRate)+
+                String failed=error+"\nBuild 0.2.117 / 121\nStop reason: "+stopReason+heatDetails()+(compatibleOnce256?"\n"+compatibleNote256():"")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+" · "+(compatibleOnce256?compatibleOriginalEdge256:requestedEdge)+"p · "+(compatibleOnce256?compatibleOriginalRate256:requestedRate)+
                     " fps\nScreen "+(screen==null?"unknown":screen.width+" × "+screen.height)+
                     "\n\nENCODER CAPABILITIES\n"+capabilityReport+
                     (liveTrace255.length()==0?"":"\n\nLIVE START ATTEMPTS"+liveTrace255)+
@@ -1074,7 +1077,7 @@ public final class RecorderService extends Service {
     }
     private String buildReport(Profiles.Screen screen,String summary){
         double measured=writer.videoBytes*8.0/Math.max(1,clipUs());
-        return summary+heatDetails()+(compatibleOnce256?"\n"+compatibleNote256():"")+(liveTrace255.length()==0?"":"\n\nLIVE START ATTEMPTS"+liveTrace255)+(orientationRetry?"\nOrientation changed during setup · display rechecked before capture":"")+(lightOnce?"\nHeat warning accepted · "+Profiles.MODES[savedMode]+" temporarily replaced with direct "+requestedRate+" fps target. Saved preferences unchanged.":"")+"\nBuild 0.2.116 / 120 · "+(writer.mux.standard==null?"Fragmented MP4 · Crash Recovery on":"Standard MP4 · Crash Recovery off")+"\nEncoded FPS counts video samples. Game FPS is not measured.\nEngine · Hardware capture · staged congestion packets "+writer.stagedCount+" · deferred diagnostics\nStop reason: "+stopReason+"\nEncoder EOS: "+(videoEnded?(eosSignalled?"after stop request":"unexpected"):"not received")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+"  ·  "+(compatibleOnce256?compatibleOriginalEdge256:requestedEdge)+"p  ·  "+(compatibleOnce256?compatibleOriginalRate256:requestedRate)+" fps"+
+        return summary+heatDetails()+(compatibleOnce256?"\n"+compatibleNote256():"")+(liveTrace255.length()==0?"":"\n\nLIVE START ATTEMPTS"+liveTrace255)+(orientationRetry?"\nOrientation changed during setup · display rechecked before capture":"")+(lightOnce?"\nHeat warning accepted · "+Profiles.MODES[savedMode]+" temporarily replaced with direct "+requestedRate+" fps target. Saved preferences unchanged.":"")+"\nBuild 0.2.117 / 121 · "+(writer.mux.standard==null?(writer.flatSaved117?"Standard playback MP4 · Crash Recovery on":"Fragmented MP4 · Crash Recovery on"):"Standard MP4 · Crash Recovery off")+"\nEncoded FPS counts video samples. Game FPS is not measured.\nEngine · Hardware capture · staged congestion packets "+writer.stagedCount+" · deferred diagnostics\nStop reason: "+stopReason+"\nEncoder EOS: "+(videoEnded?(eosSignalled?"after stop request":"unexpected"):"not received")+"\n\nREQUEST\n"+Profiles.MODES[settings.mode]+"  ·  "+(compatibleOnce256?compatibleOriginalEdge256:requestedEdge)+"p  ·  "+(compatibleOnce256?compatibleOriginalRate256:requestedRate)+" fps"+
             (settings.mode==Profiles.AUTO?"\nCapture path · "+Profiles.ROUTES[settings.route]:"")+
             "\nScreen "+screen.width+" × "+screen.height+"  ·  "+screen.hz+" Hz active / "+screen.maxHz+" Hz maximum"+
             "\nObserved display "+minRefresh+"–"+maxRefresh+" Hz"+
@@ -1093,7 +1096,7 @@ public final class RecorderService extends Service {
             "\nEncoder resource hints: no explicit realtime priority or operating-rate boost."+
 
             bridgeReport+String.format(Locale.US,"\nSustained peak (3-second windows): source %s · encoded %.1f fps",choice.rotated?String.format(Locale.US,"%.1f fps",sourceCadence.peak):"not independently measured",encodedCadence.peak)+"\n"+writer.store.inspectSaved()+"\n\nENCODER CAPABILITIES\n"+capabilityReport+(setupTrace.length()==0?"":"\nSetup details:"+setupTrace)+
-            "\n\nFRAME TIMING\n"+writer.videoCount+" captured encoded video samples"+(writer.idleAnchor264?" · 1 verified playback still excluded from FPS":writer.idleTailSkipped264?" · idle seek compatibility unchanged (original preserved)":"")+"  ·  "+pacing.gaps+" target interval misses"+(idleRequests265>0?"\nIdle keyframe requests "+idleRequests265:"")+
+            "\n\nFRAME TIMING\n"+writer.videoCount+" captured encoded video samples"+(writer.flatSaved117?" · playback-ready MP4":writer.flatSkipped117?" · original recovery MP4 retained; Repair playback in Records":"")+(writer.idleAnchor264?" · 1 verified playback still excluded from FPS":writer.idleTailSkipped264?" · idle seek compatibility unchanged (original preserved)":"")+"  ·  "+pacing.gaps+" target interval misses"+(idleRequests265>0?"\nIdle keyframe requests "+idleRequests265:"")+
             String.format(Locale.US,"\nSample interval FPS %.1f (accepted timestamp intervals) · %.2f / %.2f s span",pacing.fps(),pacing.totalUs/1000000.,activeUs()/1000000.)+
             String.format(Locale.US,"\nGap p95 / p99   %.1f / %.1f ms",pacing.distribution.percentile(95),
                     pacing.distribution.percentile(99))+

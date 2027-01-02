@@ -27,8 +27,8 @@ import zipfile
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(BASE, "out")
-VERSION_CODE = "120"
-VERSION_NAME = "0.2.116"
+VERSION_CODE = "121"
+VERSION_NAME = "0.2.117"
 FINAL_APK = os.environ.get(
     "OUTPUT_APK",
     os.path.join(OUT, f"ScreenRecorder-v{VERSION_NAME}.apk"))
@@ -90,10 +90,11 @@ KEYTOOL = java_tool("keytool")
 
 
 def run(cmd, **kw):
-    print("+", " ".join(str(c) for c in cmd), flush=True)
+    safe = ["<redacted>" if str(c).startswith("pass:") else str(c) for c in cmd]
+    print("+", " ".join(safe), flush=True)
     r = subprocess.run(cmd, **kw)
     if r.returncode != 0:
-        sys.exit(f"FAILED ({r.returncode}): {' '.join(str(c) for c in cmd)}")
+        sys.exit(f"FAILED ({r.returncode}): {' '.join(safe)}")
     return r
 
 
@@ -130,14 +131,7 @@ def signing():
     if os.path.isfile(local):
         print("signing: local debug.keystore (prototype only)")
         return local, "android", "androiddebugkey", "android"
-    generated = os.path.join(OUT, "debug.keystore")
-    print("signing: generating throwaway debug key in out/ "
-          "(prototype only, never for Play)")
-    run([KEYTOOL, "-genkeypair", "-keystore", generated,
-         "-alias", "androiddebugkey", "-storepass", "android",
-         "-keypass", "android", "-dname", "CN=Android Debug",
-         "-validity", "10000", "-keyalg", "RSA", "-keysize", "2048"])
-    return generated, "android", "androiddebugkey", "android"
+    sys.exit("Original signing key unavailable. Set KEYSTORE_PATH or use RECORDER_UNSIGNED=1.")
 
 
 def main():
@@ -170,9 +164,19 @@ def main():
     gen = os.path.join(OUT, "gen")
     os.makedirs(gen, exist_ok=True)
     linked = os.path.join(OUT, "app-linked.apk")
+    manifest = os.path.join(BASE, "AndroidManifest.xml")
+    portable = os.environ.get("RECORDER_TEST_PACKAGE")
+    if portable:
+        from pathlib import Path
+        text = Path(manifest).read_text()
+        text = text.replace('package="com.onemb.screenrecorder"', 'package="' + portable + '"')
+        text = text.replace('android:name=".', 'android:name="com.onemb.screenrecorder.')
+        text = text.replace('android:label="1MB Recorder"', 'android:label="1MB Playback Test"')
+        manifest = os.path.join(OUT, "AndroidManifest.xml")
+        Path(manifest).write_text(text)
     run([os.path.join(BT, "aapt2"), "link",
          "-o", linked,
-         "--manifest", os.path.join(BASE, "AndroidManifest.xml"),
+         "--manifest", manifest, "--custom-package", "com.onemb.screenrecorder",
          "--java", gen,
          "-I", ANDROID_JAR,
          "--min-sdk-version", "24",
@@ -231,6 +235,11 @@ def main():
     run([os.path.join(BT, "zipalign"), "-c", "-P", "16", "4", aligned],
         env=java_env)
 
+    if os.environ.get("RECORDER_UNSIGNED") == "1":
+        os.makedirs(os.path.dirname(os.path.abspath(FINAL_APK)), exist_ok=True)
+        shutil.copyfile(aligned, FINAL_APK)
+        print("BUILT UNSIGNED:", FINAL_APK, os.path.getsize(FINAL_APK), "bytes")
+        return
     keystore, store_pass, alias, key_pass = signing()
     signed = os.path.join(OUT, "app-signed.apk")
     sign_cmd = [os.path.join(BT, "apksigner"), "sign",

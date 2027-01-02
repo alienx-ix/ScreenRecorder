@@ -24,6 +24,9 @@ final class Writer extends Thread {
     ClipStore store;
     interface IdleTail { ClipStore publishCandidate(ClipStore original,MovieSink mux,long last,long end,long samples) throws IOException; }
     IdleTail idleTail264;
+    interface PlaybackFinish117 { ClipStore convert(ClipStore original,MovieSink mux,long video,long audio)throws IOException; }
+    PlaybackFinish117 playbackFinish117;
+    boolean flatSaved117,flatSkipped117;
     volatile boolean idleAnchor264,idleTailSkipped264;
     final ArrayBlockingQueue<Packet> queue=new ArrayBlockingQueue<>(COUNT);
     final ArrayDeque<Packet> pending=new ArrayDeque<>();
@@ -271,7 +274,17 @@ final class Writer extends Thread {
             if(valid)try{
                 // Only after the ordinary file is fully finalized and encoder released.
                 // The candidate is independently published and verified before replacing our own pending file.
-                if(idleTail264!=null&&error.isEmpty()&&lastVideo>=0&&endUs-lastVideo>=1500000L){
+                // Keep the prior verified still-anchor path for long idle endings.
+                // A normal moving clip cannot use that path (the reported 26s case).
+                if(playbackFinish117!=null&&error.isEmpty()&&(idleTail264==null||endUs-lastVideo<1500000L)){
+                    ClipStore old=store;
+                    try{
+                        ClipStore compatible=playbackFinish117.convert(old,mux,videoCount,audioCount);
+                        if(compatible!=null){store=compatible;flatSaved117=true;if(compatible!=old){saved=true;if(!old.replacementPending269)old.discard();else old.close();}}
+                        else flatSkipped117=true;
+                    }catch(Exception|OutOfMemoryError failed){flatSkipped117=true;}
+                }
+                if(!flatSaved117&&!store.replacementPending269&&idleTail264!=null&&error.isEmpty()&&lastVideo>=0&&endUs-lastVideo>=1500000L){
                     ClipStore old=store;
                     try{
                         // Register the normal finalized original before ANY optional codec, copy or candidate work.
