@@ -14,8 +14,10 @@ rules of the apps and services you record.
 
 ## Your recordings
 
-Your recordings belong to you. The app does not upload them. You are
-responsible for storing, sharing and deleting them safely.
+You retain all rights you hold in your recordings. Hakunaa Labs does
+not claim ownership of your content. Third-party rights remain
+unaffected. The app does not upload them. You are responsible for
+storing, sharing and deleting them safely.
 
 ## Limits
 

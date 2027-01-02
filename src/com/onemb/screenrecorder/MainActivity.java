@@ -1727,7 +1727,7 @@ public final class MainActivity extends Activity {
     void contactUs105(){
         Intent mail=new Intent(Intent.ACTION_SENDTO,
             android.net.Uri.parse("mailto:black.ix.dev@gmail.com"));
-        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.115)");
+        mail.putExtra(Intent.EXTRA_SUBJECT,"1MB Screen Recorder support (v0.2.116)");
         try{startActivity(mail);}
         catch(RuntimeException unavailable){
             notice("No mail app found. Please try again later."); // mail stays hidden
@@ -1776,7 +1776,7 @@ public final class MainActivity extends Activity {
         appIcon(app,34);space(app,13);
         LinearLayout names=put(app,box(true),0,-2,0,1);
         add(names,text("1MB Screen Recorder",17,WHITE,true),-1,-2);
-        put(names,text("Version 0.2.115  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
+        put(names,text("Version 0.2.116  ·  Hakunaa Labs",13,SUB,false),-1,-2,3,0);
         // v0.2.82 (Alien): Recordings/Storage/Best FPS stats removed.
         // v0.2.111 (Alien): Profile exact approved image, same theme/style.
         // Help repeated row removed (Home headset keeps Help). Rate neutral
@@ -1795,7 +1795,7 @@ public final class MainActivity extends Activity {
         settingRow(group,STAR,0xffffc26c,0xff2a3240,"Rate app","",SUB,
             ()->notice("Rating will be available after the Play Store release."),true);
         settingRow(group,SHARE,WHITE,0xff2a3240,"Share App","",SUB,this::shareApp109,true);
-        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.115",SUB,
+        settingRow(group,LAB,WHITE,0xff2a3240,"About Hakunaa Labs","v0.2.116",SUB,
             this::aboutSheet112,false);
     }
 
@@ -1827,7 +1827,7 @@ public final class MainActivity extends Activity {
         "Use of the app\n"+
         "You may use the app to record your own screen for lawful purposes. You are responsible for obtaining any consent required before recording other people, calls, meetings or content you do not own, and for following the rules of the apps and services you record.\n\n"+
         "Your recordings\n"+
-        "Your recordings belong to you. The app does not upload them. You are responsible for storing, sharing and deleting them safely.\n\n"+
+        "You retain all rights you hold in your recordings. Hakunaa Labs does not claim ownership of your content. Third-party rights remain unaffected. The app does not upload them. You are responsible for storing, sharing and deleting them safely.\n\n"+
         "Limits\n"+
         "Recording quality and frame rate depend on your device, heat, battery and the content being recorded. Protected content may appear blank. The app is provided \"as is\" without warranty of uninterrupted or error-free operation, to the fullest extent allowed by law.\n\n"+
         "Liability\n"+
@@ -1930,7 +1930,7 @@ public final class MainActivity extends Activity {
         put(names,text("Smooth recording under 1 MB",13,SUB,false),-1,-2,3,0);
         LinearLayout info=settingGroup(content);
         aboutRow112(info,"Developer","Hakunaa Labs",true);
-        aboutRow112(info,"Version","0.2.115 (119)",true);
+        aboutRow112(info,"Version","0.2.116 (120)",true);
         aboutRow112(info,"Package","com.onemb.screenrecorder",true);
         aboutRow112(info,"Recordings","Movies / 1MB Screen Recorder",true);
         aboutRow112(info,"Privacy","Offline · No ads · No analytics",true);
