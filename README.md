@@ -3,7 +3,7 @@
 Smooth Android screen recording in an app under 1 MB — by Hakunaa Labs.
 
 - **Package:** `com.onemb.screenrecorder`
-- **Version:** 0.2.112 (versionCode 116)
+- **Version:** 0.2.113 (versionCode 117)
 - **Launcher name:** 1MB Recorder (full name inside the app and on Play: 1MB Screen Recorder)
 - **Licence:** Proprietary — see [LICENSE](LICENSE). All rights reserved.
 - **Privacy:** [Privacy Policy](https://alienx-ix.github.io/1MB-Screen-Recorder/privacy.html) ([PRIVACY.md](PRIVACY.md)) · **Terms:** [Terms of Use](TERMS.md)
