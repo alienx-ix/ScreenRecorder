@@ -2,7 +2,7 @@
 
 **Hakunaa Labs · Last updated 2 January 2027**
 
-Public page: https://alienx-ix.github.io/ScreenRecorder/privacy.html
+Public page: https://alienx-ix.github.io/1MB-Screen-Recorder/privacy.html
 
 Your screen and audio are processed on your Android device. 1MB Screen Recorder has no internet permission and does not upload your recordings to Hakunaa Labs.
 
